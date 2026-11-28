@@ -133,16 +133,16 @@ jobs:
             fi
           fi
 
-      - name: Shrink + repack flashable system image
+      - name: Repack image-only output
         run: |
           set -e
           cd work
-          OUT="system-a31-${{ github.event.inputs.label || 'ColorOS-A31' }}"
+          OUT="system-a31-${{ github.event.inputs.label || 'gsi' }}"
           FMT='${{ github.event.inputs.output_format || 'erofs' }}'
           if grep -q "SRC=image" src.txt; then
             cp system.raw "$OUT.img"
           elif [ "$FMT" = "erofs" ]; then
-            sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot     # builds EROFS from the (edited) mounted tree, preserves xattrs
+            sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot
             sudo umount sysroot || true
           else
             sudo umount sysroot || true
@@ -152,41 +152,22 @@ jobs:
           fi
           rm -f system.raw
           sudo chown "$USER" "$OUT.img" 2>/dev/null || true
-          echo "FINAL $(ls -lh $OUT.img | awk '{print $5}')  type: $(file -b $OUT.img)"
-          # split into <2GB parts so it fits GitHub's 2GB-per-file artifact limit
-          split -b 1900M -d "$OUT.img" "${OUT}.img.part."
-          ls -lh "${OUT}.img.part."* 2>/dev/null || cp "$OUT.img" "${OUT}.img.part.00"
-          echo "$OUT" > outname.txt
-
-      - name: Assemble flashing kit
-        run: |
-          set -e
-          cd work
-          OUT="$(cat outname.txt)"
+          echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $(file -b "$OUT.img")"
           mkdir -p dist
-          mv "${OUT}.img.part."* dist/
-          cp ../kit/gsi/flash-A31-gsi.md   dist/README.md 2>/dev/null || true
-          cp ../kit/gsi/disable-vbmeta.md  dist/ 2>/dev/null || true
-          cat > dist/HOW-TO-REJOIN.txt <<EOF
-          This ported A31 system image was split so it fits GitHub's 2GB artifact limit.
-          Rejoin it before flashing:
+          mv "$OUT.img" dist/
+          echo "$OUT" > outname.txt
+          echo "## A31 image-only result" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Output: **$OUT.img**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Filesystem: **$(cat fs.txt)**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Format: **$FMT**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Compression: **EROFS lz4hc (high compression)** when EROFS output is selected and a tree is available." >> "$GITHUB_STEP_SUMMARY"
 
-            Linux/Mac:  cat ${OUT}.img.part.* > system.img
-            Windows:    copy /b ${OUT}.img.part.00 + ${OUT}.img.part.01 system.img
-
-          Then follow README.md (fastbootd -> disable vbmeta -> fastboot flash system system.img -> wipe data).
-          Format: $(cat fs.txt)  |  density injected: ${{ github.event.inputs.lcd_density || '420' }}
-          EOF
-          ls -lh dist/
-          {
-            echo "## A31 GSI port result"
-            echo "- label: **${{ github.event.inputs.label }}**"
-            echo "- input fs: **$(cat fs.txt)**  -> output format: **${{ github.event.inputs.output_format }}**"
-            echo "- ported image: **$(du -ch dist/${OUT}.img.part.* | tail -1 | cut -f1)** (split into $(ls dist/${OUT}.img.part.* | wc -l) parts)"
-            echo "- injected: lcd_density=${{ github.event.inputs.lcd_density }}"
-            echo ""
-            echo "Download the **a31-ported-gsi** artifact, rejoin per HOW-TO-REJOIN.txt, then flash per README.md."
-          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload image only
+        uses: actions/upload-artifact@v4
+        with:
+          name: a31-system-image
+          path: work/dist/*.img
+          if-no-files-found: error
 
       - name: Mirror a direct link (GoFile)
         if: ${{ github.event.inputs.mirror == 'true' || github.event_name == 'push' }}
@@ -218,8 +199,3 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           echo "GF=$GF"
 
-      - name: Upload ported GSI + kit
-        uses: actions/upload-artifact@v4
-        with:
-          name: a31-ported-gsi
-          path: work/dist/*
