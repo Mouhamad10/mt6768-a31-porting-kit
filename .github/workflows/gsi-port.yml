@@ -175,8 +175,8 @@ jobs:
           set +e
           cd work
           OUT="$(cat outname.txt)"
-          F="$OUT.img"
-          [ -s "$F" ] || { echo "no full image to mirror"; exit 0; }
+          F="dist/$OUT.img"
+          [ -s "$F" ] || { echo "No image in dist to mirror"; exit 0; }
           SZ=$(ls -lh "$F" | awk '{print $5}')
           SHA=$(sha256sum "$F" | cut -d' ' -f1)
           echo ">> uploading $F ($SZ) to GoFile ..."
@@ -186,16 +186,9 @@ jobs:
           GF=$(echo "$R" | grep -oE '"downloadPage":"[^"]+"' | head -1 | cut -d'"' -f4)
           {
             echo ""
-            echo "### Direct download (no GitHub needed)"
-            if [ -n "$GF" ]; then
-              echo "- **GoFile:** $GF"
-              echo "  - this is the full, already-rejoined \`system.img\` ($SZ) - flash it as-is."
-            else
-              echo "- GoFile upload failed (see log). The split artifact above still works."
-            fi
+            echo "### Direct download"
+            if [ -n "$GF" ]; then echo "- **GoFile:** $GF ($SZ)"; else echo "- GoFile upload failed; GitHub artifact remains available."; fi
             echo ""
-            echo "SHA256: \`$SHA\`"
-            echo "> Anonymous host, no login. GoFile keeps the file while people download it and drops it after a stretch of no downloads - not permanent."
+            echo "SHA256: `$SHA`"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "GF=$GF"
-
