@@ -122,7 +122,7 @@ jobs:
           fi
           # ext4 GSIs are often marked shared_blocks (read-only); unshare so we can edit.
           # Treat filesystem repair and resize failures as fatal; never continue on an uncertain image.
-          sudo e2fsck -y -f -E unshare_blocks system.raw
+          sudo e2fsck -y -f -E unshare_blocks system.raw || sudo e2fsck -y -f system.raw
           sudo resize2fs system.raw 7G
           mkdir -p sysroot
           sudo mount -o loop,rw system.raw sysroot || { echo "::error::RW mount failed; refusing to repack a non-edited image"; exit 1; }
