@@ -80,8 +80,35 @@ def stage5():
             props.extend({"file": str(p), "property": m.group(1), "value": m.group(2)} for m in re.finditer(r"(?m)^([^#\s=]+)=([^\n]*)$", s) if m.group(1) in selected)
     record("5-validation", "audit", {"platform_xml_groups": groups, "properties": props, "tree_bytes": total, "file_count": file_count, "changed_files": report["changed"]})
 
+
+def stage6():
+    """Cross-partition consistency audit for core Android identity/version properties."""
+    keys = ("ro.build.version.sdk", "ro.build.version.release", "ro.build.version.security_patch", "ro.vndk.version", "ro.product.device", "ro.product.model", "ro.build.fingerprint")
+    values = {k: [] for k in keys}
+    parse_errors = []
+    for p in ROOT.rglob("build.prop"):
+        try:
+            lines = p.read_text(errors="replace").splitlines()
+        except OSError as exc:
+            parse_errors.append({"file": str(p), "error": str(exc)})
+            continue
+        for line_no, line in enumerate(lines, 1):
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k in values:
+                values[k].append({"file": str(p), "line": line_no, "value": v.strip()})
+    conflicts = {k: entries for k, entries in values.items() if len({e["value"] for e in entries}) > 1}
+    missing = [k for k, entries in values.items() if not entries]
+    details = {"property_sources": values, "conflicts": conflicts, "missing_properties": missing, "read_errors": parse_errors}
+    record("6-property-consistency", "needs-review" if conflicts or parse_errors else "audit", details)
+    if conflicts:
+        report["warnings"].append("Core Android properties differ across build.prop files; review partition precedence and compatibility before flashing.")
+    if parse_errors:
+        report["warnings"].append("Some build.prop files could not be read during consistency audit.")
+
 def main():
-    for fn in (stage1, stage2, stage3, stage4, stage5):
+    for fn in (stage1, stage2, stage3, stage4, stage5, stage6):
         fn()
     REPORT.write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
