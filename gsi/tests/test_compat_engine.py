@@ -14,7 +14,7 @@ class EngineTests(unittest.TestCase):
             data=self.run_engine(root,td)
             self.assertIn("ro.sf.lcd_density=420",p.read_text())
             first=p.read_text(); self.run_engine(root,td)
-            self.assertEqual(first,p.read_text()); self.assertEqual(5,len(data["stages"]))
+            self.assertEqual(first,p.read_text()); self.assertEqual(6,len(data["stages"]))
 
     def test_existing_density_is_updated_not_duplicated(self):
         with tempfile.TemporaryDirectory() as td:
@@ -46,5 +46,16 @@ class EngineTests(unittest.TestCase):
             stages={x["stage"]:x for x in data["stages"]}
             self.assertEqual("not-applicable",stages["2-bpf-network"]["status"])
             self.assertEqual("not-applicable",stages["3-apex"]["status"])
+
+
+    def test_core_property_conflict_audit(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); (root/"system").mkdir(); (root/"product").mkdir()
+            (root/"system"/"build.prop").write_text("ro.build.version.sdk=35\\nro.product.device=a31\\n")
+            (root/"product"/"build.prop").write_text("ro.build.version.sdk=36\\nro.product.device=a31\\n")
+            data=self.run_engine(root,td)
+            stage={x["stage"]:x for x in data["stages"]}["6-property-consistency"]
+            self.assertEqual("needs-review",stage["status"])
+            self.assertIn("ro.build.version.sdk",stage["details"]["conflicts"])
 
 if __name__=="__main__": unittest.main()
