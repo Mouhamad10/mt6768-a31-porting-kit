@@ -68,4 +68,14 @@ class EngineTests(unittest.TestCase):
             self.assertNotEqual(0,proc.returncode)
             self.assertNotIn("ro.sf.lcd_density=",p.read_text())
 
+    def test_missing_core_properties_are_reported(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); (root/"system").mkdir()
+            (root/"system"/"build.prop").write_text("ro.build.version.sdk=36\\n")
+            data=self.run_engine(root,td)
+            stage={x["stage"]:x for x in data["stages"]}["6-property-consistency"]
+            self.assertEqual("needs-review",stage["status"])
+            self.assertIn("ro.build.version.release",stage["details"]["missing_properties"])
+            self.assertTrue(any("absent from all build.prop" in w for w in data["warnings"]))
+
 if __name__=="__main__": unittest.main()
