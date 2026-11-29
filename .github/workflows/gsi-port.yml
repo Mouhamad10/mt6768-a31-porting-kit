@@ -126,9 +126,7 @@ jobs:
           cd work
           if ! grep -q "FS=ext4" fs.txt; then
             echo "::warning::input is not ext4 - cannot edit in place; passing image through unchanged for packaging"
-            if grep -q "FS=erofs" fs.txt && [ "$LCD_DENSITY" != "" ]; then
-              echo "EROFS input detected; preserving source filesystem without edits."
-            fi
+            echo "EROFS/unsupported filesystem input; preserving source without filesystem edits."
             echo "SRC=image" > src.txt
             exit 0
           fi
