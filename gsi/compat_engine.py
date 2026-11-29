@@ -103,9 +103,11 @@ def stage6():
     conflicts = {k: entries for k, entries in values.items() if len({e["value"] for e in entries}) > 1}
     missing = [k for k, entries in values.items() if not entries]
     details = {"property_sources": values, "conflicts": conflicts, "missing_properties": missing, "read_errors": parse_errors}
-    record("6-property-consistency", "needs-review" if conflicts or parse_errors else "audit", details)
+    record("6-property-consistency", "needs-review" if conflicts or missing or parse_errors else "audit", details)
     if conflicts:
         report["warnings"].append("Core Android properties differ across build.prop files; review partition precedence and compatibility before flashing.")
+    if missing:
+        report["warnings"].append("Core Android properties are absent from all build.prop files: " + ", ".join(missing))
     if parse_errors:
         report["warnings"].append("Some build.prop files could not be read during consistency audit.")
 
