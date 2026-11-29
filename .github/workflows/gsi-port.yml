@@ -41,11 +41,15 @@ jobs:
         with: { path: kit }
 
       - name: Validate workflow inputs
+        env:
+          DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
+          FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
+          LABEL: ${{ github.event.inputs.label || 'gsi' }}
         run: |
           set -e
-          D='${{ github.event.inputs.lcd_density || '420' }}'
-          F='${{ github.event.inputs.output_format || 'erofs' }}'
-          L='${{ github.event.inputs.label || 'gsi' }}'
+          D="$DENSITY"
+          F="$FORMAT"
+          L="$LABEL"
           [[ "$D" =~ ^[0-9]+$ ]] && [ "$D" -ge 100 ] && [ "$D" -le 1000 ] || { echo "::error::density must be 100..1000"; exit 1; }
           [ "$F" = "erofs" ] || [ "$F" = "ext4" ] || { echo "::error::output_format must be erofs or ext4"; exit 1; }
           [[ "$L" =~ ^[A-Za-z0-9._-]{1,60}$ ]] || { echo "::error::label contains unsafe characters"; exit 1; }
@@ -65,10 +69,12 @@ jobs:
             erofs-utils e2fsprogs zip file lz4 xxd
 
       - name: Download GSI
+        env:
+          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/k6mft1kM?download' }}
         run: |
           set -e
           mkdir -p work && cd work
-          URL='${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/k6mft1kM?download' }}'
+          URL="$GSI_URL"
           echo "Fetching (not printing the URL/token)..."
           # SourceForge mirror downloads can stall or return a temporary HTML page.
           # Retry with explicit connection and overall timeouts; preserve diagnostics.
@@ -113,6 +119,8 @@ jobs:
           else echo "FS=unknown" | tee fs.txt; echo "::warning::input is not ext4/erofs - may be a full ROM, not a GSI system image"; fi
 
       - name: Apply A31 system recipe
+        env:
+          LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
         run: |
           set -e
           cd work
@@ -129,7 +137,7 @@ jobs:
           echo "SRC=mount" > src.txt
           echo "root entries:"; sudo ls sysroot | head
           if grep -q "SRC=mount$" src.txt; then
-            D='${{ github.event.inputs.lcd_density || '420' }}'
+            D="$LCD_DENSITY"
             for f in $(sudo find sysroot -maxdepth 3 -name build.prop 2>/dev/null); do
               if ! sudo grep -q "A31 (SM-A315F) port" "$f"; then
                 echo "inject A31 props -> $f"
@@ -144,13 +152,15 @@ jobs:
           fi
 
       - name: Run conditional A31 compatibility engine (5 stages)
+        env:
+          LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
         run: |
           set -e
           cd work
           python3 ../kit/gsi/tests/test_compat_engine.py
           if grep -q "SRC=mount$" src.txt; then
             # The mounted ext4 tree is root-owned; run the engine elevated so its safe edit can succeed.
-            sudo env SYSROOT=sysroot LCD_DENSITY='${{ github.event.inputs.lcd_density || '420' }}' python3 ../kit/gsi/compat_engine.py
+            sudo env SYSROOT=sysroot LCD_DENSITY="$LCD_DENSITY" python3 ../kit/gsi/compat_engine.py
             sudo chown "$USER":"$USER" compat-report.json
             cp compat-report.json dist-compat-report.json
             {
@@ -165,11 +175,14 @@ jobs:
           fi
 
       - name: Repack image-only output
+        env:
+          LABEL: ${{ github.event.inputs.label || 'gsi' }}
+          FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
         run: |
           set -e
           cd work
-          OUT="system-a31-${{ github.event.inputs.label || 'gsi' }}"
-          FMT='${{ github.event.inputs.output_format || 'erofs' }}'
+          OUT="system-a31-$LABEL"
+          FMT="$FORMAT"
           if grep -q "SRC=image" src.txt; then
             cp system.raw "$OUT.img"
           elif [ "$FMT" = "erofs" ]; then
