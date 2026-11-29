@@ -1,26 +1,23 @@
-name: Compatibility Engine Tests
+name: Compatibility engine unit tests
+
 on:
-  push:
-    branches: [main, feature/stages-9-10-compatibility-engine]
-    paths:
-      - tools/compat_engine.py
-      - tools/hal_vendor_analyzer.py
-      - tools/port_validator.py
-      - tests/test_compat_engine.py
-      - tests/test_stages_11_12.py
-      - .github/workflows/compat-engine-tests.yml
   pull_request:
     paths:
-      - tools/compat_engine.py
-      - tools/hal_vendor_analyzer.py
-      - tools/port_validator.py
-      - tests/test_compat_engine.py
-      - tests/test_stages_11_12.py
-      - .github/workflows/compat-engine-tests.yml
+      - "gsi/compat_engine.py"
+      - "gsi/tests/test_compat_engine.py"
+      - ".github/workflows/compat-engine-tests.yml"
+  push:
+    branches:
+      - a31-compat-engine-5-stages
+    paths:
+      - "gsi/compat_engine.py"
+      - "gsi/tests/test_compat_engine.py"
+      - ".github/workflows/compat-engine-tests.yml"
+
 jobs:
   tests:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Python unit tests
-        run: python3 -m unittest discover -s tests -v
+      - name: Run compatibility engine tests
+        run: python3 gsi/tests/test_compat_engine.py
