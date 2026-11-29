@@ -1,5 +1,5 @@
 import tempfile,unittest,pathlib
-from linker_namespace_audit import scan
+from tools.linker_namespace_audit import scan
 class Tests(unittest.TestCase):
  def test_sections_directives_and_comments(self):
   with tempfile.TemporaryDirectory() as d:
