@@ -126,7 +126,11 @@ jobs:
           cd work
           if ! grep -q "FS=ext4" fs.txt; then
             echo "::warning::input is not ext4 - cannot edit in place; passing image through unchanged for packaging"
-            cp system.raw tree_src_is_image && echo "SRC=image" > src.txt && exit 0
+            if grep -q "FS=erofs" fs.txt && [ "$LCD_DENSITY" != "" ]; then
+              echo "EROFS input detected; preserving source filesystem without edits."
+            fi
+            echo "SRC=image" > src.txt
+            exit 0
           fi
           # ext4 GSIs are often marked shared_blocks (read-only); unshare so we can edit.
           # Treat filesystem repair and resize failures as fatal; never continue on an uncertain image.
