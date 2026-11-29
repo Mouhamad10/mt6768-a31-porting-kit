@@ -11,17 +11,17 @@ This engine is **conditional and evidence-first** for the A31 system-image workf
 - Stage 4 inventories OEM/framework names, DEX/JAR files and HAL-ish shared libraries.
 - Stage 5 extracts platform.xml group names, selected system properties, file count, byte size and changes.
 
-These audits deliberately do not automatically alter ELF, DEX, BPF maps/programs, SELinux policy, APEX payloads or vendor/boot partitions. Such changes require matching source/version, dependency, ABI, policy and boot-log evidence. The target output remains a system image.
+Stage 6 compares core version/device properties across build.prop files and flags mismatches for review.\n\nThese audits deliberately do not automatically alter ELF, DEX, BPF maps/programs, SELinux policy, APEX payloads or vendor/boot partitions. Such changes require matching source/version, dependency, ABI, policy and boot-log evidence. The target output remains a system image.
 
 ## Workflow permission correction
 The mounted ext4 system tree is mounted through sudo and is root-owned. The compatibility engine now runs with elevated permissions in the workflow to ensure its density edit can write to the mounted tree. The report is returned to the runner user's ownership afterwards.
 
 ## Regression tests
-Six isolated tests cover:
+Six isolated tests are present and intended to cover:
 1. Density insertion and idempotence plus six-stage report shape.
 2. Updating an existing density without duplicate keys.
 3. Conditional BPF/APEX detection, XML GID parsing and selected property extraction.
 4. Candidate absence correctly produces not-applicable statuses.
 5. Cross-partition SDK conflict detection.\n6. Invalid density rejection before tree modification.
 
-Tests were run in an isolated local harness using synthetic fixture trees. This is not a real GSI run, image repack, or device boot test.
+**Execution status:** the six tests have not yet been directly run and verified in CI or a local execution session. Existing unrelated repository Actions successes are not proof of these tests. This is not a real GSI run, image repack, or device boot test.
