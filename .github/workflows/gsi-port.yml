@@ -111,12 +111,12 @@ jobs:
             cp system.raw tree_src_is_image && echo "SRC=image" > src.txt && exit 0
           fi
           # ext4 GSIs are often marked shared_blocks (read-only); unshare so we can edit.
-          sudo e2fsck -y -f -E unshare_blocks system.raw || sudo e2fsck -y -f system.raw || true
-          sudo resize2fs system.raw 7G || true           # a little slack for edits
+          # Treat filesystem repair and resize failures as fatal; never continue on an uncertain image.
+          sudo e2fsck -y -f -E unshare_blocks system.raw
+          sudo resize2fs system.raw 7G
           mkdir -p sysroot
-          if sudo mount -o loop,rw system.raw sysroot; then echo "SRC=mount" > src.txt; else
-            sudo mount -o loop,ro system.raw sysroot; echo "SRC=mount-ro" > src.txt
-            echo "::warning::rw mount failed - editing skipped, will still shrink/repack"; fi
+          sudo mount -o loop,rw system.raw sysroot || { echo "::error::RW mount failed; refusing to repack a non-edited image"; exit 1; }
+          echo "SRC=mount" > src.txt
           echo "root entries:"; sudo ls sysroot | head
           if grep -q "SRC=mount$" src.txt; then
             D='${{ github.event.inputs.lcd_density || '420' }}'
@@ -166,14 +166,19 @@ jobs:
             sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot
             sudo umount sysroot || true
           else
-            sudo umount sysroot || true
-            sudo e2fsck -y -f system.raw || true
-            sudo resize2fs -M system.raw || true
+            sudo umount sysroot
+            sudo e2fsck -y -f system.raw
+            sudo resize2fs -M system.raw
             cp system.raw "$OUT.img"
           fi
           rm -f system.raw
           sudo chown "$USER" "$OUT.img" 2>/dev/null || true
-          echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $(file -b "$OUT.img")"
+          test -s "$OUT.img" || { echo "::error::output image is empty"; exit 1; }
+          OUTTYPE="$(file -b "$OUT.img")"
+          echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $OUTTYPE"
+          if grep -q "SRC=mount$" src.txt && [ "$FMT" = "erofs" ]; then
+            echo "$OUTTYPE" | grep -qi erofs || { echo "::error::expected EROFS output"; exit 1; }
+          fi
           mkdir -p dist
           mv "$OUT.img" dist/
           echo "$OUT" > outname.txt
