@@ -139,7 +139,9 @@ jobs:
           cd work
           python3 ../kit/gsi/tests/test_compat_engine.py
           if grep -q "SRC=mount$" src.txt; then
-            SYSROOT=sysroot LCD_DENSITY='${{ github.event.inputs.lcd_density || '420' }}' python3 ../kit/gsi/compat_engine.py
+            # The mounted ext4 tree is root-owned; run the engine elevated so its safe edit can succeed.
+            sudo env SYSROOT=sysroot LCD_DENSITY='${{ github.event.inputs.lcd_density || '420' }}' python3 ../kit/gsi/compat_engine.py
+            sudo chown "$USER":"$USER" compat-report.json
             cp compat-report.json dist-compat-report.json
             {
               echo "### Compatibility engine report"
