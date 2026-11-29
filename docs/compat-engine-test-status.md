@@ -17,11 +17,11 @@ These audits deliberately do not automatically alter ELF, DEX, BPF maps/programs
 The mounted ext4 system tree is mounted through sudo and is root-owned. The compatibility engine now runs with elevated permissions in the workflow to ensure its density edit can write to the mounted tree. The report is returned to the runner user's ownership afterwards.
 
 ## Regression tests
-Five isolated tests cover:
-1. Density insertion and idempotence plus five-stage report shape.
+Six isolated tests cover:
+1. Density insertion and idempotence plus six-stage report shape.
 2. Updating an existing density without duplicate keys.
 3. Conditional BPF/APEX detection, XML GID parsing and selected property extraction.
 4. Candidate absence correctly produces not-applicable statuses.
-5. Cross-partition SDK conflict detection.
+5. Cross-partition SDK conflict detection.\n6. Invalid density rejection before tree modification.
 
 Tests were run in an isolated local harness using synthetic fixture trees. This is not a real GSI run, image repack, or device boot test.
