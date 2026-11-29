@@ -51,8 +51,8 @@ class EngineTests(unittest.TestCase):
     def test_core_property_conflict_audit(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); (root/"system").mkdir(); (root/"product").mkdir()
-            (root/"system"/"build.prop").write_text("ro.build.version.sdk=35\\nro.product.device=a31\\n")
-            (root/"product"/"build.prop").write_text("ro.build.version.sdk=36\\nro.product.device=a31\\n")
+            (root/"system"/"build.prop").write_text("ro.build.version.sdk=35\nro.product.device=a31\n")
+            (root/"product"/"build.prop").write_text("ro.build.version.sdk=36\nro.product.device=a31\n")
             data=self.run_engine(root,td)
             stage={x["stage"]:x for x in data["stages"]}["6-property-consistency"]
             self.assertEqual("needs-review",stage["status"])
@@ -62,7 +62,7 @@ class EngineTests(unittest.TestCase):
     def test_invalid_density_rejected_before_edits(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); (root/"system").mkdir()
-            p=root/"system"/"build.prop"; p.write_text("ro.build.id=test\\n")
+            p=root/"system"/"build.prop"; p.write_text("ro.build.id=test\n")
             env=os.environ.copy(); env["SYSROOT"]=str(root); env["LCD_DENSITY"]="9999"
             proc=subprocess.run(["python3",str(ENGINE)],cwd=td,env=env,capture_output=True)
             self.assertNotEqual(0,proc.returncode)
