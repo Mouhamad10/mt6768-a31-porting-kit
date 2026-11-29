@@ -141,6 +141,12 @@ jobs:
           if grep -q "SRC=mount$" src.txt; then
             SYSROOT=sysroot LCD_DENSITY='${{ github.event.inputs.lcd_density || '420' }}' python3 ../kit/gsi/compat_engine.py
             cp compat-report.json dist-compat-report.json
+            {
+              echo "### Compatibility engine report"
+              echo ' ```json'
+              cat compat-report.json
+              echo ' ```'
+            } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Input filesystem is not mounted writable; conditional engine stages requiring tree edits are skipped."
             echo '{"stages":[{"stage":"all","status":"skipped","reason":"image passthrough or mount unavailable"}]}' > dist-compat-report.json
