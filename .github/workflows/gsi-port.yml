@@ -40,6 +40,16 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: kit }
 
+      - name: Validate workflow inputs
+        run: |
+          set -e
+          D='${{ github.event.inputs.lcd_density || '420' }}'
+          F='${{ github.event.inputs.output_format || 'erofs' }}'
+          L='${{ github.event.inputs.label || 'gsi' }}'
+          [[ "$D" =~ ^[0-9]+$ ]] && [ "$D" -ge 100 ] && [ "$D" -le 1000 ] || { echo "::error::density must be 100..1000"; exit 1; }
+          [ "$F" = "erofs" ] || [ "$F" = "ext4" ] || { echo "::error::output_format must be erofs or ext4"; exit 1; }
+          [[ "$L" =~ ^[A-Za-z0-9._-]{1,60}$ ]] || { echo "::error::label contains unsafe characters"; exit 1; }
+
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
