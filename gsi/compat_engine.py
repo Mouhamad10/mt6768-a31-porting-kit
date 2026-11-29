@@ -19,25 +19,38 @@ def stage2():
  ev=[]
  for p in ROOT.rglob("*"):
   if p.is_file() and any(k in p.name.lower() for k in keys):ev.append(str(p))
- record("2-bpf-network","needs-review" if ev else "not-applicable",{"candidates":ev})
- if ev:report["warnings"].append("BPF files found. Kernel 4.14 incompatibility requires object/verifier/ELF evidence; no offsets or binaries are blindly patched.")
+ policy=[str(p) for p in ROOT.rglob("*") if p.is_file() and (p.suffix in (".cil",".te") or "sepolicy" in p.name.lower())]
+ details={"bpf_candidates":ev,"sepolicy_candidates":policy[:300],"sepolicy_candidate_count":len(policy)}
+ record("2-bpf-network","needs-review" if ev or policy else "not-applicable",details)
+ if ev or policy:report["warnings"].append("BPF/SELinux candidate files found. Compatibility is audited only; patches require matching Kernel/verifier/policy evidence.")
 def stage3():
  found=[str(p) for p in ROOT.rglob("*") if p.is_file() and (p.name.endswith(".capex") or "_compressed.apex" in p.name)]
- record("3-apex","needs-review" if found else "not-applicable",{"compressed_apex":found})
- if found:report["warnings"].append("Compressed APEX found. No replacement is applied until payload/version/signature compatibility is established.")
+ ap=[str(p) for p in ROOT.rglob("*") if p.is_file() and p.suffix==".apex"]
+ record("3-apex","needs-review" if found or ap else "not-applicable",{"compressed_apex":found,"flat_apex":ap[:300],"flat_apex_count":len(ap)})
+ if found or ap:report["warnings"].append("APEX components inventoried. Do not replace payloads without matching Android release, manifests, signatures and dependency checks.")
 def stage4():
  keys=("oplus","oppo","qualcomm","qti","soundtrigger","geocoder","performance","composer","bluetooth")
  found=[str(p) for p in ROOT.rglob("*") if p.is_file() and any(k in p.name.lower() for k in keys)]
- record("4-framework-hal","needs-review" if found else "not-applicable",{"candidate_paths":found[:300],"candidate_count":len(found)})
- if found:report["warnings"].append("Framework/HAL candidates inventoried only. System-only image cannot patch vendor/boot; DEX/ELF mutation is gated on validated signatures/versions.")
+ dex=[str(p) for p in ROOT.rglob("*") if p.is_file() and p.suffix in (".dex",".jar")]
+ hal=[str(p) for p in ROOT.rglob("*") if p.is_file() and (p.name.endswith(".so") and any(k in p.name.lower() for k in ("hal","hw","vendor")))]
+ record("4-framework-hal","needs-review" if found or dex or hal else "not-applicable",{"vendor_framework_candidates":found[:300],"dex_candidates":dex[:300],"hal_library_candidates":hal[:300],"counts":{"vendor":len(found),"dex":len(dex),"hal":len(hal)}})
+ if found or dex or hal:report["warnings"].append("Framework/HAL candidates inventoried only. System-only image cannot patch vendor/boot; DEX/ELF changes require validated per-ROM patch rules.")
 def stage5():
- groups=[]
- for p in ROOT.rglob("platform.xml"):
-  try:s=p.read_text(errors="replace")
+ groups=[]; props=[]; file_count=0;total=0
+ for p in ROOT.rglob("*"):
+  if not p.is_file():continue
+  file_count+=1
+  try:total+=p.stat().st_size
   except OSError:continue
-  groups.extend({"file":str(p),"gid":m.group(1)} for m in re.finditer(r'<group\s+gid="([^"]+)"',s))
- total=sum(p.stat().st_size for p in ROOT.rglob("*") if p.is_file())
- record("5-validation","audit",{"platform_xml_groups":groups,"tree_bytes":total,"changed_files":report["changed"]})
+  if p.name=="platform.xml":
+   try:s=p.read_text(errors="replace")
+   except OSError:continue
+   groups.extend({"file":str(p),"gid":m.group(1)} for m in re.finditer(r'<group\\s+gid="([^"]+)"',s))
+  if p.name=="build.prop":
+   try:s=p.read_text(errors="replace")
+   except OSError:continue
+   props.extend({"file":str(p),"property":m.group(1),"value":m.group(2)} for m in re.finditer(r"(?m)^([^#\\s=]+)=([^\\n]*)$",s) if m.group(1) in ("ro.build.version.sdk","ro.build.version.release","ro.product.device","ro.product.model","ro.sf.lcd_density","ro.vndk.version"))
+ record("5-validation","audit",{"platform_xml_groups":groups,"properties":props,"tree_bytes":total,"file_count":file_count,"changed_files":report["changed"]})
 def main():
  for fn in (stage1,stage2,stage3,stage4,stage5):fn()
  REPORT.write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
