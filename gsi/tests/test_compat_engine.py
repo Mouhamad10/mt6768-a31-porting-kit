@@ -58,4 +58,14 @@ class EngineTests(unittest.TestCase):
             self.assertEqual("needs-review",stage["status"])
             self.assertIn("ro.build.version.sdk",stage["details"]["conflicts"])
 
+
+    def test_invalid_density_rejected_before_edits(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); (root/"system").mkdir()
+            p=root/"system"/"build.prop"; p.write_text("ro.build.id=test\\n")
+            env=os.environ.copy(); env["SYSROOT"]=str(root); env["LCD_DENSITY"]="9999"
+            proc=subprocess.run(["python3",str(ENGINE)],cwd=td,env=env,capture_output=True)
+            self.assertNotEqual(0,proc.returncode)
+            self.assertNotIn("ro.sf.lcd_density=",p.read_text())
+
 if __name__=="__main__": unittest.main()
