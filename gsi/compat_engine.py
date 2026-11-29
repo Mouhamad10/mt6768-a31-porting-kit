@@ -3,7 +3,9 @@
 import os, re, json, pathlib
 
 ROOT = pathlib.Path(os.environ.get("SYSROOT", "sysroot"))
-DENSITY = os.environ.get("LCD_DENSITY", "420")\nif not re.fullmatch(r"[1-9][0-9]{2,3}", DENSITY) or not 100 <= int(DENSITY) <= 1000:\n    raise ValueError("LCD_DENSITY must be an integer between 100 and 1000")
+DENSITY = os.environ.get("LCD_DENSITY", "420")
+if not re.fullmatch(r"[1-9][0-9]{2,3}", DENSITY) or not 100 <= int(DENSITY) <= 1000:
+    raise ValueError("LCD_DENSITY must be an integer between 100 and 1000")
 REPORT = pathlib.Path("compat-report.json")
 report = {"device": "Samsung A31 MT6768 / stock vendor Android 12 / kernel 4.14", "stages": [], "changed": [], "warnings": []}
 
