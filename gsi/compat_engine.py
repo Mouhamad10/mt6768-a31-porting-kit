@@ -174,8 +174,66 @@ def stage10():
     if parsed or errors:
         report["warnings"].append("VINTF manifest/matrix files inventoried only; declarations require vendor/device compatibility evidence.")
 
+def stage11():
+    """Audit priv-app/app package layout and permission XML references."""
+    app_dirs, priv_dirs, perm_xml, names = [], [], [], []
+    for p in ROOT.rglob("*"):
+        try:
+            if p.is_dir() and p.name in ("app", "priv-app"):
+                (priv_dirs if p.name == "priv-app" else app_dirs).append(str(p))
+            elif p.is_file() and p.suffix.lower() == ".xml" and ("permission" in p.name.lower() or "privapp" in p.name.lower()):
+                perm_xml.append(str(p))
+                content = p.read_text(errors="replace")
+                names.extend({"file":str(p),"permission":m.group(1)} for m in re.finditer(r'<permission\s+name="([^"]+)"',content))
+        except OSError:
+            continue
+    record("11-package-permissions", "needs-review" if priv_dirs or perm_xml else "not-applicable",
+           {"app_dirs":app_dirs[:200],"priv_app_dirs":priv_dirs[:200],"permission_xml":perm_xml[:300],"permission_names":names[:500]})
+    if priv_dirs or perm_xml:
+        report["warnings"].append("Privileged package/permission XML inventory only; permission grants and package placement are not altered.")
+
+def stage12():
+    """Inventory firmware and module artifacts found inside system."""
+    candidates=[]
+    for p in ROOT.rglob("*"):
+        if p.is_file() and (p.suffix.lower() in (".ko",".bin",".fw") or "firmware" in p.parts or "modules" in p.parts):
+            candidates.append(str(p))
+    record("12-firmware-modules", "needs-review" if candidates else "not-applicable", {"candidates":candidates[:500],"count":len(candidates)})
+    if candidates:
+        report["warnings"].append("Firmware/module paths detected; hardware compatibility must be confirmed against A31 vendor/kernel.")
+
+def stage13():
+    """Inventory boot animation and font/UI assets."""
+    candidates=[]
+    for p in ROOT.rglob("*"):
+        if p.is_file() and (p.name.lower().startswith("bootanimation") or p.suffix.lower() in (".ttf",".otf") or "font" in p.parts):
+            candidates.append({"path":str(p),"bytes":p.stat().st_size})
+    record("13-ui-assets", "needs-review" if candidates else "not-applicable", {"candidates":candidates[:500],"count":len(candidates)})
+    if candidates:
+        report["warnings"].append("UI assets inventoried only; assets are not replaced.")
+
+def stage14():
+    """Audit duplicate shared-library basenames."""
+    groups={}
+    for p in ROOT.rglob("*.so"):
+        if p.is_file(): groups.setdefault(p.name,[]).append(str(p))
+    duplicates={k:v for k,v in groups.items() if len(v)>1}
+    record("14-library-duplicates", "needs-review" if duplicates else "audit", {"duplicate_basenames":duplicates})
+    if duplicates:
+        report["warnings"].append("Duplicate library basenames found; basename duplication alone does not imply conflict.")
+
+def stage15():
+    """Count common config-file types by top-level partition."""
+    counts={}
+    for p in ROOT.rglob("*"):
+        if p.is_file() and p.suffix.lower() in (".xml",".rc",".prop",".conf",".cfg"):
+            part=p.parts[len(ROOT.parts)] if len(p.parts)>len(ROOT.parts) else "root"
+            bucket=counts.setdefault(part,{})
+            bucket[p.suffix.lower()]=bucket.get(p.suffix.lower(),0)+1
+    record("15-config-surface", "audit", {"partition_extension_counts":counts})
+
 def main():
-    for fn in (stage1, stage2, stage3, stage4, stage5, stage6, stage7, stage8, stage9, stage10):
+    for fn in (stage1, stage2, stage3, stage4, stage5, stage6, stage7, stage8, stage9, stage10, stage11, stage12, stage13, stage14, stage15):
         fn()
     REPORT.write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
