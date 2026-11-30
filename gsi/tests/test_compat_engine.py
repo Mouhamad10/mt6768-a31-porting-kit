@@ -4,7 +4,8 @@ ENGINE=pathlib.Path(__file__).resolve().parents[1]/"compat_engine.py"
 class EngineTests(unittest.TestCase):
     def run_engine(self, root, cwd, density="420"):
         env=os.environ.copy(); env["SYSROOT"]=str(root); env["LCD_DENSITY"]=density
-        proc=subprocess.run(["python3",str(ENGINE)],cwd=cwd,env=env,capture_output=True, text=True)\n        if proc.returncode: raise AssertionError(proc.stderr or proc.stdout)
+        proc=subprocess.run(["python3",str(ENGINE)],cwd=cwd,env=env,capture_output=True, text=True)
+        if proc.returncode: raise AssertionError(proc.stderr or proc.stdout)
         return json.loads((pathlib.Path(cwd)/"compat-report.json").read_text())
 
     def test_density_idempotence_and_ten_stages(self):
@@ -71,7 +72,7 @@ class EngineTests(unittest.TestCase):
     def test_missing_core_properties_are_reported(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); (root/"system").mkdir()
-            (root/"system"/"build.prop").write_text("ro.build.version.sdk=36\\n")
+            (root/"system"/"build.prop").write_text("ro.build.version.sdk=36\n")
             data=self.run_engine(root,td)
             stage={x["stage"]:x for x in data["stages"]}["6-property-consistency"]
             self.assertEqual("needs-review",stage["status"])
@@ -81,7 +82,7 @@ class EngineTests(unittest.TestCase):
     def test_second_five_stage_inventory(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); (root/"system"/"etc"/"init").mkdir(parents=True); (root/"system"/"overlay").mkdir(); (root/"system"/"etc"/"vintf").mkdir(parents=True)
-            (root/"system"/"etc"/"init"/"demo.rc").write_text("service demo /system/bin/demo\\n    class core\\n")
+            (root/"system"/"etc"/"init"/"demo.rc").write_text("service demo /system/bin/demo\n    class core\n")
             (root/"system"/"overlay"/"demo.apk").write_bytes(b"apk")
             perm=root/"system"/"etc"/"permissions"/"privapp-permissions-demo.xml"
             perm.parent.mkdir(parents=True,exist_ok=True)
