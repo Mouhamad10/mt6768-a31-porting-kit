@@ -199,6 +199,23 @@ jobs:
           OUT="system-a31-$LABEL"
           FMT="$FORMAT"
           if grep -qE "SRC=(mount|tree)$" src.txt; then
+            # Record a content/link manifest of the final edited tree before filesystem construction.
+            sudo python3 - sysroot source-manifest.json <<'PY'
+          import hashlib,json,os,sys
+          root,output=sys.argv[1:]
+          items={}
+          for base,dirs,files in os.walk(root,followlinks=False):
+              for name in dirs+files:
+                  p=os.path.join(base,name); rel=os.path.relpath(p,root)
+                  if os.path.islink(p): items[rel]={"type":"link","target":os.readlink(p)}
+                  elif os.path.isfile(p):
+                      h=hashlib.sha256()
+                      with open(p,"rb") as f:
+                          for b in iter(lambda:f.read(1024*1024),b""): h.update(b)
+                      items[rel]={"type":"file","sha256":h.hexdigest()}
+          with open(output,"w") as f: json.dump(items,f,sort_keys=True)
+          print(f"Manifest entries: {len(items)}")
+          PY
             if [ "$FMT" = "erofs" ]; then
               sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot
             else
@@ -233,8 +250,26 @@ jobs:
           fi
           VERIFIED_PROPS="$(sudo find verify-root -type f -name build.prop | wc -l)"
           [ "$VERIFIED_PROPS" -gt 0 ] || { sudo umount verify-root; echo "::error::no build.prop found in output"; exit 1; }
+          sudo python3 - source-manifest.json verify-root <<'PY'
+          import hashlib,json,os,sys
+          expected_file,root=sys.argv[1:]
+          expected=json.load(open(expected_file)); actual={}
+          for base,dirs,files in os.walk(root,followlinks=False):
+              for name in dirs+files:
+                  p=os.path.join(base,name); rel=os.path.relpath(p,root)
+                  if os.path.islink(p): actual[rel]={"type":"link","target":os.readlink(p)}
+                  elif os.path.isfile(p):
+                      h=hashlib.sha256()
+                      with open(p,"rb") as f:
+                          for b in iter(lambda:f.read(1024*1024),b""): h.update(b)
+                      actual[rel]={"type":"file","sha256":h.hexdigest()}
+          missing=sorted(set(expected)-set(actual)); extra=sorted(set(actual)-set(expected)); changed=sorted(k for k in expected.keys()&actual.keys() if expected[k]!=actual[k])
+          print(f"manifest: expected={len(expected)} actual={len(actual)} missing={len(missing)} extra={len(extra)} changed={len(changed)}")
+          if missing or extra or changed:
+              print("Mismatch samples:",missing[:10],extra[:10],changed[:10]); sys.exit(1)
+          PY
           sudo umount verify-root
-          echo "Verified read-only mount and density=$LCD_DENSITY across rebuilt image (build.prop files: $VERIFIED_PROPS)."
+          echo "Verified read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS)."
           mkdir -p dist
           mv "$OUT.img" dist/
           echo "$OUT" > outname.txt
