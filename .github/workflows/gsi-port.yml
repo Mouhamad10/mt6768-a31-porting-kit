@@ -137,7 +137,7 @@ jobs:
         run: |
           set -e
           cd work
-          FS="$(cat fs.txt)"
+          FS="$(sed 's/^FS=//' fs.txt)"
           mkdir -p sysroot
           if [ "$FS" = "ext4" ]; then
             sudo e2fsck -y -f -E unshare_blocks system.raw || sudo e2fsck -y -f system.raw
