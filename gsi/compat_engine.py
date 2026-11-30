@@ -111,8 +111,71 @@ def stage6():
     if parse_errors:
         report["warnings"].append("Some build.prop files could not be read during consistency audit.")
 
+def stage7():
+    """Inventory init scripts, rc service declarations and service binaries."""
+    rc_files = [str(p) for p in ROOT.rglob("*.rc") if p.is_file()]
+    declarations = []
+    for p in ROOT.rglob("*.rc"):
+        try:
+            for n, line in enumerate(p.read_text(errors="replace").splitlines(), 1):
+                if re.match(r"^\\s*service\\s+", line):
+                    declarations.append({"file": str(p), "line": n, "declaration": line.strip()[:300]})
+        except OSError:
+            continue
+    record("7-init-services", "needs-review" if rc_files or declarations else "not-applicable",
+           {"rc_files": rc_files[:300], "service_declarations": declarations[:500], "rc_count": len(rc_files), "service_count": len(declarations)})
+    if rc_files or declarations:
+        report["warnings"].append("Init/service configuration inventoried; service changes require matching init context, SELinux and dependency validation.")
+
+def stage8():
+    """Audit filesystem links and writable/set-ID candidates without modifying them."""
+    dangling, writable, setid, symlinks = [], [], [], []
+    for p in ROOT.rglob("*"):
+        try:
+            if p.is_symlink():
+                symlinks.append(str(p))
+                if not p.exists():
+                    dangling.append({"path": str(p), "target": os.readlink(p)})
+            elif p.is_dir():
+                mode = p.stat().st_mode
+                if mode & 0o002:
+                    writable.append({"path": str(p), "mode": oct(mode & 0o777)})
+            elif p.is_file():
+                mode = p.stat().st_mode
+                if mode & (0o4000 | 0o2000):
+                    setid.append({"path": str(p), "mode": oct(mode & 0o7777)})
+        except OSError:
+            continue
+    status = "needs-review" if dangling or writable or setid else "audit"
+    record("8-filesystem-metadata", status, {"symlink_count": len(symlinks), "dangling_symlinks": dangling[:300], "world_writable_dirs": writable[:300], "setid_files": setid[:300]})
+    if dangling or writable or setid:
+        report["warnings"].append("Filesystem metadata anomalies/candidates detected; review permissions and link targets before repacking.")
+
+def stage9():
+    """Inventory overlays and app package files."""
+    overlays = [str(p) for p in ROOT.rglob("*") if p.is_file() and ("overlay" in str(p.parent).lower() or p.name.endswith(".overlay.apk"))]
+    apk = [str(p) for p in ROOT.rglob("*.apk") if p.is_file()]
+    record("9-overlay-packages", "needs-review" if overlays or apk else "not-applicable", {"overlay_candidates": overlays[:500], "overlay_count": len(overlays), "apk_files": apk[:500], "apk_count": len(apk)})
+    if overlays or apk:
+        report["warnings"].append("Overlay/APK inventory only; package manifests, signatures, target SDK and overlay mappings require validation before replacement.")
+
+def stage10():
+    """Inventory VINTF manifests and fragments; do not merge or rewrite declarations."""
+    vintf = [p for p in ROOT.rglob("*") if p.is_file() and (p.name.lower().startswith("manifest") or p.name.lower().startswith("compatibility_matrix")) and p.suffix.lower() in (".xml",)]
+    parsed, errors = [], []
+    for p in vintf[:500]:
+        try:
+            s = p.read_text(errors="replace")
+            tags = sorted(set(re.findall(r"<\\s*([A-Za-z0-9_:-]+)", s)))
+            parsed.append({"file": str(p), "tags": tags[:100], "bytes": p.stat().st_size})
+        except OSError as exc:
+            errors.append({"file": str(p), "error": str(exc)})
+    record("10-vintf-inventory", "needs-review" if parsed or errors else "not-applicable", {"xml_inventory": parsed, "file_count": len(vintf), "read_errors": errors})
+    if parsed or errors:
+        report["warnings"].append("VINTF manifest/matrix files inventoried only; declarations require vendor/device compatibility evidence.")
+
 def main():
-    for fn in (stage1, stage2, stage3, stage4, stage5, stage6):
+    for fn in (stage1, stage2, stage3, stage4, stage5, stage6, stage7, stage8, stage9, stage10):
         fn()
     REPORT.write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
