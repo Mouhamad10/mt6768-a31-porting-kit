@@ -152,4 +152,5 @@ class EngineTests(unittest.TestCase):
         self.assertIn('mkfs.erofs -zlz4hc',text)
         self.assertNotIn('echo "SRC=image" > src.txt',text)
         self.assertIn('No extracted source tree to repack',text)
-\nif __name__=="__main__": unittest.main()
+
+if __name__=="__main__": unittest.main()
