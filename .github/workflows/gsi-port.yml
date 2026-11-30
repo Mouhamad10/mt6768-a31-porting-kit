@@ -52,7 +52,7 @@ jobs:
           L="$LABEL"
           [[ "$D" =~ ^[0-9]+$ ]] && [ "$D" -ge 100 ] && [ "$D" -le 1000 ] || { echo "::error::density must be 100..1000"; exit 1; }
           [ "$F" = "erofs" ] || [ "$F" = "ext4" ] || { echo "::error::output_format must be erofs or ext4"; exit 1; }
-          [[ "$L" =~ ^[A-Za-z0-9._-]{1,60}$ ]] || { echo "::error::label contains unsafe characters"; exit 1; }
+          [[ "$L" =~ ^[A-Za-z0-9._\ -]{1,60}$ ]] || { echo "::error::label must be 1-60 characters (letters, numbers, spaces, dot, underscore, hyphen)"; exit 1; }
 
       - name: Free disk space
         run: |
