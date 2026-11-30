@@ -14,7 +14,7 @@ class EngineTests(unittest.TestCase):
             data=self.run_engine(root,td)
             self.assertIn("ro.sf.lcd_density=420",p.read_text())
             first=p.read_text(); self.run_engine(root,td)
-            self.assertEqual(first,p.read_text()); self.assertEqual(10,len(data["stages"]))
+            self.assertEqual(first,p.read_text()); self.assertEqual(15,len(data["stages"]))
 
     def test_existing_density_is_updated_not_duplicated(self):
         with tempfile.TemporaryDirectory() as td:
@@ -82,13 +82,13 @@ class EngineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); (root/"system"/"etc"/"init").mkdir(parents=True); (root/"system"/"overlay").mkdir(); (root/"system"/"etc"/"vintf").mkdir(parents=True)
             (root/"system"/"etc"/"init"/"demo.rc").write_text("service demo /system/bin/demo\\n    class core\\n")
-            (root/"system"/"overlay"/"demo.apk").write_bytes(b"apk")
+            (root/"system"/"overlay"/"demo.apk").write_bytes(b"apk")\n            (root/"system"/"etc"/"permissions"/"privapp-permissions-demo.xml").parent.mkdir(parents=True,exist_ok=True)\n            (root/"system"/"etc"/"permissions"/"privapp-permissions-demo.xml").write_text("<permissions><permission name=\\"android.permission.TEST\\"/></permissions>")
             (root/"system"/"etc"/"vintf"/"manifest.xml").write_text("<manifest><hal/></manifest>")
             (root/"system"/"dangling").symlink_to("missing-target")
             data=self.run_engine(root,td)
             stages={x["stage"]:x for x in data["stages"]}
             self.assertEqual("needs-review",stages["7-init-services"]["status"])
-            self.assertEqual(1,stages["7-init-services"]["details"]["service_count"])
+            self.assertEqual(1,stages["7-init-services"]["details"]["service_count"])\n            self.assertEqual(15,len(data["stages"]))\n            self.assertEqual("needs-review",stages["11-package-permissions"]["status"])\n            self.assertEqual("audit",stages["14-library-duplicates"]["status"])\n            self.assertEqual("audit",stages["15-config-surface"]["status"])
             self.assertEqual("needs-review",stages["8-filesystem-metadata"]["status"])
             self.assertEqual("needs-review",stages["9-overlay-packages"]["status"])
             self.assertEqual("needs-review",stages["10-vintf-inventory"]["status"])
