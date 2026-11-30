@@ -178,12 +178,7 @@ jobs:
             sudo env SYSROOT=sysroot LCD_DENSITY="$LCD_DENSITY" python3 ../kit/gsi/compat_engine.py
             sudo chown "$USER":"$USER" compat-report.json
             cp compat-report.json dist-compat-report.json
-            {
-              echo "### Compatibility engine report"
-              echo ' ```json'
-              cat compat-report.json
-              echo ' ```'
-            } >> "$GITHUB_STEP_SUMMARY"
+            # Keep the detailed report in the workspace, but do not print it into the Actions summary.
           else
             echo "Compatibility stages were skipped only if no extracted writable tree was available."
             echo '{"stages":[{"stage":"all","status":"skipped","reason":"image passthrough or mount unavailable"}]}' > dist-compat-report.json
