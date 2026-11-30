@@ -232,6 +232,55 @@ def stage15():
             bucket[p.suffix.lower()]=bucket.get(p.suffix.lower(),0)+1
     record("15-config-surface", "audit", {"partition_extension_counts":counts})
 
+
+def stage16():
+    """Audit partition directory/layout and build.prop presence/size."""
+    expected=("system","system_ext","product","vendor","odm")
+    details={}
+    for name in expected:
+        p=ROOT/name
+        details[name]={"present":p.exists(),"build_prop":(str(p/"build.prop") if (p/"build.prop").is_file() else None),"bytes":sum(x.stat().st_size for x in p.rglob("*") if x.is_file()) if p.exists() else 0}
+    absent=[k for k,v in details.items() if not v["present"]]
+    record("16-partition-layout","needs-review" if absent else "audit",{"partitions":details,"missing":absent})
+
+def stage17():
+    """Inventory SELinux file-context rule files."""
+    candidates=[str(p) for p in ROOT.rglob("*") if p.is_file() and ("file_context" in p.name.lower() or p.name.endswith(".fc"))]
+    lines=[]
+    for p in ROOT.rglob("*"):
+        if p.is_file() and ("file_context" in p.name.lower() or p.name.endswith(".fc")):
+            try: lines.append({"file":str(p),"rule_lines":sum(1 for line in p.read_text(errors="replace").splitlines() if line.strip() and not line.lstrip().startswith("#"))})
+            except OSError: pass
+    record("17-selinux-file-contexts","needs-review" if candidates else "not-applicable",{"files":candidates[:300],"rule_counts":lines,"count":len(candidates)})
+
+def stage18():
+    """Inventory linker configuration/namespace files."""
+    candidates=[str(p) for p in ROOT.rglob("*") if p.is_file() and (p.name.startswith("ld.config") or p.name in (" linker.config","linker.config"))]
+    record("18-linker-config","needs-review" if candidates else "not-applicable",{"files":candidates[:300],"count":len(candidates)})
+
+def stage19():
+    """Inventory init property triggers and import directives."""
+    rc=[]
+    for p in ROOT.rglob("*.rc"):
+        try:
+            for n,line in enumerate(p.read_text(errors="replace").splitlines(),1):
+                s=line.strip()
+                if s.startswith("on ") or s.startswith("import "):
+                    rc.append({"file":str(p),"line":n,"directive":s[:300]})
+        except OSError: pass
+    record("19-init-triggers-imports","needs-review" if rc else "not-applicable",{"directives":rc[:500],"count":len(rc)})
+
+def stage20():
+    """Check XML well-formedness without modifying source files."""
+    files=[p for p in ROOT.rglob("*.xml") if p.is_file()]
+    valid,bad=[],[]
+    import xml.etree.ElementTree as ET
+    for p in files[:2000]:
+        try: ET.parse(p); valid.append(str(p))
+        except (ET.ParseError,OSError) as exc: bad.append({"file":str(p),"error":str(exc)[:300]})
+    record("20-xml-wellformedness","needs-review" if bad else ("audit" if files else "not-applicable"),{"checked":len(valid)+len(bad),"valid_count":len(valid),"invalid":bad[:300],"invalid_count":len(bad)})
+
+
 def main():
     for fn in (stage1, stage2, stage3, stage4, stage5, stage6, stage7, stage8, stage9, stage10, stage11, stage12, stage13, stage14, stage15, stage16, stage17, stage18, stage19, stage20):
         fn()
