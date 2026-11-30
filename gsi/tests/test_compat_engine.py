@@ -78,8 +78,6 @@ class EngineTests(unittest.TestCase):
             self.assertIn("ro.build.version.release",stage["details"]["missing_properties"])
             self.assertTrue(any("absent from all build.prop" in w for w in data["warnings"]))
 
-if __name__=="__main__": unittest.main()
-
     def test_second_five_stage_inventory(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); (root/"system"/"etc"/"init").mkdir(parents=True); (root/"system"/"overlay").mkdir(); (root/"system"/"etc"/"vintf").mkdir(parents=True)
@@ -94,3 +92,5 @@ if __name__=="__main__": unittest.main()
             self.assertEqual("needs-review",stages["8-filesystem-metadata"]["status"])
             self.assertEqual("needs-review",stages["9-overlay-packages"]["status"])
             self.assertEqual("needs-review",stages["10-vintf-inventory"]["status"])
+
+if __name__=="__main__": unittest.main()
