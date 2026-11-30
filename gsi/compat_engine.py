@@ -19,10 +19,21 @@ def stage1():
             s = p.read_text(errors="replace")
         except OSError:
             continue
-        if "ro.sf.lcd_density=" in s:
-            ns = re.sub(r"(?m)^ro.sf.lcd_density=.*$", f"ro.sf.lcd_density={DENSITY}", s)
-        else:
-            ns = s.rstrip() + f"\nro.sf.lcd_density={DENSITY}\n"
+        # Normalize density declarations: keep exactly one active property.
+        lines = s.splitlines()
+        seen = False
+        out = []
+        for line in lines:
+            if line.startswith("ro.sf.lcd_density="):
+                if seen:
+                    continue
+                out.append(f"ro.sf.lcd_density={DENSITY}")
+                seen = True
+            else:
+                out.append(line)
+        if not seen:
+            out.append(f"ro.sf.lcd_density={DENSITY}")
+        ns = "\n".join(out) + "\n"
         if ns != s:
             try:
                 p.write_text(ns)
