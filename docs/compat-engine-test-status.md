@@ -1,27 +1,18 @@
-# Compatibility engine — implementation notes and test coverage
+# Compatibility engine — implementation and test status
 
-This engine is **conditional and evidence-first** for the A31 system-image workflow.
+The engine runs 20 stages. **Stage 1 is the only automatic tree modification:** it normalizes/inserts requested LCD density in build.prop files and is intended to be idempotent. Stages 2–20 are evidence/inventory or validation only.
 
-## Automated action
-- Stage 1 safely updates/inserts the requested `ro.sf.lcd_density` property in discovered build.prop files. It is idempotent and updates an existing value instead of duplicating it.
+## Audit coverage
+2 BPF/network + SELinux policy candidates; 3 APEX inventory; 4 framework/HAL and DEX/JAR inventory; 5 selected properties, platform.xml GIDs, tree size and file count; 6 cross-build.prop consistency; 7 init services; 8 symlinks/writable directories/set-ID; 9 APK/overlay; 10 VINTF; 11 package permissions; 12 firmware/modules; 13 UI assets; 14 duplicate library basenames; 15 config counts; 16 partition layout; 17 SELinux file contexts; 18 linker config; 19 init triggers/imports; 20 XML well-formedness.
 
-## Conditional audits (no speculative binary changes)
-- Stage 2 inventories BPF/network loader, netd, connectivity candidates and SELinux policy inputs.
-- Stage 3 inventories compressed and flat APEX files.
-- Stage 4 inventories OEM/framework names, DEX/JAR files and HAL-ish shared libraries.
-- Stage 5 extracts platform.xml group names, selected system properties, file count, byte size and changes.
+## Repack workflow safeguards
+- Normalizes supported payload/archive formats and recognizes ext4 or EROFS.
+- EROFS input is extracted to a writable tree; unsupported/unrecognized input fails rather than masquerading as a successful port.
+- Rebuilds as EROFS or ext4.
+- Read-only mounts the output and verifies requested density.
+- Compares SHA-256 hashes for regular-file contents and targets of symlinks, detecting missing, extra or changed tree entries.
 
-Stage 6 compares core version/device properties across build.prop files and flags mismatches for review.\n\nThese audits deliberately do not automatically alter ELF, DEX, BPF maps/programs, SELinux policy, APEX payloads or vendor/boot partitions. Such changes require matching source/version, dependency, ABI, policy and boot-log evidence. The target output remains a system image.
+## Regression test coverage (10 test methods)
+Density insertion/idempotence and duplicate normalization; conditional inventories; candidate absence; property conflicts/missing/invalid density; stages 7–15; stages 16–20 nonmutation; and EROFS workflow structure are represented.
 
-## Workflow permission correction
-The mounted ext4 system tree is mounted through sudo and is root-owned. The compatibility engine now runs with elevated permissions in the workflow to ensure its density edit can write to the mounted tree. The report is returned to the runner user's ownership afterwards.
-
-## Regression tests
-Six isolated tests are present and intended to cover:
-1. Density insertion and idempotence plus six-stage report shape.
-2. Updating an existing density without duplicate keys.
-3. Conditional BPF/APEX detection, XML GID parsing and selected property extraction.
-4. Candidate absence correctly produces not-applicable statuses.
-5. Cross-partition SDK conflict detection.\n6. Invalid density rejection before tree modification.
-
-**Execution status:** the six tests have not yet been directly run and verified in CI or a local execution session. Existing unrelated repository Actions successes are not proof of these tests. This is not a real GSI run, image repack, or device boot test.
+**Execution status:** source and test coverage reviewed, but test execution/CI result is not yet confirmed. No actual GSI run, generated image, or on-device boot validation is claimed. Audit candidates are not proof of compatibility; binary/SELinux/APEX/HAL/vendor/boot edits remain evidence-gated.
