@@ -14,7 +14,7 @@ class EngineTests(unittest.TestCase):
             data=self.run_engine(root,td)
             self.assertIn("ro.sf.lcd_density=420",p.read_text())
             first=p.read_text(); self.run_engine(root,td)
-            self.assertEqual(first,p.read_text()); self.assertEqual(15,len(data["stages"]))
+            self.assertEqual(first,p.read_text()); self.assertEqual(20,len(data["stages"]))
 
     def test_existing_density_is_updated_not_duplicated(self):
         with tempfile.TemporaryDirectory() as td:
