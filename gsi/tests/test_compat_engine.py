@@ -79,3 +79,18 @@ class EngineTests(unittest.TestCase):
             self.assertTrue(any("absent from all build.prop" in w for w in data["warnings"]))
 
 if __name__=="__main__": unittest.main()
+
+    def test_second_five_stage_inventory(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); (root/"system"/"etc"/"init").mkdir(parents=True); (root/"system"/"overlay").mkdir(); (root/"system"/"etc"/"vintf").mkdir(parents=True)
+            (root/"system"/"etc"/"init"/"demo.rc").write_text("service demo /system/bin/demo\\n    class core\\n")
+            (root/"system"/"overlay"/"demo.apk").write_bytes(b"apk")
+            (root/"system"/"etc"/"vintf"/"manifest.xml").write_text("<manifest><hal/></manifest>")
+            (root/"system"/"dangling").symlink_to("missing-target")
+            data=self.run_engine(root,td)
+            stages={x["stage"]:x for x in data["stages"]}
+            self.assertEqual("needs-review",stages["7-init-services"]["status"])
+            self.assertEqual(1,stages["7-init-services"]["details"]["service_count"])
+            self.assertEqual("needs-review",stages["8-filesystem-metadata"]["status"])
+            self.assertEqual("needs-review",stages["9-overlay-packages"]["status"])
+            self.assertEqual("needs-review",stages["10-vintf-inventory"]["status"])
