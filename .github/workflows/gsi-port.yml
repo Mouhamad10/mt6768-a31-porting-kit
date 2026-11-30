@@ -192,6 +192,7 @@ jobs:
         env:
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
           FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
+          LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
         run: |
           set -e
           cd work
