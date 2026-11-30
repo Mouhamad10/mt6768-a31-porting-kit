@@ -218,9 +218,22 @@ jobs:
           test -s "$OUT.img" || { echo "::error::output image is empty"; exit 1; }
           OUTTYPE="$(file -b "$OUT.img")"
           echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $OUTTYPE"
-          if grep -qE "SRC=(mount|tree)$" src.txt && [ "$FMT" = "erofs" ]; then
+          # Content-level verification: mount the rebuilt image read-only and confirm the requested density survived.
+          sudo mkdir -p verify-root
+          if [ "$FMT" = "erofs" ]; then
             echo "$OUTTYPE" | grep -qi erofs || { echo "::error::expected EROFS output"; exit 1; }
+            sudo mount -t erofs -o loop,ro "$OUT.img" verify-root || { echo "::error::output EROFS mount verification failed"; exit 1; }
+          else
+            sudo mount -o loop,ro "$OUT.img" verify-root || { echo "::error::output ext4 mount verification failed"; exit 1; }
           fi
+          if ! sudo grep -Rqs --include=build.prop "^ro.sf.lcd_density=$LCD_DENSITY$" verify-root; then
+            sudo umount verify-root || true
+            echo "::error::density property missing from rebuilt image"; exit 1
+          fi
+          VERIFIED_PROPS="$(sudo find verify-root -type f -name build.prop | wc -l)"
+          [ "$VERIFIED_PROPS" -gt 0 ] || { sudo umount verify-root; echo "::error::no build.prop found in output"; exit 1; }
+          sudo umount verify-root
+          echo "Verified read-only mount and density=$LCD_DENSITY across rebuilt image (build.prop files: $VERIFIED_PROPS)."
           mkdir -p dist
           mv "$OUT.img" dist/
           echo "$OUT" > outname.txt
