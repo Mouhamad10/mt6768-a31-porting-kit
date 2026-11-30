@@ -118,7 +118,7 @@ def stage7():
     for p in ROOT.rglob("*.rc"):
         try:
             for n, line in enumerate(p.read_text(errors="replace").splitlines(), 1):
-                if re.match(r"^\\s*service\\s+", line):
+                if re.match(r"^\s*service\s+", line):
                     declarations.append({"file": str(p), "line": n, "declaration": line.strip()[:300]})
         except OSError:
             continue
@@ -166,7 +166,7 @@ def stage10():
     for p in vintf[:500]:
         try:
             s = p.read_text(errors="replace")
-            tags = sorted(set(re.findall(r"<\\s*([A-Za-z0-9_:-]+)", s)))
+            tags = sorted(set(re.findall(r"<\s*([A-Za-z0-9_:-]+)", s)))
             parsed.append({"file": str(p), "tags": tags[:100], "bytes": p.stat().st_size})
         except OSError as exc:
             errors.append({"file": str(p), "error": str(exc)})
