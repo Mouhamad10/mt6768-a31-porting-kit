@@ -20,7 +20,7 @@ class EngineTests(unittest.TestCase):
     def test_existing_density_is_updated_not_duplicated(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); (root/"system").mkdir()
-            p=root/"system"/"build.prop"; p.write_text("ro.sf.lcd_density=320\nro.build.id=test\n")
+            p=root/"system"/"build.prop"; p.write_text("ro.sf.lcd_density=320\nro.build.id=test\nro.sf.lcd_density=360\n")
             self.run_engine(root,td,"440")
             self.assertEqual(1,p.read_text().count("ro.sf.lcd_density="))
             self.assertIn("ro.sf.lcd_density=440",p.read_text())
