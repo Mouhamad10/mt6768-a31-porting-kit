@@ -101,4 +101,45 @@ class EngineTests(unittest.TestCase):
             self.assertEqual("needs-review",stages["9-overlay-packages"]["status"])
             self.assertEqual("needs-review",stages["10-vintf-inventory"]["status"])
 
+    def test_stages_11_to_15_individual_inventory(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); system=root/"system"
+            (system/"priv-app"/"Demo").mkdir(parents=True)
+            (system/"etc"/"permissions").mkdir(parents=True)
+            (system/"etc"/"permissions"/"privapp-permissions-demo.xml").write_text('<permissions><permission name="android.permission.TEST"/></permissions>')
+            (system/"lib64").mkdir(); (system/"lib64"/"dup.so").write_bytes(b"a")
+            (root/"vendor"/"lib64").mkdir(parents=True); (root/"vendor"/"lib64"/"dup.so").write_bytes(b"b")
+            (system/"etc"/"firmware").mkdir(parents=True); (system/"etc"/"firmware"/"demo.fw").write_bytes(b"fw")
+            (system/"fonts").mkdir(); (system/"fonts"/"demo.ttf").write_bytes(b"font")
+            (system/"etc"/"demo.cfg").write_text("x")
+            data=self.run_engine(root,td); stages={x["stage"]:x for x in data["stages"]}
+            self.assertEqual("needs-review",stages["11-package-permissions"]["status"])
+            self.assertIn("android.permission.TEST",[x["permission"] for x in stages["11-package-permissions"]["details"]["permission_names"]])
+            self.assertEqual(1,stages["12-firmware-modules"]["details"]["count"])
+            self.assertEqual(1,stages["13-ui-assets"]["details"]["count"])
+            self.assertIn("dup.so",stages["14-library-duplicates"]["details"]["duplicate_basenames"])
+            self.assertTrue(stages["15-config-surface"]["details"]["partition_extension_counts"])
+
+    def test_stages_16_to_20_individual_inventory_and_nonmutation(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); system=root/"system"; system.mkdir()
+            (system/"build.prop").write_text("ro.sf.lcd_density=420\\n")
+            (system/"etc").mkdir(); (system/"etc"/"demo.fc").write_text("/demo u:object_r:demo:s0\\n# comment\\n")
+            (system/"etc"/"linker.config").write_text("namespace.default\\n")
+            (system/"demo.rc").write_text("on boot\\nimport /system/etc/demo.rc\\n")
+            (system/"good.xml").write_text("<root><child/></root>")
+            (system/"bad.xml").write_text("<root>")
+            before={str(p):p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            data=self.run_engine(root,td); stages={x["stage"]:x for x in data["stages"]}
+            s16=stages["16-partition-layout"]["details"]
+            self.assertTrue(s16["partitions"]["system"]["present"])
+            self.assertIn("vendor",s16["missing"])
+            self.assertEqual(1,stages["17-selinux-file-contexts"]["details"]["count"])
+            self.assertEqual(1,stages["18-linker-config"]["details"]["count"])
+            self.assertEqual(2,stages["19-init-triggers-imports"]["details"]["count"])
+            s20=stages["20-xml-wellformedness"]["details"]
+            self.assertEqual(1,s20["valid_count"]); self.assertEqual(1,s20["invalid_count"])
+            after={str(p):p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            self.assertEqual(before,after,"audit stages must not mutate source files")
+
 if __name__=="__main__": unittest.main()
