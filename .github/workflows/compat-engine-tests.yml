@@ -6,6 +6,7 @@ on:
       - "gsi/compat_engine.py"
       - "gsi/tests/test_compat_engine.py"
       - ".github/workflows/compat-engine-tests.yml"
+      - ".github/workflows/gsi-port.yml"
   push:
     branches:
       - a31-compat-engine-5-stages
