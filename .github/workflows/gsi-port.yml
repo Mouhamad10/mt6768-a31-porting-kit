@@ -1,8 +1,8 @@
 name: Port GSI for A31 (SM-A315F)
 
 # Manual run: Actions -> "Port GSI for A31 (SM-A315F)" -> Run workflow, paste a GSI URL.
-# This PORTS a GSI for the A31: download + normalise -> mount -> apply an A31 system-side
-# recipe (display density + a props hook + an overlay slot) -> shrink to EROFS -> repack a
+# This PORTS a GSI for the A31: download + normalise (usually ext4) -> edit tree -> apply the A31 system-side recipe ->
+# rebuild as EROFS by default or ext4 -> repack a
 # flashable system image, split into <2GB parts for download, plus the flash kit.
 #
 # Honest scope: a GSI is the SYSTEM partition only, so this edits /system (density, props,
@@ -40,6 +40,20 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: kit }
 
+      - name: Validate workflow inputs
+        env:
+          DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
+          FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
+          LABEL: ${{ github.event.inputs.label || 'gsi' }}
+        run: |
+          set -e
+          D="$DENSITY"
+          F="$FORMAT"
+          L="$LABEL"
+          [[ "$D" =~ ^[0-9]+$ ]] && [ "$D" -ge 100 ] && [ "$D" -le 1000 ] || { echo "::error::density must be 100..1000"; exit 1; }
+          [ "$F" = "erofs" ] || [ "$F" = "ext4" ] || { echo "::error::output_format must be erofs or ext4"; exit 1; }
+          [[ "$L" =~ ^[A-Za-z0-9._-]{1,60}$ ]] || { echo "::error::label contains unsafe characters"; exit 1; }
+
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
@@ -55,10 +69,12 @@ jobs:
             erofs-utils e2fsprogs zip file lz4 xxd
 
       - name: Download GSI
+        env:
+          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/k6mft1kM?download' }}
         run: |
           set -e
           mkdir -p work && cd work
-          URL='${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/k6mft1kM?download' }}'
+          URL="$GSI_URL"
           echo "Fetching (not printing the URL/token)..."
           # SourceForge mirror downloads can stall or return a temporary HTML page.
           # Retry with explicit connection and overall timeouts; preserve diagnostics.
@@ -78,54 +94,70 @@ jobs:
           cd work
           t="$(file -b gsi.src)"
           case "$t" in
-            *Zip*)   echo "zip contents:"; unzip -l gsi.src | sed -n '1,20p'
-                     mkdir -p ex && (cd ex && unzip -o ../gsi.src >/dev/null)
-                     big="$(find ex -type f -printf '%s\t%p\n' | sort -rn | head -1 | cut -f2-)"; cp "$big" cand.bin ;;
-            *7-zip*) mkdir -p ex && (cd ex && 7z e -y ../gsi.src >/dev/null)
-                     big="$(find ex -type f -printf '%s\t%p\n' | sort -rn | head -1 | cut -f2-)"; cp "$big" cand.bin ;;
-            *)       cp gsi.src cand.bin ;;
+            *Zip*) mkdir -p ex && (cd ex && unzip -o ../gsi.src >/dev/null) ;;
+            *7-zip*) mkdir -p ex && (cd ex && 7z x -y ../gsi.src >/dev/null) ;;
+            *) cp gsi.src cand.bin ;;
           esac
+          if [ -d ex ]; then
+            # Prefer explicit system image names, rather than blindly selecting the largest member.
+            candidates="$(find ex -type f -printf '%s\t%p\n' | sort -rn)"
+            selected=""
+            while IFS="$(printf '\t')" read -r size path; do
+              name="$(basename "$path" | tr '[:upper:]' '[:lower:]')"
+              case "$name" in system.img|system.raw|system|system.ext4|system.erofs) selected="$path"; break;; esac
+            done <<EOF
+          $candidates
+          EOF
+            if [ -z "$selected" ]; then
+              selected="$(printf '%s\n' "$candidates" | head -1 | cut -f2-)"
+            fi
+            [ -n "$selected" ] || { echo "::error::Archive contains no file candidates"; exit 1; }
+            cp "$selected" cand.bin
+          fi
           for i in 1 2 3 4 5; do
             m="$(file -b cand.bin)"; magic="$(head -c4 cand.bin | xxd -p)"
-            if   echo "$m" | grep -qi 'XZ';   then xz -dc   cand.bin > n && mv n cand.bin; continue; fi
-            if   echo "$m" | grep -qi 'gzip'; then gzip -dc cand.bin > n && mv n cand.bin; continue; fi
-            if   echo "$m" | grep -qi 'LZ4';  then lz4 -dc  cand.bin > n && mv n cand.bin; continue; fi
-            if   [ "$magic" = "3aff26ed" ];   then simg2img cand.bin n && mv n cand.bin; continue; fi
+            if echo "$m" | grep -qi 'XZ'; then xz -dc cand.bin > n && mv n cand.bin; continue; fi
+            if echo "$m" | grep -qi 'gzip'; then gzip -dc cand.bin > n && mv n cand.bin; continue; fi
+            if echo "$m" | grep -qi 'LZ4'; then lz4 -dc cand.bin > n && mv n cand.bin; continue; fi
+            if [ "$magic" = "3aff26ed" ]; then simg2img cand.bin n && mv n cand.bin; continue; fi
             break
           done
           mv cand.bin system.raw
-          rm -rf gsi.src ex                       # free disk
+          rm -rf gsi.src ex
           echo "normalised: $(du -h system.raw | cut -f1)  type: $(file -b system.raw)"
           ext4="$(dd if=system.raw bs=1 skip=1080 count=2 2>/dev/null | xxd -p)"
           erofs="$(dd if=system.raw bs=1 skip=1024 count=4 2>/dev/null | xxd -p)"
-          if   [ "$ext4" = "53ef" ];        then echo "FS=ext4"  | tee fs.txt
-          elif [ "$erofs" = "e2e1f5e0" ];   then echo "FS=erofs" | tee fs.txt
-          else echo "FS=unknown" | tee fs.txt; echo "::warning::input is not ext4/erofs - may be a full ROM, not a GSI system image"; fi
+          if [ "$ext4" = "53ef" ]; then echo "FS=ext4" | tee fs.txt
+          elif [ "$erofs" = "e2e1f5e0" ]; then echo "FS=erofs" | tee fs.txt
+          else echo "FS=unknown" | tee fs.txt; echo "::error::candidate is not recognized as ext4/erofs"; exit 1; fi
 
       - name: Apply A31 system recipe
+        env:
+          LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
         run: |
           set -e
           cd work
-          if ! grep -q "FS=ext4" fs.txt; then
-            echo "::warning::input is not ext4 - cannot edit in place; passing image through unchanged for packaging"
-            cp system.raw tree_src_is_image && echo "SRC=image" > src.txt && exit 0
-          fi
-          # ext4 GSIs are often marked shared_blocks (read-only); unshare so we can edit.
-          sudo e2fsck -y -f -E unshare_blocks system.raw || sudo e2fsck -y -f system.raw || true
-          sudo resize2fs system.raw 7G || true           # a little slack for edits
+          FS="$(cat fs.txt)"
           mkdir -p sysroot
-          if sudo mount -o loop,rw system.raw sysroot; then echo "SRC=mount" > src.txt; else
-            sudo mount -o loop,ro system.raw sysroot; echo "SRC=mount-ro" > src.txt
-            echo "::warning::rw mount failed - editing skipped, will still shrink/repack"; fi
+          if [ "$FS" = "ext4" ]; then
+            sudo e2fsck -y -f -E unshare_blocks system.raw || sudo e2fsck -y -f system.raw
+            sudo mount -o loop,rw system.raw sysroot || { echo "::error::RW mount failed"; exit 1; }
+            echo "SRC=mount" > src.txt
+          elif [ "$FS" = "erofs" ]; then
+            sudo mount -t erofs -o loop,ro system.raw sysroot || { echo "::error::EROFS mount failed"; exit 1; }
+            mkdir -p extracted
+            sudo cp -a sysroot/. extracted/
+            sudo umount sysroot
+            sudo rm -rf sysroot
+            mv extracted sysroot
+            echo "SRC=tree" > src.txt
+          else
+            echo "::error::Unsupported filesystem; refusing unchanged-image masquerade"
+            exit 1
+          fi
           echo "root entries:"; sudo ls sysroot | head
-          if grep -q "SRC=mount$" src.txt; then
-            D='${{ github.event.inputs.lcd_density || '420' }}'
-            for f in $(sudo find sysroot -maxdepth 3 -name build.prop 2>/dev/null); do
-              if ! sudo grep -q "A31 (SM-A315F) port" "$f"; then
-                echo "inject A31 props -> $f"
-                printf '\n# --- A31 (SM-A315F) port ---\nro.sf.lcd_density=%s\n' "$D" | sudo tee -a "$f" >/dev/null
-              fi
-            done
+          if grep -qE "SRC=(mount|tree)$" src.txt; then
+            # Density is applied once by the compatibility engine; avoid duplicate edits.
             # overlay slot: drop any RRO APKs we ship into /product/overlay
             if ls kit/gsi/a31-overlays/*.apk >/dev/null 2>&1; then
               sudo mkdir -p sysroot/product/overlay
@@ -133,26 +165,111 @@ jobs:
             fi
           fi
 
-      - name: Repack image-only output
+      - name: Run conditional A31 compatibility engine (20-stage audit engine)
+        env:
+          LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
         run: |
           set -e
           cd work
-          OUT="system-a31-${{ github.event.inputs.label || 'gsi' }}"
-          FMT='${{ github.event.inputs.output_format || 'erofs' }}'
-          if grep -q "SRC=image" src.txt; then
-            cp system.raw "$OUT.img"
-          elif [ "$FMT" = "erofs" ]; then
-            sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot
-            sudo umount sysroot || true
+          python3 ../kit/gsi/tests/test_compat_engine.py
+          if grep -qE "SRC=(mount|tree)$" src.txt; then
+            # The mounted ext4 tree is root-owned; run the engine elevated so its safe edit can succeed.
+            sudo env SYSROOT=sysroot LCD_DENSITY="$LCD_DENSITY" python3 ../kit/gsi/compat_engine.py
+            sudo chown "$USER":"$USER" compat-report.json
+            cp compat-report.json dist-compat-report.json
+            {
+              echo "### Compatibility engine report"
+              echo ' ```json'
+              cat compat-report.json
+              echo ' ```'
+            } >> "$GITHUB_STEP_SUMMARY"
           else
-            sudo umount sysroot || true
-            sudo e2fsck -y -f system.raw || true
-            sudo resize2fs -M system.raw || true
-            cp system.raw "$OUT.img"
+            echo "Compatibility stages were skipped only if no extracted writable tree was available."
+            echo '{"stages":[{"stage":"all","status":"skipped","reason":"image passthrough or mount unavailable"}]}' > dist-compat-report.json
+          fi
+
+      - name: Repack image-only output
+        env:
+          LABEL: ${{ github.event.inputs.label || 'gsi' }}
+          FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
+          LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
+        run: |
+          set -e
+          cd work
+          OUT="system-a31-$LABEL"
+          FMT="$FORMAT"
+          if grep -qE "SRC=(mount|tree)$" src.txt; then
+            # Record a content/link manifest of the final edited tree before filesystem construction.
+            sudo python3 - sysroot source-manifest.json <<'PY'
+          import hashlib,json,os,sys
+          root,output=sys.argv[1:]
+          items={}
+          for base,dirs,files in os.walk(root,followlinks=False):
+              for name in dirs+files:
+                  p=os.path.join(base,name); rel=os.path.relpath(p,root)
+                  if os.path.islink(p): items[rel]={"type":"link","target":os.readlink(p)}
+                  elif os.path.isfile(p):
+                      h=hashlib.sha256()
+                      with open(p,"rb") as f:
+                          for b in iter(lambda:f.read(1024*1024),b""): h.update(b)
+                      items[rel]={"type":"file","sha256":h.hexdigest()}
+          with open(output,"w") as f: json.dump(items,f,sort_keys=True)
+          print(f"Manifest entries: {len(items)}")
+          PY
+            if [ "$FMT" = "erofs" ]; then
+              sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot
+            else
+              sudo truncate -s 7G "$OUT.img"
+              sudo mkfs.ext4 -F "$OUT.img"
+              mkdir -p extroot
+              sudo mount -o loop,rw "$OUT.img" extroot
+              sudo cp -a sysroot/. extroot/
+              sudo umount extroot
+              sudo resize2fs -M "$OUT.img"
+            fi
+            if grep -q "SRC=mount$" src.txt; then sudo umount sysroot || true; fi
+          else
+            echo "::error::No extracted source tree to repack"; exit 1
           fi
           rm -f system.raw
           sudo chown "$USER" "$OUT.img" 2>/dev/null || true
-          echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $(file -b "$OUT.img")"
+          test -s "$OUT.img" || { echo "::error::output image is empty"; exit 1; }
+          OUTTYPE="$(file -b "$OUT.img")"
+          echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $OUTTYPE"
+          # Content-level verification: mount the rebuilt image read-only and confirm the requested density survived.
+          sudo mkdir -p verify-root
+          if [ "$FMT" = "erofs" ]; then
+            echo "$OUTTYPE" | grep -qi erofs || { echo "::error::expected EROFS output"; exit 1; }
+            sudo mount -t erofs -o loop,ro "$OUT.img" verify-root || { echo "::error::output EROFS mount verification failed"; exit 1; }
+          else
+            sudo mount -o loop,ro "$OUT.img" verify-root || { echo "::error::output ext4 mount verification failed"; exit 1; }
+          fi
+          if ! sudo grep -Rqs --include=build.prop "^ro.sf.lcd_density=$LCD_DENSITY$" verify-root; then
+            sudo umount verify-root || true
+            echo "::error::density property missing from rebuilt image"; exit 1
+          fi
+          VERIFIED_PROPS="$(sudo find verify-root -type f -name build.prop | wc -l)"
+          [ "$VERIFIED_PROPS" -gt 0 ] || { sudo umount verify-root; echo "::error::no build.prop found in output"; exit 1; }
+          sudo python3 - source-manifest.json verify-root <<'PY'
+          import hashlib,json,os,sys
+          expected_file,root=sys.argv[1:]
+          expected=json.load(open(expected_file)); actual={}
+          for base,dirs,files in os.walk(root,followlinks=False):
+              for name in dirs+files:
+                  p=os.path.join(base,name); rel=os.path.relpath(p,root)
+                  if os.path.islink(p): actual[rel]={"type":"link","target":os.readlink(p)}
+                  elif os.path.isfile(p):
+                      h=hashlib.sha256()
+                      with open(p,"rb") as f:
+                          for b in iter(lambda:f.read(1024*1024),b""): h.update(b)
+                      actual[rel]={"type":"file","sha256":h.hexdigest()}
+          missing=sorted(set(expected)-set(actual)); extra=sorted(set(actual)-set(expected)); changed=sorted(k for k in expected.keys()&actual.keys() if expected[k]!=actual[k])
+          print(f"manifest: expected={len(expected)} actual={len(actual)} missing={len(missing)} extra={len(extra)} changed={len(changed)}")
+          if missing or extra or changed:
+              print("Mismatch samples:",missing[:10],extra[:10],changed[:10]); sys.exit(1)
+          PY
+          sudo umount verify-root
+          echo "Verified read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS)."
           mkdir -p dist
           mv "$OUT.img" dist/
           echo "$OUT" > outname.txt
