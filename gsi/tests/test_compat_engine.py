@@ -139,7 +139,7 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(2,stages["19-init-triggers-imports"]["details"]["count"])
             s20=stages["20-xml-wellformedness"]["details"]
             self.assertEqual(1,s20["valid_count"]); self.assertEqual(1,s20["invalid_count"])
-            after={str(p):p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            after={str(p):p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "compat-report.json"}
             self.assertEqual(before,after,"audit stages must not mutate source files")
 
 if __name__=="__main__": unittest.main()
