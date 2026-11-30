@@ -7,14 +7,14 @@ class EngineTests(unittest.TestCase):
         subprocess.run(["python3",str(ENGINE)],cwd=cwd,env=env,check=True,capture_output=True)
         return json.loads((pathlib.Path(cwd)/"compat-report.json").read_text())
 
-    def test_density_idempotence_and_five_stages(self):
+    def test_density_idempotence_and_ten_stages(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); (root/"system").mkdir()
             p=root/"system"/"build.prop"; p.write_text("ro.build.id=test\n")
             data=self.run_engine(root,td)
             self.assertIn("ro.sf.lcd_density=420",p.read_text())
             first=p.read_text(); self.run_engine(root,td)
-            self.assertEqual(first,p.read_text()); self.assertEqual(6,len(data["stages"]))
+            self.assertEqual(first,p.read_text()); self.assertEqual(10,len(data["stages"]))
 
     def test_existing_density_is_updated_not_duplicated(self):
         with tempfile.TemporaryDirectory() as td:
