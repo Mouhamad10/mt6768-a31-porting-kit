@@ -255,7 +255,7 @@ def stage17():
 
 def stage18():
     """Inventory linker configuration/namespace files."""
-    candidates=[str(p) for p in ROOT.rglob("*") if p.is_file() and (p.name.startswith("ld.config") or p.name in (" linker.config","linker.config"))]
+    candidates=[str(p) for p in ROOT.rglob("*") if p.is_file() and (p.name.startswith("ld.config") or p.name == "linker.config")]
     record("18-linker-config","needs-review" if candidates else "not-applicable",{"files":candidates[:300],"count":len(candidates)})
 
 def stage19():
@@ -278,7 +278,7 @@ def stage20():
     for p in files[:2000]:
         try: ET.parse(p); valid.append(str(p))
         except (ET.ParseError,OSError) as exc: bad.append({"file":str(p),"error":str(exc)[:300]})
-    record("20-xml-wellformedness","needs-review" if bad else ("audit" if files else "not-applicable"),{"checked":len(valid)+len(bad),"valid_count":len(valid),"invalid":bad[:300],"invalid_count":len(bad)})
+    record("20-xml-wellformedness","needs-review" if bad else ("audit" if files else "not-applicable"),{"checked":len(valid)+len(bad),"total_xml_files":len(files),"skipped_count":max(0,len(files)-2000),"valid_count":len(valid),"invalid":bad[:300],"invalid_count":len(bad)})
 
 
 def main():
