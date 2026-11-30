@@ -123,10 +123,10 @@ class EngineTests(unittest.TestCase):
     def test_stages_16_to_20_individual_inventory_and_nonmutation(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); system=root/"system"; system.mkdir()
-            (system/"build.prop").write_text("ro.sf.lcd_density=420\\n")
-            (system/"etc").mkdir(); (system/"etc"/"demo.fc").write_text("/demo u:object_r:demo:s0\\n# comment\\n")
-            (system/"etc"/"linker.config").write_text("namespace.default\\n")
-            (system/"demo.rc").write_text("on boot\\nimport /system/etc/demo.rc\\n")
+            (system/"build.prop").write_text("ro.sf.lcd_density=420\n")
+            (system/"etc").mkdir(); (system/"etc"/"demo.fc").write_text("/demo u:object_r:demo:s0\n# comment\n")
+            (system/"etc"/"linker.config").write_text("namespace.default\n")
+            (system/"demo.rc").write_text("on boot\nimport /system/etc/demo.rc\n")
             (system/"good.xml").write_text("<root><child/></root>")
             (system/"bad.xml").write_text("<root>")
             before={str(p):p.read_bytes() for p in root.rglob("*") if p.is_file()}
