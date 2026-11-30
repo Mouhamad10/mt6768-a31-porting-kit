@@ -233,7 +233,7 @@ def stage15():
     record("15-config-surface", "audit", {"partition_extension_counts":counts})
 
 def main():
-    for fn in (stage1, stage2, stage3, stage4, stage5, stage6, stage7, stage8, stage9, stage10, stage11, stage12, stage13, stage14, stage15):
+    for fn in (stage1, stage2, stage3, stage4, stage5, stage6, stage7, stage8, stage9, stage10, stage11, stage12, stage13, stage14, stage15, stage16, stage17, stage18, stage19, stage20):
         fn()
     REPORT.write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
