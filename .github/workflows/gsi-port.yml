@@ -166,7 +166,7 @@ jobs:
           set -e
           cd work
           python3 ../kit/gsi/tests/test_compat_engine.py
-          if grep -q "SRC=mount$" src.txt; then
+          if grep -qE "SRC=(mount|tree)$" src.txt; then
             # The mounted ext4 tree is root-owned; run the engine elevated so its safe edit can succeed.
             sudo env SYSROOT=sysroot LCD_DENSITY="$LCD_DENSITY" python3 ../kit/gsi/compat_engine.py
             sudo chown "$USER":"$USER" compat-report.json
@@ -178,7 +178,7 @@ jobs:
               echo ' ```'
             } >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "Input filesystem is not mounted writable; conditional engine stages requiring tree edits are skipped."
+            echo "Compatibility stages were skipped only if no extracted writable tree was available."
             echo '{"stages":[{"stage":"all","status":"skipped","reason":"image passthrough or mount unavailable"}]}' > dist-compat-report.json
           fi
 
