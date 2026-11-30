@@ -14,6 +14,7 @@ on:
       - "gsi/compat_engine.py"
       - "gsi/tests/test_compat_engine.py"
       - ".github/workflows/compat-engine-tests.yml"
+      - ".github/workflows/gsi-port.yml"
 
 jobs:
   tests:
