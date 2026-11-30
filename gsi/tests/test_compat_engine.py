@@ -82,7 +82,10 @@ class EngineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); (root/"system"/"etc"/"init").mkdir(parents=True); (root/"system"/"overlay").mkdir(); (root/"system"/"etc"/"vintf").mkdir(parents=True)
             (root/"system"/"etc"/"init"/"demo.rc").write_text("service demo /system/bin/demo\\n    class core\\n")
-            (root/"system"/"overlay"/"demo.apk").write_bytes(b"apk")\n            (root/"system"/"etc"/"permissions"/"privapp-permissions-demo.xml").parent.mkdir(parents=True,exist_ok=True)\n            (root/"system"/"etc"/"permissions"/"privapp-permissions-demo.xml").write_text("<permissions><permission name=\\"android.permission.TEST\\"/></permissions>")
+            (root/"system"/"overlay"/"demo.apk").write_bytes(b"apk")
+            perm=root/"system"/"etc"/"permissions"/"privapp-permissions-demo.xml"
+            perm.parent.mkdir(parents=True,exist_ok=True)
+            perm.write_text('<permissions><permission name="android.permission.TEST"/></permissions>')
             (root/"system"/"etc"/"vintf"/"manifest.xml").write_text("<manifest><hal/></manifest>")
             (root/"system"/"dangling").symlink_to("missing-target")
             data=self.run_engine(root,td)
