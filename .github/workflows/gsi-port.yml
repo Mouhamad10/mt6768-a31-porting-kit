@@ -1,8 +1,8 @@
 name: Port GSI for A31 (SM-A315F)
 
 # Manual run: Actions -> "Port GSI for A31 (SM-A315F)" -> Run workflow, paste a GSI URL.
-# This PORTS a GSI for the A31: download + normalise -> mount -> apply an A31 system-side
-# recipe (display density + a props hook + an overlay slot) -> shrink to EROFS -> repack a
+# This PORTS a GSI for the A31: download + normalise (usually ext4) -> edit tree -> apply the A31 system-side recipe ->
+# rebuild as EROFS by default or ext4 -> repack a
 # flashable system image, split into <2GB parts for download, plus the flash kit.
 #
 # Honest scope: a GSI is the SYSTEM partition only, so this edits /system (density, props,
@@ -128,7 +128,6 @@ jobs:
           mkdir -p sysroot
           if [ "$FS" = "ext4" ]; then
             sudo e2fsck -y -f -E unshare_blocks system.raw || sudo e2fsck -y -f system.raw
-            sudo resize2fs system.raw 7G
             sudo mount -o loop,rw system.raw sysroot || { echo "::error::RW mount failed"; exit 1; }
             echo "SRC=mount" > src.txt
           elif [ "$FS" = "erofs" ]; then
@@ -145,13 +144,7 @@ jobs:
           fi
           echo "root entries:"; sudo ls sysroot | head
           if grep -qE "SRC=(mount|tree)$" src.txt; then
-            D="$LCD_DENSITY"
-            for f in $(sudo find sysroot -maxdepth 3 -name build.prop 2>/dev/null); do
-              if ! sudo grep -q "A31 (SM-A315F) port" "$f"; then
-                echo "inject A31 props -> $f"
-                printf '\n# --- A31 (SM-A315F) port ---\nro.sf.lcd_density=%s\n' "$D" | sudo tee -a "$f" >/dev/null
-              fi
-            done
+            # Density is applied once by the compatibility engine; avoid duplicate edits.
             # overlay slot: drop any RRO APKs we ship into /product/overlay
             if ls kit/gsi/a31-overlays/*.apk >/dev/null 2>&1; then
               sudo mkdir -p sysroot/product/overlay
