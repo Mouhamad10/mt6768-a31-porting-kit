@@ -4,7 +4,7 @@ ENGINE=pathlib.Path(__file__).resolve().parents[1]/"compat_engine.py"
 class EngineTests(unittest.TestCase):
     def run_engine(self, root, cwd, density="420"):
         env=os.environ.copy(); env["SYSROOT"]=str(root); env["LCD_DENSITY"]=density
-        subprocess.run(["python3",str(ENGINE)],cwd=cwd,env=env,check=True,capture_output=True)
+        proc=subprocess.run(["python3",str(ENGINE)],cwd=cwd,env=env,capture_output=True, text=True)\n        if proc.returncode: raise AssertionError(proc.stderr or proc.stdout)
         return json.loads((pathlib.Path(cwd)/"compat-report.json").read_text())
 
     def test_density_idempotence_and_ten_stages(self):
@@ -92,7 +92,7 @@ class EngineTests(unittest.TestCase):
             stages={x["stage"]:x for x in data["stages"]}
             self.assertEqual("needs-review",stages["7-init-services"]["status"])
             self.assertEqual(1,stages["7-init-services"]["details"]["service_count"])
-            self.assertEqual(15,len(data["stages"]))
+            self.assertEqual(20,len(data["stages"]))
             self.assertEqual("needs-review",stages["11-package-permissions"]["status"])
             self.assertEqual("audit",stages["14-library-duplicates"]["status"])
             self.assertEqual("audit",stages["15-config-surface"]["status"])
