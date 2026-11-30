@@ -142,4 +142,14 @@ class EngineTests(unittest.TestCase):
             after={str(p):p.read_bytes() for p in root.rglob("*") if p.is_file() and p.name != "compat-report.json"}
             self.assertEqual(before,after,"audit stages must not mutate source files")
 
-if __name__=="__main__": unittest.main()
+
+    def test_workflow_has_eroFS_tree_processing_and_no_passthrough(self):
+        workflow=pathlib.Path(__file__).resolve().parents[2]/".github"/"workflows"/"gsi-port.yml"
+        text=workflow.read_text()
+        self.assertIn('mount -t erofs -o loop,ro system.raw sysroot',text)
+        self.assertIn('echo "SRC=tree" > src.txt',text)
+        self.assertIn('SRC=(mount|tree)',text)
+        self.assertIn('mkfs.erofs -zlz4hc',text)
+        self.assertNotIn('echo "SRC=image" > src.txt',text)
+        self.assertIn('No extracted source tree to repack',text)
+\nif __name__=="__main__": unittest.main()
