@@ -91,7 +91,11 @@ class EngineTests(unittest.TestCase):
             data=self.run_engine(root,td)
             stages={x["stage"]:x for x in data["stages"]}
             self.assertEqual("needs-review",stages["7-init-services"]["status"])
-            self.assertEqual(1,stages["7-init-services"]["details"]["service_count"])\n            self.assertEqual(15,len(data["stages"]))\n            self.assertEqual("needs-review",stages["11-package-permissions"]["status"])\n            self.assertEqual("audit",stages["14-library-duplicates"]["status"])\n            self.assertEqual("audit",stages["15-config-surface"]["status"])
+            self.assertEqual(1,stages["7-init-services"]["details"]["service_count"])
+            self.assertEqual(15,len(data["stages"]))
+            self.assertEqual("needs-review",stages["11-package-permissions"]["status"])
+            self.assertEqual("audit",stages["14-library-duplicates"]["status"])
+            self.assertEqual("audit",stages["15-config-surface"]["status"])
             self.assertEqual("needs-review",stages["8-filesystem-metadata"]["status"])
             self.assertEqual("needs-review",stages["9-overlay-packages"]["status"])
             self.assertEqual("needs-review",stages["10-vintf-inventory"]["status"])
