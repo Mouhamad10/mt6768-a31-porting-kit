@@ -124,21 +124,27 @@ jobs:
         run: |
           set -e
           cd work
-          if ! grep -q "FS=ext4" fs.txt; then
-            echo "::warning::input is not ext4 - cannot edit in place; passing image through unchanged for packaging"
-            echo "EROFS/unsupported filesystem input; preserving source without filesystem edits."
-            echo "SRC=image" > src.txt
-            exit 0
-          fi
-          # ext4 GSIs are often marked shared_blocks (read-only); unshare so we can edit.
-          # Treat filesystem repair and resize failures as fatal; never continue on an uncertain image.
-          sudo e2fsck -y -f -E unshare_blocks system.raw || sudo e2fsck -y -f system.raw
-          sudo resize2fs system.raw 7G
+          FS="$(cat fs.txt)"
           mkdir -p sysroot
-          sudo mount -o loop,rw system.raw sysroot || { echo "::error::RW mount failed; refusing to repack a non-edited image"; exit 1; }
-          echo "SRC=mount" > src.txt
+          if [ "$FS" = "ext4" ]; then
+            sudo e2fsck -y -f -E unshare_blocks system.raw || sudo e2fsck -y -f system.raw
+            sudo resize2fs system.raw 7G
+            sudo mount -o loop,rw system.raw sysroot || { echo "::error::RW mount failed"; exit 1; }
+            echo "SRC=mount" > src.txt
+          elif [ "$FS" = "erofs" ]; then
+            sudo mount -t erofs -o loop,ro system.raw sysroot || { echo "::error::EROFS mount failed"; exit 1; }
+            mkdir -p extracted
+            sudo cp -a sysroot/. extracted/
+            sudo umount sysroot
+            sudo rm -rf sysroot
+            mv extracted sysroot
+            echo "SRC=tree" > src.txt
+          else
+            echo "::error::Unsupported filesystem; refusing unchanged-image masquerade"
+            exit 1
+          fi
           echo "root entries:"; sudo ls sysroot | head
-          if grep -q "SRC=mount$" src.txt; then
+          if grep -qE "SRC=(mount|tree)$" src.txt; then
             D="$LCD_DENSITY"
             for f in $(sudo find sysroot -maxdepth 3 -name build.prop 2>/dev/null); do
               if ! sudo grep -q "A31 (SM-A315F) port" "$f"; then
@@ -153,7 +159,7 @@ jobs:
             fi
           fi
 
-      - name: Run conditional A31 compatibility engine (5 stages)
+      - name: Run conditional A31 compatibility engine (20-stage audit engine)
         env:
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
         run: |
@@ -185,23 +191,28 @@ jobs:
           cd work
           OUT="system-a31-$LABEL"
           FMT="$FORMAT"
-          if grep -q "SRC=image" src.txt; then
-            cp system.raw "$OUT.img"
-          elif [ "$FMT" = "erofs" ]; then
-            sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot
-            sudo umount sysroot || true
+          if grep -qE "SRC=(mount|tree)$" src.txt; then
+            if [ "$FMT" = "erofs" ]; then
+              sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot
+            else
+              sudo truncate -s 7G "$OUT.img"
+              sudo mkfs.ext4 -F "$OUT.img"
+              mkdir -p extroot
+              sudo mount -o loop,rw "$OUT.img" extroot
+              sudo cp -a sysroot/. extroot/
+              sudo umount extroot
+              sudo resize2fs -M "$OUT.img"
+            fi
+            if grep -q "SRC=mount$" src.txt; then sudo umount sysroot || true; fi
           else
-            sudo umount sysroot
-            sudo e2fsck -y -f system.raw
-            sudo resize2fs -M system.raw
-            cp system.raw "$OUT.img"
+            echo "::error::No extracted source tree to repack"; exit 1
           fi
           rm -f system.raw
           sudo chown "$USER" "$OUT.img" 2>/dev/null || true
           test -s "$OUT.img" || { echo "::error::output image is empty"; exit 1; }
           OUTTYPE="$(file -b "$OUT.img")"
           echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $OUTTYPE"
-          if grep -q "SRC=mount$" src.txt && [ "$FMT" = "erofs" ]; then
+          if grep -qE "SRC=(mount|tree)$" src.txt && [ "$FMT" = "erofs" ]; then
             echo "$OUTTYPE" | grep -qi erofs || { echo "::error::expected EROFS output"; exit 1; }
           fi
           mkdir -p dist
