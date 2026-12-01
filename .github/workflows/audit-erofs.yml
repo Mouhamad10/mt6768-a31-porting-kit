@@ -1,0 +1,45 @@
+name: A31 GSI Bootloop Audit (EROFS)
+on:
+  workflow_dispatch:
+    inputs:
+      image_url:
+        description: Direct link to the rebuilt EROFS image
+        required: true
+      label:
+        description: Audit label
+        required: true
+        default: One UI 9.5
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install audit tools
+        run: sudo apt-get update && sudo apt-get install -y erofs-utils e2fsprogs file
+      - name: Download and validate EROFS
+        env:
+          IMAGE_URL: ${{ inputs.image_url }}
+        run: |
+          set -e
+          mkdir -p work/root
+          curl -fL --retry 5 --connect-timeout 30 --max-time 1800 -o work/system.img "$IMAGE_URL"
+          test -s work/system.img
+          file work/system.img
+          magic="$(dd if=work/system.img bs=1 skip=1024 count=4 2>/dev/null | xxd -p)"
+          [ "$magic" = "e2e1f5e0" ] || { echo "::error::Input is not EROFS"; exit 1; }
+      - name: Extract EROFS and audit boot-critical duplicates
+        run: |
+          set -e
+          sudo mount -t erofs -o loop,ro work/system.img work/root
+          sudo python3 gsi/audit_bootloop.py work/root work/audit-report.json
+          sudo umount work/root
+          sudo chown "$USER":"$USER" work/audit-report.json
+          cat work/audit-report.json
+          echo "## A31 image audit" >> "$GITHUB_STEP_SUMMARY"
+          echo "- EROFS verified and audited read-only." >> "$GITHUB_STEP_SUMMARY"
+          echo "- Detailed report is attached as an artifact." >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload audit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: a31-bootloop-audit
+          path: work/audit-report.json
