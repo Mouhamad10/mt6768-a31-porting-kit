@@ -69,23 +69,56 @@ jobs:
             android-sdk-libsparse-utils xz-utils p7zip-full unzip wget \
             erofs-utils e2fsprogs zip file lz4 xxd
 
-      - name: Download GSI
+      - name: Download GSI (GoFile resolver or direct URL)
         env:
           GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/k6mft1kM?download' }}
         run: |
           set -e
           mkdir -p work && cd work
           URL="$GSI_URL"
-          echo "Fetching (not printing the URL/token)..."
-          # SourceForge mirror downloads can stall or return a temporary HTML page.
-          # Retry with explicit connection and overall timeouts; preserve diagnostics.
-          rm -f gsi.src
-          curl -fL --retry 8 --retry-all-errors --retry-delay 8 --connect-timeout 40 --max-time 1800 \
-            --progress-bar -o gsi.src "$URL"
+          echo "Resolving and downloading payload..."
+          if [[ "$URL" =~ gofile\.io/d/([A-Za-z0-9]+) ]]; then
+            CODE="${BASH_REMATCH[1]}"
+            python3 - "$CODE" <<'PY'
+          import hashlib, json, os, re, sys, time, urllib.request, urllib.parse
+          code=sys.argv[1]
+          ua="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+          lang="en-US"; salt="12af056dacea0b"
+          def wt(token, slot=None):
+              slot=int(time.time())//14400 if slot is None else slot
+              return hashlib.sha256(f"{ua}::{lang}::{token}::{slot}::{salt}".encode()).hexdigest()
+          def req(url, method="GET", headers=None):
+              r=urllib.request.Request(url,method=method,headers=headers or {})
+              with urllib.request.urlopen(r,timeout=60) as x: return x.read()
+          hdr={"User-Agent":ua,"X-BL":lang,"X-Website-Token":wt("")}
+          acct=json.loads(req("https://api.gofile.io/accounts", "POST", hdr))
+          if acct.get("status")!="ok": raise SystemExit("GoFile account/token init failed: "+str(acct.get("status")))
+          token=acct["data"]["token"]
+          hdr.update({"Authorization":"Bearer "+token,"X-Website-Token":wt(token)})
+          api="https://api.gofile.io/contents/"+urllib.parse.quote(code)+"?page=1&pageSize=1000&sortField=name&sortDirection=1"
+          data=json.loads(req(api,headers=hdr))
+          if data.get("status")!="ok": raise SystemExit("GoFile content API failed: "+str(data.get("status")))
+          children=data["data"].get("children") or data["data"].get("contents") or {}
+          files=[v for v in children.values() if v.get("type")=="file"]
+          if not files and data["data"].get("type")=="file": files=[data["data"]]
+          if len(files)!=1: raise SystemExit(f"Expected exactly one file in share, found {len(files)}")
+          item=files[0]; link=item.get("link") or item.get("directLink")
+          if not link: raise SystemExit("API response has no download link")
+          print("Resolved:",item.get("name","payload"),"size:",item.get("size","unknown"))
+          dreq=urllib.request.Request(link,headers={"User-Agent":ua,"Cookie":"accountToken="+token})
+          with urllib.request.urlopen(dreq,timeout=60) as response, open("gsi.src","wb") as out:
+              while True:
+                  chunk=response.read(1024*1024)
+                  if not chunk: break
+                  out.write(chunk)
+          PY
+          else
+            curl -fL --retry 8 --retry-all-errors --retry-delay 8 --connect-timeout 40 --max-time 1800 --progress-bar -o gsi.src "$URL"
+          fi
           test -s gsi.src
           ls -lh gsi.src; echo "type: $(file -b gsi.src)"
           if file gsi.src | grep -qiE 'HTML|ASCII text'; then
-            echo "::error::URL returned HTML/text, not a payload - possibly expired or throttled."
+            echo "::error::URL returned HTML/text, not a payload."
             head -c 400 gsi.src; exit 1
           fi
 
