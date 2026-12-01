@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       image_url:
-        description: Direct file download URL (not a share page)
+        description: Direct URL or GoFile share URL containing the image
         required: true
       label:
         description: Audit label
@@ -15,24 +15,58 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install audit tools
-        run: sudo apt-get update && sudo apt-get install -y erofs-utils e2fsprogs file xxd
-      - name: Download and validate EROFS
+        run: sudo apt-get update && sudo apt-get install -y erofs-utils e2fsprogs file xxd python3
+      - name: Resolve GoFile share URL and download image
         env:
           IMAGE_URL: ${{ inputs.image_url }}
         run: |
           set -euo pipefail
           mkdir -p work/root
-          case "$IMAGE_URL" in
-            https://gofile.io/d/*|https://www.gofile.io/d/*)
-              echo "::error::GoFile share-page URLs are not direct download links. Resolve the file's download link first."
-              exit 1 ;;
-          esac
-          curl -fL --retry 5 --connect-timeout 30 --max-time 1800 -o work/system.img "$IMAGE_URL"
-          test -s work/system.img
+          python3 - <<'PY'
+          import os, re, json, urllib.request, urllib.parse, pathlib
+          url=os.environ['IMAGE_URL']
+          out=pathlib.Path('work/system.img')
+          code_match=re.search(r'gofile\.io/d/([A-Za-z0-9]+)',url)
+          if not code_match:
+              req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'})
+              with urllib.request.urlopen(req,timeout=60) as r, out.open('wb') as f:
+                  while True:
+                      b=r.read(1024*1024)
+                      if not b: break
+                      f.write(b)
+          else:
+              code=code_match.group(1)
+              # Legacy public API flow: obtain a guest account token then resolve share contents.
+              def get_json(u):
+                  req=urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'})
+                  with urllib.request.urlopen(req,timeout=60) as r: return json.load(r)
+              account=get_json('https://api.gofile.io/createAccount')
+              token=account['data']['token']
+              params={'contentId':code,'token':token,'websiteToken':'12345','cache':'true'}
+              data=get_json('https://api.gofile.io/getContent?'+urllib.parse.urlencode(params))
+              if data.get('status')!='ok': raise SystemExit('GoFile API content lookup failed: '+str(data.get('status')))
+              contents=data.get('data',{}).get('contents',{})
+              candidates=[]
+              for item in contents.values():
+                  if item.get('type')=='file' and item.get('name','').lower().endswith(('.img','.erofs')):
+                      candidates.append(item)
+              if len(candidates)!=1:
+                  raise SystemExit('Expected exactly one system image in GoFile folder; found '+str(len(candidates))+'. Contents: '+', '.join(x.get('name','?') for x in contents.values()))
+              link=candidates[0].get('link') or candidates[0].get('directLink')
+              if not link: raise SystemExit('GoFile did not return a download link.')
+              req=urllib.request.Request(link,headers={'User-Agent':'Mozilla/5.0','Cookie':'accountToken='+token})
+              with urllib.request.urlopen(req,timeout=60) as r, out.open('wb') as f:
+                  while True:
+                      b=r.read(1024*1024)
+                      if not b: break
+                      f.write(b)
+          if not out.exists() or out.stat().st_size==0: raise SystemExit('Download yielded empty file')
+          print('Downloaded image bytes:',out.stat().st_size)
+          PY
           file work/system.img
           magic="$(dd if=work/system.img bs=1 skip=1024 count=4 2>/dev/null | xxd -p)"
           [ "$magic" = "e2e1f5e0" ] || { echo "::error::Input is not EROFS (magic=$magic)"; exit 1; }
-      - name: Extract EROFS and audit boot-critical duplicates
+      - name: Extract and audit
         run: |
           set -euo pipefail
           sudo mount -t erofs -o loop,ro work/system.img work/root
@@ -41,9 +75,9 @@ jobs:
           sudo chown "$USER":"$USER" work/audit-report.json
           cat work/audit-report.json
           echo "## A31 image audit" >> "$GITHUB_STEP_SUMMARY"
-          echo "- EROFS verified and audited read-only." >> "$GITHUB_STEP_SUMMARY"
-          echo "- Detailed report is attached as an artifact." >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload audit report
+          echo "- Image checked read-only." >> "$GITHUB_STEP_SUMMARY"
+          echo "- Report attached as artifact." >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload report
         uses: actions/upload-artifact@v4
         with:
           name: a31-bootloop-audit
