@@ -82,6 +82,18 @@ class EngineTests(unittest.TestCase):
             self.assertIn("ro.build.version.sdk",stage["details"]["conflicts"])
 
 
+    def test_density_symlink_escape_is_rejected(self):
+        with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as outside:
+            root=pathlib.Path(td)
+            external=pathlib.Path(outside)/"build.prop"
+            external.write_text("ro.sf.lcd_density=360\\n")
+            (root/"build.prop").symlink_to(external)
+            data=self.run_engine(root,td,"440")
+            self.assertEqual("ro.sf.lcd_density=360\\n",external.read_text())
+            stage={x["stage"]:x for x in data["stages"]}["1-base-properties"]
+            self.assertEqual("needs-review",stage["status"])
+            self.assertIn("symlink",stage["details"]["reason"])
+
     def test_invalid_density_rejected_before_edits(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); (root/"system").mkdir()
