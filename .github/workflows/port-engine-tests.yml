@@ -12,8 +12,8 @@ jobs:
       - name: Install image tooling
         run: |
           sudo find /etc/apt/sources.list.d -type f -exec grep -l 'packages.microsoft.com' {} + | while read -r f; do sudo mv "$f" "$f.disabled"; done
-          sudo apt-get update
-          sudo apt-get install -y android-sdk-libsparse-utils xz-utils zstd lz4 p7zip-full file e2fsprogs erofs-utils f2fs-tools shellcheck
+          sudo timeout 240s apt-get update -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+          sudo timeout 240s apt-get install -y android-sdk-libsparse-utils xz-utils zstd lz4 p7zip-full file e2fsprogs erofs-utils f2fs-tools shellcheck
       - name: Validate workflow syntax with pinned actionlint
         run: |
           URL="https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
