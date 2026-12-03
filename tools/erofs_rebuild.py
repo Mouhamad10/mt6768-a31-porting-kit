@@ -27,9 +27,9 @@ def rebuild(tree,out,compression,compression_level=12):
   if not tmp.is_file() or tmp.stat().st_size==0:raise RuntimeError('mkfs.erofs produced no image')
   check=shutil.which('fsck.erofs');validation={'available':bool(check),'returncode':None,'stdout':'','stderr':'','performed':False}
   if check:
-   r=subprocess.run([check,'--check',str(tmp)],capture_output=True,text=True)
+   r=subprocess.run([check,'--extract',str(tmp)],capture_output=True,text=True)
    validation.update({'returncode':r.returncode,'stdout':r.stdout,'stderr':r.stderr,'performed':True})
-   if r.returncode:raise RuntimeError('fsck.erofs validation failed; staged output discarded')
+   if r.returncode:raise RuntimeError('fsck.erofs --extract validation failed; staged output discarded: '+(r.stderr or r.stdout)[-3000:])
   report={'tree':str(tree),'output':str(out),'compression':compression,'compression_level':compression_level if compression=='lz4hc' else None,'policy':'standard LZ4 (-zlz4), LZ4HC (-zlz4hc,<1..12>), or uncompressed; advanced features prohibited','size_bytes':tmp.stat().st_size,'sha256':sha(tmp),'fsck_erofs':validation,'boot_test':'not_performed'}
   tmp.replace(out)
   reporttmp=out.with_suffix(out.suffix+'.report.json.tmp')
