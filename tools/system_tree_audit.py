@@ -88,19 +88,19 @@ def main():
             if path.is_symlink():
                 continue
             with path.open("rb") as stream:
-                if stream.read(4) != b"\\x7fELF":
+                if stream.read(4) != b"\x7fELF":
                     continue
             dynamic = readelf(path, "-d")
-            match = re.search(r"\\(SONAME\\).*\\[(.*?)\\]", dynamic)
+            match = re.search(r"\(SONAME\).*\[(.*?)\]", dynamic)
             soname = match.group(1) if match else path.name
-            needed = re.findall(r"\\(NEEDED\\).*\\[(.*?)\\]", dynamic)
+            needed = re.findall(r"\(NEEDED\).*\[(.*?)\]", dynamic)
             header = readelf(path, "-h")
-            machine = re.search(r"^\\s*Machine:\\s*(.+)$", header, re.M)
-            elf_class = re.search(r"^\\s*Class:\\s*(.+)$", header, re.M)
-            endian = re.search(r"^\\s*Data:\\s*(.+)$", header, re.M)
+            machine = re.search(r"^\s*Machine:\s*(.+)$", header, re.M)
+            elf_class = re.search(r"^\s*Class:\s*(.+)$", header, re.M)
+            endian = re.search(r"^\s*Data:\s*(.+)$", header, re.M)
             program_headers = readelf(path, "-l")
-            interpreter = re.search(r"\\[Requesting program interpreter: (.*?)\\]", program_headers)
-            paths = re.findall(r"\\((?:RPATH|RUNPATH)\\).*\\[(.*?)\\]", dynamic)
+            interpreter = re.search(r"\[Requesting program interpreter: (.*?)\]", program_headers)
+            paths = re.findall(r"\((?:RPATH|RUNPATH)\).*\[(.*?)\]", dynamic)
             item = {
                 "path": rel, "soname": soname, "needed": needed,
                 "sha256": sha256_file(path),
@@ -127,16 +127,16 @@ def main():
             if path.name == "init.rc" or (path.name.startswith("init.") and path.name.endswith(".rc")):
                 init.append(rel)
                 content = path.read_text(errors="ignore")
-                for match in re.finditer(r"(?m)^\\s*service\\s+(\\S+)\\s+(.*)$", content):
+                for match in re.finditer(r"(?m)^\s*service\s+(\S+)\s+(.*)$", content):
                     init_services.append({
-                        "file": rel, "line": content[:match.start()].count("\\n") + 1,
+                        "file": rel, "line": content[:match.start()].count("\n") + 1,
                         "name": match.group(1), "command": match.group(2).strip(),
                     })
                 for line_no, line in enumerate(content.splitlines(), 1):
-                    imported = re.match(r"\\s*import\\s+(\\S+)", line)
+                    imported = re.match(r"\s*import\s+(\S+)", line)
                     if imported:
                         init_imports.append({"file": rel, "line": line_no, "target": imported.group(1)})
-                    action = re.match(r"\\s*on\\s+(.+)", line)
+                    action = re.match(r"\s*on\s+(.+)", line)
                     if action:
                         init_actions.append({"file": rel, "line": line_no, "trigger": action.group(1)})
             if path.name.startswith("ld.config") or path.name.endswith("linker.config.json"):
@@ -145,7 +145,7 @@ def main():
             if path.suffix == ".apex": apex.append(rel)
             if "overlay" in path.parts: overlays.append(rel)
             if "fstab" in path.name.lower(): fstab.append(rel)
-            if re.search(r"(?i)(\\bhal\\b|\\bvendor\\b|\\bservice\\b|\\bdaemon\\b|\\bcodec\\b|\\btelephony\\b|\\baudio\\b|\\bcamera\\b)", path.name) and (path.suffix in (".rc", ".xml", ".json", ".so") or path.name.endswith(".txt")):
+            if re.search(r"(?i)(\bhal\b|\bvendor\b|\bservice\b|\bdaemon\b|\bcodec\b|\btelephony\b|\baudio\b|\bcamera\b)", path.name) and (path.suffix in (".rc", ".xml", ".json", ".so") or path.name.endswith(".txt")):
                 hal_hints.append(rel)
         except Exception as exc:
             errors.append({"path": rel, "error": str(exc)})
@@ -193,7 +193,7 @@ def main():
             "No files are modified.",
         ],
     }
-    P(args.report).write_text(json.dumps(report, indent=2) + "\\n")
+    P(args.report).write_text(json.dumps(report, indent=2) + "\n")
     lines = [
         "System-side Tree Audit", "======================",
         f"Files: {len(files)} | ELF: {len(elf)} | APK: {len(apks)} | APEX: {len(apex)} | init services: {len(init_services)}",
@@ -220,7 +220,7 @@ def main():
     lines += ["", "APEX inventory:"] + ["- " + x for x in apex]
     lines += ["", "APK inventory:"] + ["- " + x for x in apks]
     lines += ["", "Boot compatibility: NOT ASSESSED", "No files were modified."]
-    P(args.props_report).write_text("\\n".join(lines) + "\\n")
+    P(args.props_report).write_text("\n".join(lines) + "\n")
     print(
         f"Audit complete: {args.report}; {args.props_report}; "
         f"ELF={len(elf)}, exact_duplicate_groups={len(exact_duplicates)}, "
