@@ -2,6 +2,8 @@
 """Inventory image-like members of ZIP/TAR/7z archives without extracting them."""
 import argparse
 import json
+import os
+import tempfile
 import pathlib
 import shutil
 import subprocess
@@ -78,7 +80,20 @@ if __name__ == "__main__":
     output = json.dumps(report, indent=2)
     print(output)
     if args.json:
-        target = pathlib.Path(args.json)
-        if target.is_symlink():
+        target_arg = pathlib.Path(args.json)
+        if target_arg.is_symlink():
             raise SystemExit("report output must not be a symlink")
-        target.write_text(output + "\n")
+        target = target_arg.resolve()
+        if target == pathlib.Path(args.archive).resolve():
+            raise SystemExit("report output must not overwrite the input archive")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=target.parent,
+                                             prefix=".archive-inventory-", delete=False) as stream:
+                temporary = pathlib.Path(stream.name)
+                stream.write(output + "\n")
+            os.replace(temporary, target)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
