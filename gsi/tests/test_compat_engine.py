@@ -215,7 +215,7 @@ class EngineTests(unittest.TestCase):
         self.assertIn('mount -t erofs -o loop,ro system.raw sysroot',text)
         self.assertIn('echo "SRC=tree" > src.txt',text)
         self.assertIn('SRC=(mount|tree)',text)
-        self.assertIn('mkfs.erofs -zlz4hc',text)
+        self.assertIn('"-zlz4hc,$COMPRESSION_LEVEL"',text)
         self.assertNotIn('echo "SRC=image" > src.txt',text)
         self.assertIn('No extracted source tree to repack',text)
 
