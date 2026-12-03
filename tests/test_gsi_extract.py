@@ -98,6 +98,15 @@ class ExtractTests(unittest.TestCase):
      normalize(src,root/'out',8192)
    self.assertFalse((root/'out'/'system.img').exists())
 
+ def test_exact_member_cannot_select_vendor_or_boot_image(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'archive.zip'
+   with zipfile.ZipFile(s,'w') as z:
+    z.writestr('system/system.img',self.payload())
+    z.writestr('vendor/vendor.img',b'vendor')
+   with self.assertRaisesRegex(ValueError,'not a recognized system image'):
+    normalize(s,root/'out',member='vendor/vendor.img')
+
  def test_duplicate_zip_member_rejected(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'dup.zip'
