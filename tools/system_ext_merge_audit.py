@@ -404,9 +404,23 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
                 sensitive.append({"path": rel, "category": reason})
                 break
 
+    review_actions = {
+        "metadata_review", "symlink_review", "replace_compat_symlink_review",
+        "copy_new_after_manual_symlink_replacement",
+    }
+    if conflicts:
+        merge_readiness = "BLOCKED"
+    elif metadata_review or incomplete or duplicate_vintf or system_vintf_errors or ext_vintf_errors or any(
+        item.get("action") in review_actions for item in plan
+    ):
+        merge_readiness = "REVIEW_REQUIRED"
+    else:
+        merge_readiness = "MANUAL_VALIDATION_REQUIRED"
+
     report = {
         "schema": "a31-system-ext-merge-audit-v1",
         "status": "AUDIT_ONLY_NOT_APPLIED",
+        "merge_readiness": merge_readiness,
         "target_device": device,
         "target_prefix": prefix.as_posix(),
         "target_profile_layout": profile.get("system_ext_layout") if profile else None,
