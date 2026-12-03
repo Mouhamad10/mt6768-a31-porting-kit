@@ -118,6 +118,14 @@ class SystemExtMergeAuditTests(unittest.TestCase):
         self.assertTrue((self.system / "system_ext").is_symlink())
         self.assertEqual(os.readlink(self.system / "system_ext"), "/system_ext")
 
+    def test_host_without_selinux_lsm_marks_label_audit_incomplete(self):
+        with unittest.mock.patch("tools.system_ext_merge_audit._selinux_lsm_available", return_value=False):
+            report = audit(self.system, self.system_ext, "system_ext")
+        self.assertFalse(report["host_selinux_lsm_available"])
+        self.assertGreater(report["xattr_audit_incomplete_count"], 0)
+        self.assertIn("incomplete_xattr_audit", report["merge_readiness_reasons"])
+        self.assertFalse(report["automatic_apply_allowed"])
+
     def test_external_hardlink_is_a_blocking_merge_condition(self):
         outside = self.root / "outside"
         outside.write_text("linked")
