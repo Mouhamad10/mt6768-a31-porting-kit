@@ -173,6 +173,10 @@ def _path_has_symlink_ancestor(root, relative, include_final=True):
     return False
 
 
+def _selinux_lsm_available():
+    return pathlib.Path("/sys/fs/selinux/enforce").exists()
+
+
 def _hardlink_audit(root):
     by_inode = {}
     link_counts = {}
@@ -286,6 +290,13 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
     source_entries = list(_walk(system_ext))
     destination_entries = {}
     plan, conflicts, metadata_review, incomplete = [], [], [], []
+    selinux_lsm_available = _selinux_lsm_available()
+    if not selinux_lsm_available:
+        incomplete.append({
+            "path": "<host>",
+            "source": "SELinux LSM is not mounted on this host; security.selinux xattrs may not be visible",
+            "destination": None,
+        })
     for item in source_entries:
         if item.get("xattrs_error"):
             incomplete.append({
@@ -298,11 +309,6 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
             "path": ", ".join(hardlink["paths"]),
             "reason": "source files have hardlinks outside the system_ext tree; a merge cannot preserve the complete hardlink group",
             "unseen_link_count": hardlink["unseen_link_count"],
-        })
-    for hardlink in source_external_hardlinks:
-        conflicts.append({
-            "path": ", ".join(hardlink["paths"]),
-            "reason": "source contains hardlinks outside the extracted system_ext tree; copying would break link identity",
         })
     for source in source_entries:
         rel = source["path"]
@@ -466,6 +472,7 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
         "blocking_conflicts": conflicts,
         "metadata_review": metadata_review,
         "xattr_audit_incomplete": incomplete,
+        "host_selinux_lsm_available": selinux_lsm_available,
         "duplicate_vintf": duplicate_vintf,
         "vintf_parse_errors": system_vintf_errors + ext_vintf_errors,
         "sensitive_paths_requiring_subsystem_validation": sensitive,
@@ -476,6 +483,10 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
             "Check init service/property conflicts and ELF/DEX dependencies before building.",
             "Review source internal hardlink groups and external hardlinks; external hardlinks cannot be preserved by a simple tree copy.",
             "Preserve mode, uid/gid, timestamps, symlinks, hardlinks and security xattrs in any later apply step.",
+            *(
+                ["Verify security.selinux labels on an SELinux-enabled host or by image-level xattr inspection; this host cannot guarantee their visibility."]
+                if not selinux_lsm_available else []
+            ),
         ],
         "automatic_apply_allowed": False,
         "source_trees_modified": False,
