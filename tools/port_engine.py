@@ -14,6 +14,28 @@ def scan(text,db):
    hits.append({"id":sid,"name":s.get("name",sid),"severity":s.get("severity","info"),"count":len(matches),"samples":[text[m.start():text.find("\n",m.start()) if text.find("\n",m.start())>=0 else len(text)][:240] for m in matches[:3]],"meaning":s.get("meaning",""),"action":s.get("action",""),"fix":s.get("fix")})
  correlations=[c for c in db.get("correlations",[]) if all(i in ids for i in c.get("all",[]))]
  return hits,correlations,ids
+def knowledge_candidates(db,ids):
+ if not isinstance(db,dict) or db.get("schema")!="a31-gsi-patch-knowledge-v1" or not isinstance(db.get("patches"),list):
+  raise ValueError("unsupported or malformed A31 patch knowledge base")
+ found=[]
+ for entry in db["patches"]:
+  triggers=set(entry.get("trigger_signatures",[]))
+  if not triggers:continue
+  matched=triggers.issubset(ids) if entry.get("trigger_mode")=="all" else bool(triggers.intersection(ids))
+  if not matched:continue
+  found.append({
+   "id":entry.get("id"),"name":entry.get("name"),"subsystem":entry.get("subsystem"),
+   "scope":entry.get("scope"),"status":"requires_human_evidence",
+   "automation_class":entry.get("automation_class","manual_review_only"),
+   "matched_signatures":sorted(triggers.intersection(ids)),
+   "conditions":entry.get("conditions",[]),
+   "required_evidence":entry.get("required_evidence",[]),
+   "validation":entry.get("validation",[]),
+   "source_file":entry.get("source_file"),"source_section":entry.get("source_section"),
+   "offsets":entry.get("offsets",[]),"security_note":entry.get("security_note"),
+   "conflict_note":entry.get("conflict_note"),"auto_apply":False
+  })
+ return found
 def recipe_ops(root,recipes,ids):
  ops=[];rejected=[];seen=set();root=root.resolve()
  for r in recipes.get("recipes",[]):
@@ -44,12 +66,12 @@ def recipe_ops(root,recipes,ids):
   except (TypeError,ValueError,KeyError) as e: rejected.append({"recipe":rid,"reason":"invalid recipe data: "+str(e)})
  return ops,rejected
 def main():
- a=argparse.ArgumentParser(description=__doc__);a.add_argument("log");a.add_argument("--tree");a.add_argument("--signatures",default=str(pathlib.Path(__file__).with_name("boot-signatures.json")));a.add_argument("--recipes");a.add_argument("--report",default="port-engine-report.json");a.add_argument("--patch",default="port-engine-proposal.json");a.add_argument("--apply",action="store_true");a.add_argument("--rollback-manifest",default="port-engine-rollback.json");x=a.parse_args()
+ a=argparse.ArgumentParser(description=__doc__);a.add_argument("log");a.add_argument("--tree");a.add_argument("--signatures",default=str(pathlib.Path(__file__).with_name("boot-signatures.json")));a.add_argument("--recipes");a.add_argument("--knowledge-base",default=str(pathlib.Path(__file__).resolve().parents[1]/"gsi"/"patch_knowledge.json"));a.add_argument("--report",default="port-engine-report.json");a.add_argument("--patch",default="port-engine-proposal.json");a.add_argument("--apply",action="store_true");a.add_argument("--rollback-manifest",default="port-engine-rollback.json");x=a.parse_args()
  if x.apply and (not x.tree or not x.recipes):a.error("--apply requires --tree and --recipes")
- text=pathlib.Path(x.log).read_text(encoding="utf-8",errors="replace");db=load_json(x.signatures);hits,corr,ids=scan(text,db);root=pathlib.Path(x.tree).resolve() if x.tree else None
+ text=pathlib.Path(x.log).read_text(encoding="utf-8",errors="replace");db=load_json(x.signatures);hits,corr,ids=scan(text,db);kb=load_json(x.knowledge_base);kb_hits=knowledge_candidates(kb,ids);root=pathlib.Path(x.tree).resolve() if x.tree else None
  ops,rejected=recipe_ops(root,load_json(x.recipes),ids) if root and x.recipes else ([],[])
  patch={"schema":"a31-system-patch-v1","operations":[{k:v for k,v in o.items() if k in ("op","path","key","value","before_text","after_text","expected_sha256")} for o in ops]}
- report={"schema":"a31-port-engine-report-v1","log":str(pathlib.Path(x.log)),"matched_signature_ids":sorted(ids),"diagnoses":hits,"correlations":corr,"repair_candidates":ops,"rejected_recipes":rejected,"status":"REPAIR_CANDIDATES_READY" if ops else "DIAGNOSIS_ONLY","guardrails":["Unknown signatures remain diagnostic-only.","Recipes must explicitly match and hash-lock files.","Supported edits: property set and unique literal text replacement; both SHA-locked.","Review generated reports/proposals before applying.","system_ext is merged beneath system; no separate system_ext partition assumed."]}
+ report={"schema":"a31-port-engine-report-v1","log":str(pathlib.Path(x.log)),"matched_signature_ids":sorted(ids),"diagnoses":hits,"correlations":corr,"repair_candidates":ops,"rejected_recipes":rejected,"patch_knowledge":{"schema":kb.get("schema"),"entry_count":len(kb.get("patches",[])),"matched_candidates":kb_hits,"policy":"review-only; knowledge-base entries never become patch operations"},"status":"REPAIR_CANDIDATES_READY" if ops else "DIAGNOSIS_ONLY","guardrails":["Unknown signatures remain diagnostic-only.","Knowledge-base matches are advisory and never auto-applied.","Recipes must explicitly match and hash-lock files.","Supported edits: property set and unique literal text replacement; both SHA-locked.","Review generated reports/proposals before applying.","system_ext is merged beneath system; no separate system_ext partition assumed."]}
  pathlib.Path(x.report).write_text(json.dumps(report,indent=2)+"\n")
  if ops:pathlib.Path(x.patch).write_text(json.dumps(patch,indent=2)+"\n")
  print(f"Diagnoses: {len(hits)}; correlations: {len(corr)}; guarded candidates: {len(ops)}; rejected recipes: {len(rejected)}")
