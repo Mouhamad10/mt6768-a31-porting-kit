@@ -28,7 +28,7 @@ behavior change, so it doesn't fit the Magisk-overlay model the rest of this kit
 | [`patches/`](patches/) | The A31 patch stack (29 patches) on top of the 4.19 `fire` base |
 | [`configs/`](configs/) | `a31_defconfig` + the fragment |
 | [`tools/`](tools/) | Boot-image/DT tools, GSI extraction, OTA payload extraction, tree metadata verification, Port Engine and vendor fstab/sepolicy helpers |
-| [`gsi/`](gsi/) | 20-stage compatibility inventory, A31 target profiles and historical patch knowledge base |
+| [`gsi/`](gsi/) | 20-stage compatibility inventory, A31 target profiles, historical patch knowledge and pinned external-tool manifest |
 | [`flashable/`](flashable/) | [TWRP-flashable zip](flashable/README.md) that disables a stale vendor fstab entry on an already-flashed `/vendor`, no re-flash needed |
 | [`magisk/`](magisk/) | Touch watchdog and LTE-guard modules (no kernel change needed) |
 | [`roadmap/`](roadmap/) | Feature targets: KernelSU, fast charge, NetHunter, EROFS, Windows-on-ARM drivers, 5.10 GKI |
