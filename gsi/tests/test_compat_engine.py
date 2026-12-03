@@ -86,10 +86,10 @@ class EngineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as outside:
             root=pathlib.Path(td)
             external=pathlib.Path(outside)/"build.prop"
-            external.write_text("ro.sf.lcd_density=360\\n")
+            external.write_text("ro.sf.lcd_density=360\n")
             (root/"build.prop").symlink_to(external)
             data=self.run_engine(root,td,"440")
-            self.assertEqual("ro.sf.lcd_density=360\\n",external.read_text())
+            self.assertEqual("ro.sf.lcd_density=360\n",external.read_text())
             stage={x["stage"]:x for x in data["stages"]}["1-base-properties"]
             self.assertEqual("needs-review",stage["status"])
             self.assertIn("symlink",stage["details"]["reason"])
@@ -157,7 +157,7 @@ class EngineTests(unittest.TestCase):
     def test_stage16_does_not_report_sibling_partitions_missing_for_system_image(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td)
-            (root/"build.prop").write_text("ro.build.version.sdk=36\\n")
+            (root/"build.prop").write_text("ro.build.version.sdk=36\n")
             data=self.run_engine(root,td)
             stage={x["stage"]:x for x in data["stages"]}["16-partition-layout"]
             self.assertEqual("not-assessable",stage["status"])
@@ -169,7 +169,7 @@ class EngineTests(unittest.TestCase):
             root=pathlib.Path(td)
             for part in ("system","vendor","product","odm"):
                 (root/part).mkdir()
-            (root/"system"/"build.prop").write_text("ro.build.version.sdk=36\\n")
+            (root/"system"/"build.prop").write_text("ro.build.version.sdk=36\n")
             data=self.run_engine(root,td)
             stage={x["stage"]:x for x in data["stages"]}["16-partition-layout"]
             self.assertEqual("audit",stage["status"])
