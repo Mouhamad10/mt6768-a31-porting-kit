@@ -247,7 +247,9 @@ jobs:
           print(f"Manifest entries: {len(items)}")
           PY
             if [ "$FMT" = "erofs" ]; then
-              sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot
+              sudo mkfs.erofs -zlz4 "$OUT.img" sysroot
+              # Validate the completed filesystem before any artifact is published.
+              sudo fsck.erofs --check "$OUT.img"
             else
               sudo truncate -s 7G "$OUT.img"
               sudo mkfs.ext4 -F "$OUT.img"
