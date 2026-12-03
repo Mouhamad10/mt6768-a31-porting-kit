@@ -20,6 +20,14 @@ class EngineTests(unittest.TestCase):
    self.assertFalse(bpf["variant_match"])
    self.assertEqual("requires_target_variant_revalidation",bpf["status"])
 
+ def test_port_engine_report_includes_a31_target_profile(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=pathlib.Path(td);d=self.run_engine(p,self.log(p))
+   self.assertEqual("SM-A315F",d["target_profile"]["model"])
+   self.assertEqual("MT6768",d["target_profile"]["soc"])
+   self.assertFalse(d["target_profile"]["capacity_verified"])
+   self.assertIsNone(d["target_profile"]["system_partition_limit_bytes"])
+
  def test_unrelated_log_has_no_patch_knowledge_candidates(self):
   with tempfile.TemporaryDirectory() as td:
    p=pathlib.Path(td);log=p/'unrelated.log';log.write_text('ordinary boot completed\n')
