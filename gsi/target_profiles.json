@@ -7,6 +7,27 @@
       "soc": "MT6768",
       "vendor_base": "Samsung Android 12 / A315FXXS5DXB1",
       "kernel_baseline": "4.14.186",
+      "kernel_source_evidence": {
+        "repository": "Mouhamad10/SM-A315F",
+        "branch": "A315FXXS5DXB1",
+        "defconfig": "arch/arm64/configs/a31_defconfig",
+        "filesystem_source": "fs/erofs/",
+        "validation": "static_source_and_defconfig_verified; runtime_mount_not_tested"
+      },
+      "erofs_support": {
+        "filesystem": "CONFIG_EROFS_FS=y",
+        "compressed_filesystem": "CONFIG_EROFS_FS_ZIP=y",
+        "xattrs": "CONFIG_EROFS_FS_XATTR=y",
+        "security_labels": "CONFIG_EROFS_FS_SECURITY defaults to y when EROFS_FS_XATTR is enabled",
+        "decompressor": "LZ4",
+        "source_formats": [
+          "legacy VLE compression inode layout",
+          "flat compression inode layout"
+        ],
+        "lz4hc_note": "LZ4HC is a mkfs-side encoder mode/level; the kernel uses its LZ4 decompressor for the resulting LZ4 stream.",
+        "evidence_status": "source_and_defconfig_only",
+        "runtime_mount_test": false
+      },
       "system_ext_layout": "merged_under_system",
       "logical_partitions": [
         "system",
