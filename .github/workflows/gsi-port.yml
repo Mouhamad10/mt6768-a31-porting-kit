@@ -226,13 +226,13 @@ jobs:
             if ! docker run --rm \
               -e SUPER_METADATA_SLOT="$SUPER_METADATA_SLOT" -e SUPER_PARTITION="$SUPER_PARTITION" \
               -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
-              -v "$PWD/gsi.src:/input/super.img:ro" \
+              -v "$PWD/gsi.src:/super.img:ro" \
               -v "$PWD/super-tool-work:/output:rw" \
-              -v "$GITHUB_WORKSPACE/kit/tools/super_image_extract.py:/tools/super_image_extract.py:ro" \
+              -v "$GITHUB_WORKSPACE/kit/tools:/tools:ro" \
               -w / \
               alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf sh -ec '
                 apk add --no-cache android-tools-lpdump=35.0.2-r21 android-tools-lpunpack=35.0.2-r21 android-tools-simg2img=35.0.2-r21 python3
-                python3 /tools/super_image_extract.py /input/super.img /output/super-extracted --slot "$SUPER_METADATA_SLOT" --partition "$SUPER_PARTITION" --max-bytes 17179869184
+                python3 /tools/super_image_extract.py /super.img /output/super-extracted --slot "$SUPER_METADATA_SLOT" --partition "$SUPER_PARTITION" --max-bytes 17179869184
                 chown -R "$HOST_UID:$HOST_GID" /output
               ' >super-extract.log 2>&1; then
               cat super-extract.log > normalize-error.txt
