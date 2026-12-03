@@ -28,3 +28,22 @@ class InventoryTests(unittest.TestCase):
    with patch('tools.gsi_archive_inventory.shutil.which',return_value='/fake/7z'), patch('tools.gsi_archive_inventory.subprocess.run',return_value=type('R',(),{'returncode':0,'stdout':listing,'stderr':''})()):
     r=inventory(p)
    self.assertEqual(r['image_candidates'],[{'name':'system/system.img.zst','size':123,'kind':'7z'}])
+
+ def test_vendor_image_does_not_make_system_selection_ambiguous(self):
+  with tempfile.TemporaryDirectory() as d:
+   p=pathlib.Path(d)/'rom.zip'
+   with zipfile.ZipFile(p,'w') as z:
+    z.writestr('system.img',b'system');z.writestr('vendor.img',b'vendor')
+   r=inventory(p)
+   self.assertEqual(len(r['image_candidates']),2)
+   self.assertEqual([x['name'] for x in r['system_candidates']],['system.img'])
+   self.assertFalse(r['selection_required'])
+
+ def test_multiple_system_images_require_explicit_selection(self):
+  with tempfile.TemporaryDirectory() as d:
+   p=pathlib.Path(d)/'ambiguous.zip'
+   with zipfile.ZipFile(p,'w') as z:
+    z.writestr('a/system.img',b'a');z.writestr('b/system.img',b'b')
+   r=inventory(p)
+   self.assertEqual(len(r['system_candidates']),2)
+   self.assertTrue(r['selection_required'])
