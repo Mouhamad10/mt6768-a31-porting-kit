@@ -1,4 +1,4 @@
-import hashlib,json,pathlib,subprocess,tempfile,unittest
+import hashlib,json,pathlib,subprocess,tempfile,unittest,os
 ROOT=pathlib.Path(__file__).resolve().parents[1]; TOOL=ROOT/'tools/system_patch.py'
 class PatchTest(unittest.TestCase):
  def test_apply_rollback_hash_guard(self):
@@ -10,6 +10,27 @@ class PatchTest(unittest.TestCase):
    self.assertEqual(p.read_text(),'ro.foo=new\n')
    subprocess.run(['python3',str(TOOL),'rollback',str(root),str(manifest)],check=True)
    self.assertEqual(p.read_text(),'ro.foo=old\n')
+ def test_apply_preserves_file_mode_and_owner(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td);p=root/'build.prop';p.write_text('x=y\\n');p.chmod(0o644)
+   before=p.stat();patch=root/'patch.json'
+   patch.write_text(json.dumps({'schema':'a31-system-patch-v1','operations':[{'op':'set_property','path':'build.prop','key':'x','value':'z','expected_sha256':hashlib.sha256(p.read_bytes()).hexdigest()}]}))
+   subprocess.run(['python3',str(TOOL),'apply',str(root),str(patch),'--rollback-manifest',str(root/'rb.json')],check=True)
+   after=p.stat()
+   self.assertEqual(after.st_mode & 0o7777,before.st_mode & 0o7777)
+   self.assertEqual((after.st_uid,after.st_gid),(before.st_uid,before.st_gid))
+
+ def test_hardlinked_target_is_rejected_without_modifying_links(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td);p=root/'build.prop';q=root/'other.prop';p.write_text('x=y\\n');os.link(p,q)
+   patch=root/'patch.json'
+   patch.write_text(json.dumps({'schema':'a31-system-patch-v1','operations':[{'op':'set_property','path':'build.prop','key':'x','value':'z','expected_sha256':hashlib.sha256(p.read_bytes()).hexdigest()}]}))
+   r=subprocess.run(['python3',str(TOOL),'apply',str(root),str(patch)],capture_output=True)
+   self.assertNotEqual(r.returncode,0)
+   self.assertEqual(p.read_text(),'x=y\\n')
+   self.assertEqual(q.read_text(),'x=y\\n')
+   self.assertEqual(p.stat().st_ino,q.stat().st_ino)
+
  def test_hash_precondition(self):
   with tempfile.TemporaryDirectory() as td:
    root=pathlib.Path(td);p=root/'build.prop';p.write_text('x=y\n')
