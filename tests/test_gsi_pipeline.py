@@ -67,6 +67,18 @@ for name in [x.split('=',1)[1] for x in args if x.startswith('--partition=')]:
    self.assertEqual(report['system_ext']['merge_status'],'NOT_PERFORMED')
    self.assertTrue((out/'super-partitions'/'system_ext_b.img').is_file())
 
+ def test_unsafe_lp_extra_partition_is_rejected_before_output_creation(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);src=root/'super.img';src.write_bytes(b'x'*8192);out=root/'out'
+   with self.assertRaisesRegex(ValueError,'safe exact metadata names'):
+    run_pipeline(src,out,1024,super_image=True,lp_extra_partitions=['../vendor'])
+   self.assertFalse(out.exists())
+ def test_lp_slot_validation_accepts_only_unsigned_32bit_range(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);src=root/'super.img';src.write_bytes(b'x'*8192)
+   with self.assertRaisesRegex(ValueError,'unsigned 32-bit integer'):
+    run_pipeline(src,root/'out',1024,super_image=True,lp_slot=-1)
+
  def test_output_symlink_is_rejected_without_touching_target(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);src=root/'source';src.write_bytes(b'x')
