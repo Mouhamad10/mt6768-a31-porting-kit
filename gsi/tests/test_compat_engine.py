@@ -183,7 +183,7 @@ class EngineTests(unittest.TestCase):
             stage={x["stage"]:x for x in data["stages"]}["16-partition-layout"]
             self.assertEqual("audit",stage["status"])
             self.assertEqual([],stage["details"]["missing"])
-            self.assertEqual("merged-under-system",stage["details"]["system_ext"]["target_layout"])
+            self.assertEqual("merged_under_system",stage["details"]["system_ext"]["target_layout"])
             self.assertFalse(stage["details"]["system_ext"]["separate_partition_present"])
 
     def test_stages_16_to_20_individual_inventory_and_nonmutation(self):
