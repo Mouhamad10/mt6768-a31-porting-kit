@@ -35,6 +35,10 @@ on:
         description: "LZ4HC level (1-12; used only when lz4hc is selected)"
         required: true
         default: "12"
+      system_partition_limit_bytes:
+        description: "Exact target system logical-partition capacity in bytes; blank means capacity is not verified"
+        required: false
+        default: ""
       mirror:
         description: "Mirror final system image to GoFile"
         default: "true"
@@ -54,6 +58,7 @@ jobs:
           COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
           COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
+          SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '' }}
         run: |
           set -e
           [ -n "${GSI_URL:-}" ] || { echo "::error::gsi_url is required"; exit 1; }
@@ -66,6 +71,7 @@ jobs:
           [[ "$COMPRESSION_LEVEL" =~ ^[0-9]+$ ]] && [ "$COMPRESSION_LEVEL" -ge 1 ] && [ "$COMPRESSION_LEVEL" -le 12 ] || { echo "::error::erofs_compression_level must be 1..12"; exit 1; }
           [ "${#L}" -ge 1 ] && [ "${#L}" -le 60 ] || { echo "::error::label must be 1-60 characters"; exit 1; }
           [[ "$L" =~ ^[A-Za-z0-9._-]+([[:space:]][A-Za-z0-9._-]+)*$ ]] || { echo "::error::label may contain letters, numbers, dots, underscores, hyphens, and single spaces between words"; exit 1; }
+          if [ -n "$SYSTEM_LIMIT" ]; then [[ "$SYSTEM_LIMIT" =~ ^[0-9]+$ ]] && [ "$SYSTEM_LIMIT" -gt 0 ] || { echo "::error::system_partition_limit_bytes must be a positive integer"; exit 1; }; fi
 
       - name: Free disk space
         run: |
@@ -265,6 +271,7 @@ jobs:
           COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
           COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
+          SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '' }}
         run: |
           set -e
           cd work
@@ -297,6 +304,24 @@ jobs:
           rm -f system.raw
           sudo chown "$USER" "$OUT.img" 2>/dev/null || true
           test -s "$OUT.img" || { echo "::error::output image is empty"; exit 1; }
+          OUT_BYTES="$(stat -c %s "$OUT.img")"
+          if [ -n "$SYSTEM_LIMIT" ]; then
+            [ "$OUT_BYTES" -le "$SYSTEM_LIMIT" ] || { echo "::error::output image ($OUT_BYTES bytes) exceeds target system partition ($SYSTEM_LIMIT bytes)"; exit 1; }
+            CAPACITY_STATUS="PASS"
+          else
+            CAPACITY_STATUS="NOT_ASSESSED"
+            echo "::warning::No exact target system partition capacity supplied; output is not certified flash-fit."
+          fi
+          python3 - "$OUT_BYTES" "$SYSTEM_LIMIT" "$CAPACITY_STATUS" <<'PY'
+          import json,pathlib,sys
+          p=pathlib.Path("intake-status.json")
+          data=json.loads(p.read_text())
+          data["output_size_bytes"]=int(sys.argv[1])
+          data["target_system_partition_limit_bytes"]=int(sys.argv[2]) if sys.argv[2] else None
+          data["partition_capacity_status"]=sys.argv[3]
+          data["porting_status"]="image_built_capacity_verified" if sys.argv[3]=="PASS" else "image_built_capacity_not_assessed"
+          p.write_text(json.dumps(data,indent=2)+"\\n")
+          PY
           OUTTYPE="$(file -b "$OUT.img")"
           echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $OUTTYPE"
           # Content-level verification: mount the rebuilt image read-only and confirm the requested density survived.
