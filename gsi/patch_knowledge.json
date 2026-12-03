@@ -1,0 +1,1346 @@
+{
+  "schema": "a31-gsi-patch-knowledge-v1",
+  "updated": "2026-12-03",
+  "policy": {
+    "purpose": "Evidence-backed A31 GSI porting knowledge. This database describes historical fixes; it is not an auto-patch list.",
+    "automatic_application": false,
+    "rule": "Every entry remains review-only. Binary offsets require exact target SHA-256, ELF build-id, architecture, file size and expected bytes before any future patch planner may propose an operation.",
+    "source_variant_warning": "The Claude ROM records primarily identify their target as SM-A315G. The repository device profile identifies SM-A315F. Shared MT6768 hardware does not prove identical vendor binaries, partition sizes, VINTF, SELinux policy or offsets."
+  },
+  "target_context": {
+    "repository_target_model": "SM-A315F",
+    "historical_patch_source_model": "SM-A315G",
+    "soc": "MediaTek MT6768 / Helio P65",
+    "target_vendor_documented": "Samsung Android 12, A315FXXS5DXB1",
+    "historical_vendor_documented": "Samsung Android 12, SELinux mapping 31.0, VNDK v31",
+    "historical_kernel": "4.14.186 Atrocious V6",
+    "system_ext_layout": "Merged beneath the system image/tree; do not require a separate system_ext logical partition for the documented A31 target.",
+    "evidence_boundary": "A recorded successful boot on SM-A315G is not proof that the same patch applies to SM-A315F."
+  },
+  "unresolved_facts": [
+    {
+      "id": "partition_limit_conflict",
+      "values": [
+        5995782144,
+        5988556800
+      ],
+      "units": "bytes",
+      "sources": [
+        "All_Systems_Patches_List.txt",
+        "ColorOS17_PYB110_Patches_Log.txt"
+      ],
+      "impact": "Do not hardcode one system image capacity until the exact target super metadata/device partition size and model variant are verified."
+    },
+    {
+      "id": "android_api_ceiling_conflict",
+      "values": [
+        "RESUMEN_PROYECTO_A31.md describes API 36.0 as the ceiling and 36.1+ as a dead end",
+        "ColorOS17_PYB110_Patches_Log.txt documents Android 17 / SDK 37 booting to UI after extensive BPF, libc, framework, graphics and vendor workarounds"
+      ],
+      "impact": "There is no universal API ceiling claim. Compatibility is per-ROM, per-build and per-subsystem; boot-to-UI is not full hardware compatibility."
+    },
+    {
+      "id": "model_variant_mismatch",
+      "values": [
+        "Repository target: SM-A315F",
+        "Claude historical patch set: SM-A315G"
+      ],
+      "impact": "All historical binary offsets and vendor edits require exact A315F target artifact validation before reuse."
+    }
+  ],
+  "patches": [
+    {
+      "id": "selinux.mapping_31",
+      "name": "SELinux mapping 31.0 integration",
+      "subsystem": "SELinux",
+      "scope": "system",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "Common hardware / kernel 4.14 baseline",
+      "source_device_model": "SM-A315G",
+      "status": "documented_reused_across_multiple_ROMs",
+      "conditions": [
+        "Target vendor declares SELinux platform mapping 31.0",
+        "System image mapping files are absent or incompatible"
+      ],
+      "required_evidence": [
+        "vendor plat_sepolicy_vers.txt",
+        "system etc/selinux/mapping contents",
+        "exact CIL version compatibility"
+      ],
+      "validation": [
+        "secilc offline compilation",
+        "verify precompiled policy and split-policy inputs"
+      ],
+      "automation_class": "conditional_policy_manual_review",
+      "auto_apply": false,
+      "trigger_signatures": [
+        "selinux-setup-abort"
+      ],
+      "trigger_mode": "any"
+    },
+    {
+      "id": "bpf.netbpfload_android17",
+      "name": "netbpfload kernel/API gate and program selection adaptation",
+      "subsystem": "BPF/network",
+      "scope": "system/apex overlay",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "1. Kernel 4.14.186 & Android 17 network / BPF / libc patches",
+      "source_device_model": "SM-A315G",
+      "status": "documented_booted_to_ui_on_source_variant",
+      "conditions": [
+        "Android 17 / SDK 37 ColorOS 17 donor build",
+        "A31 kernel 4.14.186",
+        "Exact netbpfload ELF build must match"
+      ],
+      "offsets": [
+        {
+          "offset": "0x7494",
+          "purpose": "4.19 kernel check branch",
+          "expected_word": "0x54000148",
+          "replacement": "not fully specified in source log"
+        },
+        {
+          "offset": "0x74C8",
+          "purpose": "25Q2 check branch",
+          "expected_word": "0x54000168",
+          "replacement": "not fully specified in source log"
+        },
+        {
+          "offset": "0x74F8",
+          "purpose": "25Q4 check branch",
+          "expected_word": "0x54000128",
+          "replacement": "not fully specified in source log"
+        },
+        {
+          "offset": "0x7520",
+          "purpose": "26Q4 check branch",
+          "expected_word": "0x54000188",
+          "replacement": "not fully specified in source log"
+        },
+        {
+          "offset": "0xD530",
+          "purpose": "optional flag TBZ",
+          "expected_instruction": "tbz w10, #0",
+          "replacement_word": "0xD503201F"
+        },
+        {
+          "offset": "0x68A4",
+          "purpose": "same-device B.NE check",
+          "expected_instruction": "b.ne 0x6ccc",
+          "replacement_word": "0xD503201F"
+        },
+        {
+          "offset": "0xE280",
+          "purpose": "program-selection kernel version",
+          "replacement_word": "0x52A081C4",
+          "replacement_value": "4.14.0"
+        },
+        {
+          "offset": "0xE2A0",
+          "purpose": "program-selection API level",
+          "replacement_word": "0x5281A904",
+          "replacement_value": "3400"
+        }
+      ],
+      "requires_exact_file_sha256": true,
+      "requires_elf_build_id": true,
+      "required_evidence": [
+        "netbpfload SHA-256",
+        "ELF build-id and AArch64 machine",
+        "exact bytes at every offset",
+        "donor Android SDK/APEX version",
+        "target kernel BPF feature evidence"
+      ],
+      "validation": [
+        "disassemble before/after",
+        "verify every expected instruction word",
+        "test BPF object loading on target kernel",
+        "verify tethering/CLAT runtime"
+      ],
+      "automation_class": "manual_binary_patch_only",
+      "auto_apply": false,
+      "trigger_signatures": [
+        "netbpf-load-fail",
+        "bpfloader-reboot",
+        "clat-coordinator-abort"
+      ],
+      "trigger_mode": "any"
+    },
+    {
+      "id": "bpf.netd_objects",
+      "name": "netd.o and netd@funcs.o BPF compatibility adaptation",
+      "subsystem": "BPF/network",
+      "scope": "system/apex",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "Common BPF/network baseline; ColorOS17 section 1",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_across_android_15_17_ports",
+      "conditions": [
+        "Actual BPF object verifier failure on A31 kernel",
+        "Unsupported feature identified in disassembly/ELF/BPF metadata"
+      ],
+      "known_incompatibilities": [
+        "LPM trie delete",
+        "ringbuf",
+        "XSKMAP"
+      ],
+      "required_evidence": [
+        "exact BPF object hashes",
+        "BPF ELF section and program inventory",
+        "kernel helper/map-type support",
+        "verifier log"
+      ],
+      "validation": [
+        "BPF verifier/load test",
+        "tethering and CLAT functional test"
+      ],
+      "automation_class": "manual_bpf_object_rewrite",
+      "auto_apply": false,
+      "trigger_signatures": [
+        "netbpf-load-fail",
+        "bpfloader-reboot"
+      ],
+      "trigger_mode": "any"
+    },
+    {
+      "id": "bpf.libservice_connectivity",
+      "name": "libservice-connectivity BPF label and branch adaptation",
+      "subsystem": "BPF/network/SELinux",
+      "scope": "system/apex overlay",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "1. Tethering libs",
+      "source_device_model": "SM-A315G",
+      "status": "documented_booted_to_ui_on_source_variant",
+      "offsets": [
+        {
+          "offset": "0xF450",
+          "expected_word": "0x350001E8",
+          "replacement_word": "0xD503201F"
+        },
+        {
+          "offset": "0x11F78",
+          "expected_word": "0x35000A68",
+          "replacement_word": "0xD503201F"
+        }
+      ],
+      "string_replacement": {
+        "before": "u:object_r:fs_bpf_net_shared:s0",
+        "after": "u:object_r:fs_bpf:s0"
+      },
+      "requires_exact_file_sha256": true,
+      "requires_elf_build_id": true,
+      "required_evidence": [
+        "exact library SHA-256/build-id",
+        "AArch64 ELF verification",
+        "string occurrence count and SELinux context mapping"
+      ],
+      "validation": [
+        "disassemble branches",
+        "verify replacement string length and references",
+        "SELinux policy compile",
+        "CLAT/network runtime test"
+      ],
+      "automation_class": "manual_binary_and_string_patch",
+      "auto_apply": false,
+      "trigger_signatures": [
+        "clat-coordinator-abort",
+        "netbpf-load-fail"
+      ],
+      "trigger_mode": "any"
+    },
+    {
+      "id": "bpf.libnetd_updatable",
+      "name": "libnetd_updatable BPF gate branch adaptation",
+      "subsystem": "BPF/network",
+      "scope": "system/apex",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "1. Tethering libs",
+      "source_device_model": "SM-A315G",
+      "status": "documented_booted_to_ui_on_source_variant",
+      "offsets": [
+        {
+          "offset": "0x10698",
+          "expected_word": "0x370002C0",
+          "replacement_word": "0xD503201F"
+        },
+        {
+          "offset": "0x106C0",
+          "expected_word": "not recorded",
+          "replacement_word": "0xD503201F"
+        }
+      ],
+      "requires_exact_file_sha256": true,
+      "requires_elf_build_id": true,
+      "required_evidence": [
+        "exact library SHA-256/build-id",
+        "instruction bytes at both offsets",
+        "function/control-flow analysis"
+      ],
+      "validation": [
+        "disassembly and branch-target review",
+        "netd/tethering runtime test"
+      ],
+      "automation_class": "manual_binary_patch_only",
+      "auto_apply": false
+    },
+    {
+      "id": "libc.epoll_pwait2_fallback",
+      "name": "bionic epoll_pwait2 syscall fallback",
+      "subsystem": "Bionic/syscall ABI",
+      "scope": "system/apex overlay",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "1. libc64.so",
+      "source_device_model": "SM-A315G",
+      "status": "documented_booted_to_ui_on_source_variant",
+      "conditions": [
+        "Android build calls epoll_pwait2",
+        "Target kernel lacks syscall 441",
+        "AArch64 libc build exactly matches"
+      ],
+      "offsets": [
+        {
+          "offset": "0x109400",
+          "purpose": "epoll_pwait2 wrapper replacement",
+          "replacement": "epoll_pwait syscall 22 fallback; convert timespec x3 to millisecond w3; NULL timeout to -1; svc #0; errno path at 0xA2324"
+        }
+      ],
+      "requires_exact_file_sha256": true,
+      "requires_elf_build_id": true,
+      "required_evidence": [
+        "libc64.so SHA-256/build-id",
+        "ELF architecture and symbol/function boundaries",
+        "exact original function bytes",
+        "syscall availability"
+      ],
+      "validation": [
+        "disassemble and verify ABI/register preservation",
+        "test timeout and errno semantics",
+        "runtime epoll tests"
+      ],
+      "automation_class": "manual_binary_abi_patch",
+      "auto_apply": false
+    },
+    {
+      "id": "apex.flatten_compressed",
+      "name": "Flatten compressed CAPEX/APEX payloads",
+      "subsystem": "APEX",
+      "scope": "system",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "Common hardware / kernel baseline",
+      "source_device_model": "SM-A315G",
+      "status": "documented_reused_across_multiple_ROMs",
+      "conditions": [
+        "Input contains .capex or *_compressed.apex",
+        "Target apexd does not activate that compressed format"
+      ],
+      "required_evidence": [
+        "APEX manifest and package name",
+        "payload digest and version",
+        "signature/certificate validity",
+        "target apexd support"
+      ],
+      "validation": [
+        "apex_manifest inspection",
+        "signature verification",
+        "APEX activation test",
+        "init/service dependency audit"
+      ],
+      "automation_class": "conditional_archive_transform",
+      "auto_apply": false
+    },
+    {
+      "id": "apex.vndk31",
+      "name": "Provide matching com.android.vndk.v31.apex",
+      "subsystem": "VNDK/APEX",
+      "scope": "system",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "1. Init & Permissions",
+      "source_device_model": "SM-A315G",
+      "status": "documented_booted_to_ui_on_source_variant",
+      "conditions": [
+        "A31 vendor is VNDK v31",
+        "GSI is missing compatible VNDK v31 APEX"
+      ],
+      "required_evidence": [
+        "vendor VNDK version",
+        "APEX package version/certificate",
+        "ELF dependency audit"
+      ],
+      "validation": [
+        "APEX signature/manifest",
+        "linker namespace and DT_NEEDED audit",
+        "runtime activation"
+      ],
+      "automation_class": "donor_artifact_required_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "platform_xml.unknown_vendor_gids",
+      "name": "Remove unsupported vendor GIDs from platform.xml",
+      "subsystem": "Permissions/Zygote",
+      "scope": "system",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "Common hardware / kernel baseline",
+      "source_device_model": "SM-A315G",
+      "status": "documented_reused_across_multiple_ROMs",
+      "conditions": [
+        "platform.xml declares a GID absent from target bionic/AID mapping",
+        "Zygote failure or gid resolution evidence confirms the mismatch"
+      ],
+      "required_evidence": [
+        "exact platform.xml",
+        "target /system/etc/group and bionic AID mapping",
+        "zygote log evidence"
+      ],
+      "validation": [
+        "XML parse",
+        "verify remaining group names resolve on target",
+        "zygote startup test"
+      ],
+      "automation_class": "conditional_xml_manual_review",
+      "auto_apply": false
+    },
+    {
+      "id": "init.netd_reboot_on_failure",
+      "name": "Remove netd reboot_on_failure policy for proven BPF degradation",
+      "subsystem": "Init/network",
+      "scope": "system",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "1. Init & Permissions",
+      "source_device_model": "SM-A315G",
+      "status": "documented_booted_to_ui_on_source_variant",
+      "conditions": [
+        "BPF failure is proven to be non-fatal for boot",
+        "The exact service stanza and reboot action are identified"
+      ],
+      "required_evidence": [
+        "exact netd.rc and related init service definitions",
+        "boot chronology and service failure log",
+        "functional impact of disabling reboot behavior"
+      ],
+      "validation": [
+        "init RC syntax",
+        "boot without forced reboot",
+        "explicitly test networking degradation"
+      ],
+      "automation_class": "conditional_init_edit_manual_review",
+      "auto_apply": false,
+      "trigger_signatures": [
+        "netbpf-load-fail",
+        "bpfloader-reboot"
+      ],
+      "trigger_mode": "any"
+    },
+    {
+      "id": "graphics.hwcomposer_mt6768",
+      "name": "A31 hwcomposer.mt6768 Android 17 adaptation",
+      "subsystem": "Graphics/HWC",
+      "scope": "vendor overlay or vendor",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "2. Graphics / SurfaceFlinger / Composer",
+      "source_device_model": "SM-A315G",
+      "status": "documented_booted_to_ui_on_source_variant",
+      "conditions": [
+        "Exact ColorOS 17 donor HWC and A31 vendor graphics ABI match",
+        "Failure is localized to HWC"
+      ],
+      "required_evidence": [
+        "HWC SHA-256/build-id",
+        "ELF dependencies and symbols",
+        "HWC HAL version and vendor ABI",
+        "SurfaceFlinger logs"
+      ],
+      "validation": [
+        "HWC ABI and symbol comparison",
+        "SurfaceFlinger startup",
+        "display composition and video playback"
+      ],
+      "automation_class": "manual_binary_vendor_abi",
+      "auto_apply": false
+    },
+    {
+      "id": "graphics.qti_getsocid_stub",
+      "name": "libcomposerextn.qti GetSocId return-zero stub",
+      "subsystem": "Graphics/QTI",
+      "scope": "system_ext",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "2. Graphics / SurfaceFlinger / Composer",
+      "source_device_model": "SM-A315G",
+      "status": "documented_booted_to_ui_on_source_variant",
+      "offsets": [
+        {
+          "offset": "0x522F0",
+          "symbol": "smomo::SmomoUtils::GetSocId",
+          "replacement": "mov w0, wzr; ret"
+        }
+      ],
+      "requires_exact_file_sha256": true,
+      "requires_elf_build_id": true,
+      "required_evidence": [
+        "exact library hash/build-id",
+        "AArch64 ELF",
+        "call-site and return-value semantics",
+        "proof QTI implementation is optional on MTK target"
+      ],
+      "validation": [
+        "disassemble symbol and callers",
+        "SurfaceFlinger runtime test"
+      ],
+      "automation_class": "manual_binary_vendor_specific",
+      "auto_apply": false
+    },
+    {
+      "id": "selinux.oplus_policy_cleanup",
+      "name": "Remove unresolved OPlus policy rules and unsupported functionfs_seclabel policycap",
+      "subsystem": "SELinux",
+      "scope": "system/system_ext",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "3. SELinux & system binaries",
+      "source_device_model": "SM-A315G",
+      "status": "documented_offline_secilc_success",
+      "conditions": [
+        "Policy includes OPlus types absent from target vendor policy",
+        "Target kernel/policy compiler does not support functionfs_seclabel"
+      ],
+      "required_evidence": [
+        "exact platform/system_ext CIL files",
+        "vendor policy types and mapping",
+        "kernel policycap support"
+      ],
+      "validation": [
+        "secilc offline compilation",
+        "check neverallow and policy load",
+        "SELinux enforcing boot"
+      ],
+      "automation_class": "policy_semantic_manual_review",
+      "auto_apply": false,
+      "trigger_signatures": [
+        "selinux-setup-abort"
+      ],
+      "trigger_mode": "any"
+    },
+    {
+      "id": "permissions.logd_mode",
+      "name": "Adjust logd executable mode from 0550 to 0755",
+      "subsystem": "Permissions/daemon",
+      "scope": "system",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "3. SELinux & system binaries",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "Exact logd file mode and execution failure are confirmed"
+      ],
+      "required_evidence": [
+        "logd file hash, mode, owner/group and SELinux label",
+        "init service command and domain"
+      ],
+      "validation": [
+        "stat and xattr comparison",
+        "logd service start and log collection"
+      ],
+      "automation_class": "conditional_metadata_change",
+      "auto_apply": false
+    },
+    {
+      "id": "framework.virtualization_initializer",
+      "name": "Remove unsupported VirtualizationFrameworkInitializer service wrapper registration",
+      "subsystem": "Framework/Java",
+      "scope": "system/framework.jar",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "4. Framework & system_server crash / watchdog / hang fixes",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "Exact framework build calls unavailable virtualization service wrappers",
+        "Crash is traced to this initializer"
+      ],
+      "required_evidence": [
+        "framework.jar SHA-256",
+        "class/method descriptor and DEX version",
+        "tombstone/system_server stack"
+      ],
+      "validation": [
+        "baksmali/smali round-trip",
+        "DEX verification",
+        "system_server startup"
+      ],
+      "automation_class": "manual_dex_semantic_patch",
+      "auto_apply": false
+    },
+    {
+      "id": "framework.soundtrigger_fake_hal",
+      "name": "Use FakeHalFactory for incompatible SoundTrigger HAL lifecycle",
+      "subsystem": "Framework/SoundTrigger",
+      "scope": "system/services.jar",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "4. Framework & system_server crash / watchdog / hang fixes",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "SoundTrigger service loops/crashes because expected HAL is absent or incompatible"
+      ],
+      "required_evidence": [
+        "services.jar hash and method descriptor",
+        "vendor soundtrigger HAL manifest/registration",
+        "service crash loop logs"
+      ],
+      "validation": [
+        "DEX verification",
+        "soundtrigger service start",
+        "audio capture and hotword regression tests"
+      ],
+      "automation_class": "manual_dex_hal_conditional",
+      "auto_apply": false
+    },
+    {
+      "id": "framework.qperformance_stubs",
+      "name": "Stub QPerformance native_perf methods when QTI native library is unavailable",
+      "subsystem": "Framework/QPerformance",
+      "scope": "system/framework",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "4. Framework & system_server crash / watchdog / hang fixes",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "QPerformance framework is present",
+        "Native methods cannot resolve on MTK target",
+        "Crash stack identifies one of the affected methods"
+      ],
+      "required_evidence": [
+        "QPerformance.jar SHA-256",
+        "all 17 method names/descriptors/return types",
+        "native dependency inventory"
+      ],
+      "validation": [
+        "DEX verification",
+        "JNI resolution/system_server startup",
+        "performance/game launch functional checks"
+      ],
+      "automation_class": "manual_dex_api_stub",
+      "auto_apply": false
+    },
+    {
+      "id": "framework.oplus_geocoder_recursion",
+      "name": "Remove recursive OplusGeocoderProxy initGeocoderBinding call",
+      "subsystem": "Framework/location",
+      "scope": "system_ext/framework",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "4. Framework & system_server crash / watchdog / hang fixes",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "OplusGeocoderProxy recursion is confirmed by repeated stack/log evidence"
+      ],
+      "required_evidence": [
+        "oplus-lbs-services.jar hash",
+        "exact method/branch graph",
+        "location service logs"
+      ],
+      "validation": [
+        "DEX verification",
+        "system_server startup",
+        "location provider test"
+      ],
+      "automation_class": "manual_dex_rom_specific",
+      "auto_apply": false
+    },
+    {
+      "id": "qti.qspmhal_waitforservice_stub",
+      "name": "Stub QTI AServiceManager_waitForService PLT calls to avoid QSPM HAL watchdog",
+      "subsystem": "QTI services/ELF",
+      "scope": "system_ext/lib and lib64",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "4. QTI qspmhal Watchdog fix",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "offsets": [
+        {
+          "file": "lib64/libupdateprof.qti.so",
+          "restore_offset": "0x84A0",
+          "restore_bytes": "100000b0115642f9",
+          "patch_offset": "0x8518",
+          "replacement_bytes": "e0031faac0035fd6"
+        },
+        {
+          "file": "lib64/libtrigger-handler.so",
+          "restore_offset": "0x6340",
+          "restore_bytes": "100000b0110a42f9",
+          "patch_offset": "0x63B8",
+          "replacement_bytes": "e0031faac0035fd6"
+        },
+        {
+          "file": "lib/libupdateprof.qti.so",
+          "patch_offset": "0x6490",
+          "replacement_bytes": "0000a0e31eff2fe1"
+        },
+        {
+          "file": "lib/libtrigger-handler.so",
+          "restore/truncate": "0x5350",
+          "patch_offset": "0x4350",
+          "replacement_bytes": "0000a0e31eff2fe1"
+        }
+      ],
+      "requires_exact_file_sha256": true,
+      "requires_elf_build_id": true,
+      "required_evidence": [
+        "each 32/64-bit library SHA-256/build-id",
+        "ELF class and machine",
+        "PLT relocation and symbol table",
+        "exact bytes at restore and patch offsets",
+        "proof QSPM service is optional on target"
+      ],
+      "validation": [
+        "disassemble before/after",
+        "validate PLT relocation targets",
+        "system_server watchdog and display service test"
+      ],
+      "automation_class": "manual_binary_qti_only",
+      "auto_apply": false
+    },
+    {
+      "id": "fstab.product_layout",
+      "name": "Reconcile /product fstab and dynamic partition references",
+      "subsystem": "Partition layout/first-stage init",
+      "scope": "vendor/boot/ramdisk/system metadata",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "5. Vendor & boot ramdisk patches",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_with_specific_live_vendor_and_boot_edits",
+      "conditions": [
+        "Actual target super metadata does not provide product or product mount must be disabled",
+        "All references are enumerated across fstab, dynamic_partitions_info and split sepolicy inputs"
+      ],
+      "required_evidence": [
+        "target super/lpdump partition list and sizes",
+        "vendor and ramdisk fstab copies",
+        "dynamic_partitions_info/misc_info",
+        "first-stage init logs"
+      ],
+      "validation": [
+        "fstab parsing",
+        "logical partition map consistency",
+        "first-stage mount and SELinux setup"
+      ],
+      "automation_class": "vendor_boot_out_of_scope_manual",
+      "auto_apply": false,
+      "trigger_signatures": [
+        "stale-partition-dm-status",
+        "selinux-setup-abort"
+      ],
+      "trigger_mode": "all",
+      "conflict_note": "The ColorOS log uses nofail in boot ramdisk and comments the vendor product line; this is not a universal recipe. A separate project note records that nofail alone can regress boot."
+    },
+    {
+      "id": "vendor.media_profiles",
+      "name": "Restore media_profiles_vendor.xml and point media.settings.xml to it",
+      "subsystem": "Media/vendor configuration",
+      "scope": "vendor plus system property",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "5. Live /vendor edits",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "MediaProfiles.cpp abort is traced to missing vendor media profiles XML"
+      ],
+      "required_evidence": [
+        "vendor XML source/destination hashes",
+        "SELinux file context and mode",
+        "build.prop property consumer"
+      ],
+      "validation": [
+        "XML parse",
+        "check labels/mode",
+        "media codec and camera recording tests"
+      ],
+      "automation_class": "vendor_donor_file_required",
+      "auto_apply": false
+    },
+    {
+      "id": "vendor.vintf_default0",
+      "name": "Remove invalid sec_c2_manifest default0 instance",
+      "subsystem": "VINTF/Codec2",
+      "scope": "vendor",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "5. Live /vendor edits",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "Manifest advertises default0 but matching service instance is absent and media framework hangs"
+      ],
+      "required_evidence": [
+        "exact VINTF manifest",
+        "registered service instances",
+        "checkvintf and service logs"
+      ],
+      "validation": [
+        "XML parse",
+        "VINTF compatibility check",
+        "Codec2 service registration and media playback"
+      ],
+      "automation_class": "vendor_vintf_manual_review",
+      "auto_apply": false
+    },
+    {
+      "id": "metadata.aconfig_cleanup",
+      "name": "Clear stale /metadata/aconfig state",
+      "subsystem": "Aconfig/runtime state",
+      "scope": "metadata partition",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "5. Live /vendor edits",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "Aconfig mmap errors point to stale state on the target installation"
+      ],
+      "required_evidence": [
+        "exact aconfig error and metadata layout",
+        "backup/restore plan"
+      ],
+      "validation": [
+        "Aconfig package load after cleanup"
+      ],
+      "automation_class": "runtime_destructive_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "init.readdump_disable",
+      "name": "Disable OPlus readdump service after minidumpreader crash spam",
+      "subsystem": "Init/diagnostics",
+      "scope": "system_ext init",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "6. Bloatware, crash apps, GMS, locale & tuning",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "readdump repeatedly SIGSEGVs and is not required for target crash diagnostics"
+      ],
+      "required_evidence": [
+        "exact init service stanza",
+        "crash logs",
+        "impact on required diagnostic collection"
+      ],
+      "validation": [
+        "init service state",
+        "boot and crash log capture"
+      ],
+      "automation_class": "conditional_init_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "packages.disable_incompatible_qti_oplus",
+      "name": "Disable incompatible QTI/OPlus apps and services",
+      "subsystem": "Packages/telephony/location",
+      "scope": "system/system_ext",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "6. Bloatware, crash apps, GMS, locale & tuning",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "Exact package fails due missing QTI/OPlus library or incompatible HAL",
+        "Package is not required for telephony, location, emergency services or device operation"
+      ],
+      "required_evidence": [
+        "package manifest and dependencies",
+        "crash logs",
+        "target vendor HAL availability",
+        "user-facing feature impact"
+      ],
+      "validation": [
+        "package manager state",
+        "telephony/location/emergency call regression tests"
+      ],
+      "automation_class": "per_package_manual_review",
+      "auto_apply": false
+    },
+    {
+      "id": "properties.coloros_identity_tuning",
+      "name": "ColorOS identity and SurfaceFlinger/UI tuning properties",
+      "subsystem": "Properties/performance",
+      "scope": "system/system_ext/product",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "6. Identity & Build.prop tuning",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "Specific ColorOS ROM requires cosmetic identity or measured performance adjustment"
+      ],
+      "required_evidence": [
+        "exact property owner/context and consumer",
+        "baseline benchmark and thermal data"
+      ],
+      "validation": [
+        "property_contexts check",
+        "boot, display and thermal stability"
+      ],
+      "automation_class": "optional_tuning_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "boot.watchdog_screenhole",
+      "name": "A31 watchdog and OnePlus screenhole property cleanup",
+      "subsystem": "Boot/ramdisk/UI",
+      "scope": "boot ramdisk",
+      "source_file": "ColorOS17_PYB110_Patches_Log.txt",
+      "source_section": "5. Boot ramdisk and 6. Identity/build tuning",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "Exact ColorOS screenhole property causes overlay artifact",
+        "Watchdog recovery policy is deliberately configured and recovery path tested"
+      ],
+      "required_evidence": [
+        "boot image hash",
+        "ramdisk init import order and SELinux domain",
+        "watchdog false-positive analysis"
+      ],
+      "validation": [
+        "ramdisk unpack/repack diff",
+        "late-init property removal",
+        "boot-completion watchdog test"
+      ],
+      "automation_class": "boot_image_out_of_scope_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "oneui.audio_soundbooster",
+      "name": "Remove SoundBooster audio effect entry",
+      "subsystem": "Audio",
+      "scope": "system/vendor config",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "2. One UI 6.1",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "Audio effect chain references unsupported SoundBooster implementation"
+      ],
+      "required_evidence": [
+        "audio_effects_common.conf",
+        "audio HAL version and logs"
+      ],
+      "validation": [
+        "audio policy load",
+        "speaker/headphone/mic regression"
+      ],
+      "automation_class": "conditional_audio_config",
+      "auto_apply": false
+    },
+    {
+      "id": "oneui.persona_manager",
+      "name": "Stub PersonaManagerService NPE path",
+      "subsystem": "Framework/One UI",
+      "scope": "system framework DEX",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "2. One UI 6.1",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "PersonaManagerService NPE is proven to block system_server"
+      ],
+      "required_evidence": [
+        "framework DEX hash",
+        "exact class/method/stack"
+      ],
+      "validation": [
+        "DEX verification",
+        "system_server startup"
+      ],
+      "automation_class": "manual_dex_oneui_only",
+      "auto_apply": false
+    },
+    {
+      "id": "oneui.bluetooth_jni",
+      "name": "Patch read_default_erroneous_data_reporting in libbluetooth_jni",
+      "subsystem": "Bluetooth/JNI",
+      "scope": "system",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "2. One UI 6.1",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "Exact JNI handler causes Bluetooth crash loop on target build"
+      ],
+      "required_evidence": [
+        "library SHA/build-id",
+        "symbol/disassembly",
+        "Bluetooth crash log"
+      ],
+      "validation": [
+        "ELF disassembly",
+        "Bluetooth enable/pair/audio tests"
+      ],
+      "automation_class": "manual_binary_oneui_only",
+      "auto_apply": false,
+      "requires_exact_file_sha256": true,
+      "requires_elf_build_id": true
+    },
+    {
+      "id": "knox.integrity_bypass",
+      "name": "One UI Knox Guard integrity result override",
+      "subsystem": "Security/Knox",
+      "scope": "system framework",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "2. One UI 6.1",
+      "source_device_model": "SM-A315G",
+      "status": "documented_security_sensitive_change",
+      "conditions": [
+        "Historical note describes a missing kgclient app and an IntegrityUtil result override"
+      ],
+      "required_evidence": [
+        "ownership/authorization and device lock state",
+        "Knox Guard policy and legitimate recovery route"
+      ],
+      "validation": [
+        "preserve device anti-theft and integrity protections"
+      ],
+      "automation_class": "security_sensitive_no_automation",
+      "auto_apply": false,
+      "security_note": "Not a generic GSI compatibility patch. Do not automate or recommend bypassing anti-theft/device-lock controls."
+    },
+    {
+      "id": "oneui7_8.bpf_offload",
+      "name": "One UI 7/8 BPF, netd and offload adaptations",
+      "subsystem": "BPF/network",
+      "scope": "system/APEX",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "3. One UI 7 / One UI 8 / UN1CA",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "Exact One UI donor BPF programs or netd/offload paths fail against target 4.14 kernel"
+      ],
+      "required_evidence": [
+        "netbpfload and BPF object hashes",
+        "kernel BPF capabilities",
+        "offload path logs"
+      ],
+      "validation": [
+        "BPF verifier/load",
+        "Wi-Fi/mobile tethering/CLAT/offload tests"
+      ],
+      "automation_class": "manual_bpf_rom_specific",
+      "auto_apply": false,
+      "trigger_signatures": [
+        "netbpf-load-fail",
+        "bpfloader-reboot"
+      ],
+      "trigger_mode": "any"
+    },
+    {
+      "id": "oneui9.bluetooth_tbz",
+      "name": "One UI 9 Bluetooth JNI TBZ-to-branch fix",
+      "subsystem": "Bluetooth/ELF",
+      "scope": "system",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "4. One UI 9",
+      "source_device_model": "SM-A315G",
+      "status": "documented_booted_to_setup_wizard",
+      "conditions": [
+        "Exact libbluetooth_jni build reproduces recorded Bluetooth crash loop"
+      ],
+      "required_evidence": [
+        "library hash/build-id",
+        "exact instruction and call-site analysis"
+      ],
+      "validation": [
+        "disassembly",
+        "Bluetooth stack start/pair/connect"
+      ],
+      "automation_class": "manual_binary_rom_specific",
+      "auto_apply": false,
+      "requires_exact_file_sha256": true,
+      "requires_elf_build_id": true
+    },
+    {
+      "id": "coloros14.selinux_vibrator",
+      "name": "ColorOS 14 SELinux label, duplicate genfscon and vibrator symbol fixes",
+      "subsystem": "SELinux/HAL",
+      "scope": "system/vendor policy and libraries",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "10. ColorOS 14",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "Exact 105 label mismatches, duplicate genfscon or weak vibrator symbol failure is observed"
+      ],
+      "required_evidence": [
+        "full file_contexts/genfscon source",
+        "vendor policy and vibrator ELF hashes"
+      ],
+      "validation": [
+        "secilc/checkfc",
+        "VINTF and vibrator HAL runtime"
+      ],
+      "automation_class": "manual_policy_and_elf",
+      "auto_apply": false
+    },
+    {
+      "id": "coloros15.secure_debuggable_order",
+      "name": "Correct OPPO init first ro.secure/ro.debuggable values",
+      "subsystem": "Init/properties",
+      "scope": "system build.prop",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "10. ColorOS 15",
+      "source_device_model": "SM-A315G",
+      "status": "documented_booted_on_source_variant",
+      "conditions": [
+        "OPPO init consumes first occurrence and the leading values conflict with intended boot mode"
+      ],
+      "required_evidence": [
+        "ordered property files and init source/behavior",
+        "target build identity",
+        "security implications"
+      ],
+      "validation": [
+        "property order audit",
+        "init and boot-mode behavior"
+      ],
+      "automation_class": "conditional_property_order_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "coloros16.apex_qperf_lna",
+      "name": "ColorOS 16 APEX repack, SoundTrigger, QPerformance and LNA fixes",
+      "subsystem": "APEX/framework/QTI",
+      "scope": "system/system_ext",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "10. ColorOS 16",
+      "source_device_model": "SM-A315G",
+      "status": "documented_booted_on_source_variant",
+      "conditions": [
+        "Exact Android 16 donor exhibits big_pcluster APEX issue, SoundTrigger crash, QPerformance JNI failure or LNA failure"
+      ],
+      "required_evidence": [
+        "APEX manifest/payload and signature",
+        "services.jar/QPerformance hashes",
+        "LNA stack and library dependencies"
+      ],
+      "validation": [
+        "APEX activation",
+        "DEX/JNI verification",
+        "media and location/network tests"
+      ],
+      "automation_class": "multi_subsystem_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "harmony.vndk_wifi",
+      "name": "Restore real VNDK APEX payloads and adapt Wi-Fi HIDL",
+      "subsystem": "VNDK/Wi-Fi HAL",
+      "scope": "system/APEX and vendor HAL integration",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "8. HarmonyOS 14",
+      "source_device_model": "SM-A315G",
+      "status": "documented_booted_on_source_variant",
+      "conditions": [
+        "GSI contains Git LFS pointer placeholders instead of real VNDK APEX files",
+        "Wi-Fi HIDL service mismatch is independently confirmed"
+      ],
+      "required_evidence": [
+        "real donor APEX files and hashes",
+        "VNDK v31/v33 target vendor compatibility",
+        "Wi-Fi HIDL version/instance/SELinux context"
+      ],
+      "validation": [
+        "APEX signatures",
+        "ELF/linker audit",
+        "VINTF and Wi-Fi service runtime"
+      ],
+      "automation_class": "donor_artifact_and_hal_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "harmony.usb_odm",
+      "name": "Add Huawei USB rules to ODM for ADB/MTP",
+      "subsystem": "USB gadget/ODM",
+      "scope": "odm",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "8. HarmonyOS 4.3",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "USB configfs rules are absent and exact USB gadget behavior requires them"
+      ],
+      "required_evidence": [
+        "target odm layout and inode budget",
+        "init rc and USB configfs state"
+      ],
+      "validation": [
+        "ADB/MTP enumeration and USB role switching"
+      ],
+      "automation_class": "odm_out_of_scope_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "hyperos4.qti_mtk_split",
+      "name": "HyperOS 4 Qualcomm/MediaTek subsystem adaptation",
+      "subsystem": "BPF/libc/graphics/RIL/lights",
+      "scope": "system/system_ext/vendor HAL",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "6. HyperOS 4",
+      "source_device_model": "SM-A315G",
+      "status": "documented_partial_boots_with_hardware_gaps",
+      "conditions": [
+        "Qualcomm and MTK donor variants must be treated separately",
+        "RIL/HAL API compatibility must be proven before telephony is considered supported"
+      ],
+      "required_evidence": [
+        "donor SoC variant",
+        "BPF/libc/HWC symbols",
+        "radio HAL versions and VINTF",
+        "SurfaceFlinger and lights logs"
+      ],
+      "validation": [
+        "BPF/network tests",
+        "display and lights tests",
+        "SIM/call/data tests"
+      ],
+      "automation_class": "rom_variant_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "hyperos2.duraspeed",
+      "name": "Disable DuraSpeed after proven reboot correlation",
+      "subsystem": "Power management",
+      "scope": "system/odm/runtime",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "7. HyperOS 2",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "DuraSpeed daemon/property is proven to trigger repeated reboot on exact port"
+      ],
+      "required_evidence": [
+        "reboot chronology",
+        "service/property consumer",
+        "target performance/thermal impact"
+      ],
+      "validation": [
+        "reboot stability and background task tests"
+      ],
+      "automation_class": "conditional_tuning_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "magic.services_jar",
+      "name": "MagicOS 8/10 services.jar and split configuration adaptations",
+      "subsystem": "Framework/services",
+      "scope": "system/system_ext",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "9. MagicOS 10 and MagicOS 8",
+      "source_device_model": "SM-A315G",
+      "status": "documented_built_for_source_variant",
+      "conditions": [
+        "Exact MagicOS service crash or split requirement identified"
+      ],
+      "required_evidence": [
+        "services.jar hash and DEX method",
+        "cparts_mg/cparts_mg10 layout and package dependencies"
+      ],
+      "validation": [
+        "DEX verification",
+        "system_server and package manager boot"
+      ],
+      "automation_class": "manual_rom_specific",
+      "auto_apply": false
+    },
+    {
+      "id": "pixelos16.capex_netbpfload",
+      "name": "PixelOS 16 netbpfload gate and CAPEX-to-APEX conversion",
+      "subsystem": "BPF/APEX",
+      "scope": "system/APEX",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "11. PixelOS 16.0",
+      "source_device_model": "SM-A315G",
+      "status": "documented_booted_on_source_variant",
+      "conditions": [
+        "PixelOS API 36.0 donor uses unsupported BPF gate and compressed APEX on target apexd"
+      ],
+      "required_evidence": [
+        "netbpfload exact hash/build-id",
+        "APEX manifest/signature",
+        "target kernel and apexd support"
+      ],
+      "validation": [
+        "BPF load",
+        "APEX activation",
+        "network and system_server tests"
+      ],
+      "automation_class": "manual_binary_plus_apex",
+      "auto_apply": false
+    },
+    {
+      "id": "camera.donor_graft",
+      "name": "Graft Samsung camera APK and donor camera data",
+      "subsystem": "Camera/HAL",
+      "scope": "system apps and vendor data",
+      "source_file": "RESUMEN_PROYECTO_A31.md",
+      "source_section": "One UI 6.1 and ML X",
+      "source_device_model": "SM-A315G",
+      "status": "documented_working_on_selected_port",
+      "conditions": [
+        "Exact camera app and HAL ABI match",
+        "Required camera provider and cameradata are compatible"
+      ],
+      "required_evidence": [
+        "APK signature/version",
+        "camera provider HAL and vendor libraries",
+        "camera sensor mapping and permissions"
+      ],
+      "validation": [
+        "front/rear camera, all sensors, video, flash, focus"
+      ],
+      "automation_class": "donor_and_hal_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "performance.rom_tuning",
+      "name": "ROM-specific animation, freezer, scheduler and SurfaceFlinger tuning",
+      "subsystem": "Performance/power",
+      "scope": "system properties/runtime",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "Multiple ROM sections and ML X",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_selected_ports",
+      "conditions": [
+        "Measured A31 performance bottleneck and thermal behavior are known"
+      ],
+      "required_evidence": [
+        "baseline benchmark",
+        "thermal/power logs",
+        "property consumer and scheduler configuration"
+      ],
+      "validation": [
+        "sustained performance and thermal throttling",
+        "battery idle/drain",
+        "frame pacing"
+      ],
+      "automation_class": "optional_tuning_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "density.a31_420",
+      "name": "Set ro.sf.lcd_density to selected A31 density",
+      "subsystem": "Display/property",
+      "scope": "system build.prop",
+      "source_file": "Current gsi-port.yml",
+      "source_section": "workflow input lcd_density (default 420)",
+      "source_device_model": "SM-A315F target configuration",
+      "status": "workflow_explicit_property_edit",
+      "conditions": [
+        "User explicitly accepts requested density value",
+        "Unique safe system build.prop target exists"
+      ],
+      "required_evidence": [
+        "selected density input",
+        "system build.prop path and SHA-256"
+      ],
+      "validation": [
+        "verify exactly one active property",
+        "mount rebuilt image and read property"
+      ],
+      "automation_class": "explicit_workflow_property",
+      "auto_apply": false
+    }
+  ]
+}
