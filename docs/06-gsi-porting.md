@@ -28,12 +28,12 @@ A passing image-build workflow proves that the selected image could be normalize
 | XZ/GZIP/LZ4-wrapped system image | Supported |
 | Android sparse system image | Supported through sparse-to-raw conversion |
 | ZIP/7z with ambiguous or unrecognized member names | Preserved as diagnostic intake; explicit member-selection support is still needed |
-| OTA payload.bin | Intake can be retained, but payload partition extraction is not implemented yet |
+| OTA payload.bin or OTA ZIP containing payload.bin | Supported through pinned payload-dumper-go 2.1.0; system/system_a/system_b selection is explicit. If a separate system_ext partition exists, extraction succeeds but the port is gated until safe merge and file-context validation are implemented |
 | Dynamic super.img | Intake can be retained, but LP metadata parsing and lpunpack integration are not implemented yet |
 | F2FS or unknown filesystem | Intake diagnostic only; no supported editable/rebuild path yet |
 | Full Odin firmware / boot-vendor-odm package | Not a system-only GSI; requires a separate firmware workflow |
 
-The phrase “any GSI” is the target capability, not a claim about the current adapter coverage. Unsupported inputs should produce a useful inventory/diagnostic rather than being silently guessed or falsely reported as ported.
+OTA payload extraction uses the upstream payload-dumper-go project at a pinned release and verified SHA-256. The phrase “any GSI” is the target capability, not a claim about the current adapter coverage. Unsupported inputs should produce a useful inventory/diagnostic rather than being silently guessed or falsely reported as ported.
 
 ## Compatibility analysis and patch knowledge
 
@@ -54,7 +54,8 @@ Binary offsets in the historical records do not include complete donor/target SH
 
 ## What is not yet automatic
 
-- Extracting Android OTA payload.bin and selecting the correct system/slot partition.
+- Safely merging a separately extracted system_ext partition into the A31 system tree with file-context/VINTF validation.
+- Applying incremental OTA payloads that require base images.
 - Parsing dynamic-partition metadata from super.img, selecting the target system partition and reconciling system_ext placement.
 - Resolving ambiguous archive members through a user-selectable member list.
 - A device/firmware-specific profile with verified model, partition capacity, super layout, vendor API, VNDK and SELinux mapping.
