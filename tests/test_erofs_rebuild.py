@@ -24,7 +24,7 @@ class RebuildTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d);tree=p/'tree';tree.mkdir();out=p/'image.erofs'
    def fake_run(cmd,**kw):
-    pathlib.Path(cmd[-2]).write_bytes(b'fake erofs')
+    if cmd[0].endswith('mkfs.erofs'):pathlib.Path(cmd[-2]).write_bytes(b'fake erofs')
     return type('R',(),{'returncode':0,'stdout':'ok','stderr':''})()
    with patch('tools.erofs_rebuild.shutil.which',side_effect=lambda x:'/fake/'+x if x in ('mkfs.erofs','fsck.erofs') else None),patch('tools.erofs_rebuild.subprocess.run',side_effect=fake_run):
     r=rebuild(tree,out,'lz4')
