@@ -46,7 +46,8 @@ class TreeMetadataTests(unittest.TestCase):
             (root / "link").symlink_to("second")
             result = compare(manifest, root, pathlib.Path(td) / "compare.json")
             self.assertEqual("FAIL", result["result"])
-            self.assertIn("target", result["changed"][0]["fields"])
+            link_change = next(item for item in result["changed"] if item["path"] == "link")
+            self.assertIn("target", link_change["fields"])
 
     def test_hardlink_relationship_change_is_detected(self):
         with tempfile.TemporaryDirectory() as td:
