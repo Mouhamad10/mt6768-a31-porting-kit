@@ -164,7 +164,7 @@ def _metadata(lpdump, image, slot, timeout):
         raise RuntimeError("lpdump did not return valid JSON metadata") from exc
     if not isinstance(data, dict):
         raise RuntimeError("lpdump JSON root must be an object")
-    block_devices = data.get("blockDevices", data.get("block_devices"))
+    block_devices = data.get("block_devices", data.get("blockDevices"))
     if not isinstance(block_devices, list) or not block_devices:
         raise RuntimeError("LP metadata does not describe its backing block devices")
     if len(block_devices) != 1:
@@ -172,6 +172,42 @@ def _metadata(lpdump, image, slot, timeout):
             "multi-device super layouts are not supported by this adapter; "
             "supply a single-device super image or use a multi-image LP workflow"
         )
+    backing = block_devices[0]
+    if not isinstance(backing, dict):
+        raise RuntimeError("LP metadata contains a malformed backing block-device entry")
+    backing_name = backing.get("name")
+    if not isinstance(backing_name, str) or not SAFE_PARTITION.fullmatch(backing_name):
+        raise RuntimeError(f"LP metadata contains an unsafe backing block-device name: {backing_name!r}")
+    backing_size = backing.get("size")
+    if isinstance(backing_size, bool):
+        raise RuntimeError("LP metadata contains an invalid backing block-device size")
+    try:
+        backing_size = int(backing_size)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("LP metadata contains an invalid backing block-device size") from exc
+    if backing_size <= 0 or backing_size % 512:
+        raise RuntimeError("LP backing block-device size is not positive and sector-aligned")
+    image_size = pathlib.Path(image).stat().st_size
+    if backing_size > image_size:
+        raise RuntimeError(
+            f"LP backing block-device size ({backing_size}) exceeds raw super image size ({image_size})"
+        )
+    block_size = backing.get("block_size", backing.get("blockSize"))
+    if block_size is not None:
+        try:
+            block_size = int(block_size)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("LP metadata contains an invalid logical block size") from exc
+        if block_size <= 0 or block_size % 512:
+            raise RuntimeError("LP metadata contains an invalid logical block size")
+    backing_device = {
+        "name": backing_name,
+        "size_bytes": backing_size,
+        "image_size_bytes": image_size,
+        "block_size_bytes": block_size,
+        "alignment_bytes": backing.get("alignment"),
+        "alignment_offset_bytes": backing.get("alignment_offset", backing.get("alignmentOffset")),
+    }
     entries = data.get("partitions")
     if not isinstance(entries, list) or not entries:
         raise RuntimeError("LP metadata contains no dynamic partitions")
@@ -204,7 +240,7 @@ def _metadata(lpdump, image, slot, timeout):
             "group_name": entry.get("groupName", entry.get("group_name")),
             "is_dynamic": is_dynamic,
         }
-    return data, partitions
+    return data, partitions, backing_device
 
 
 def extract_super(super_image, destination, slot=0, partitions=None,
@@ -262,7 +298,7 @@ def extract_super(super_image, destination, slot=0, partitions=None,
             if not raw_image.is_file() or raw_image.stat().st_size != sparse_size:
                 raise RuntimeError("simg2img output size does not match sparse header geometry")
 
-        metadata, available = _metadata(lpdump, raw_image, slot, timeout)
+        metadata, available, backing_device = _metadata(lpdump, raw_image, slot, timeout)
         requested = list(dict.fromkeys(partitions or []))
         if requested:
             selected_names = []
@@ -338,6 +374,7 @@ def extract_super(super_image, destination, slot=0, partitions=None,
                 "format": "android_sparse" if sparse_size is not None else "raw",
             },
             "metadata_slot": slot,
+            "backing_block_device": backing_device,
             "metadata_partition_count": len(available),
             "selected_partition_count": len(selected),
             "selected_total_bytes": total,
