@@ -57,8 +57,13 @@ on:
           - "1"
         default: "0"
       super_partition:
-        description: "Exact LP partition name (system for non-A/B; system_a or system_b for A/B)"
+        description: "System LP partition to port (choose the exact A/B suffix when present)"
         required: true
+        type: choice
+        options:
+          - "system"
+          - "system_a"
+          - "system_b"
         default: "system"
       mirror:
         description: "Mirror final system image to GoFile"
@@ -86,9 +91,7 @@ jobs:
           set -e
           [ -n "${GSI_URL:-}" ] || { echo "::error::gsi_url is required"; exit 1; }
           case "$SUPER_METADATA_SLOT" in 0|1) ;; *) echo "::error::super_metadata_slot must be 0 or 1"; exit 1 ;; esac
-          if [ "${#SUPER_PARTITION}" -lt 1 ] || [ "${#SUPER_PARTITION}" -gt 36 ] || ! [[ "$SUPER_PARTITION" =~ ^[A-Za-z0-9_]+$ ]]; then
-            echo "::error::super_partition must be an exact 1-36 character LP name"; exit 1
-          fi
+          case "$SUPER_PARTITION" in system|system_a|system_b) ;; *) echo "::error::only system, system_a or system_b may be ported from super.img"; exit 1 ;; esac
           D="$DENSITY"
           F="$FORMAT"
           L="$LABEL"
