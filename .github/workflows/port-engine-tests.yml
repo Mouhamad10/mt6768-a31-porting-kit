@@ -59,7 +59,7 @@ jobs:
           set -euo pipefail
           TMP="$(mktemp -d)"
           trap 'sudo rm -rf "$TMP"' EXIT
-          docker run --rm -v "$GITHUB_WORKSPACE:/workspace" -v "$TMP:/tmp/a31-super" -w /workspace alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf sh -ec '
+          docker run --rm -v "$GITHUB_WORKSPACE/tools:/tools:ro" -v "$TMP:/tmp/a31-super" -w /tmp/a31-super alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf sh -ec '
             apk add --no-cache android-tools-lpdump=35.0.2-r21 android-tools-lpunpack=35.0.2-r21 android-tools-lpmake=35.0.2-r21 android-tools-simg2img=35.0.2-r21 python3
             printf "A31-SUPER-SLOT-A-TEST" > /tmp/a31-super/system_a.img
             printf "A31-SUPER-SLOT-B-TEST" > /tmp/a31-super/system_b.img
@@ -72,7 +72,7 @@ jobs:
               --image=system_a=/tmp/a31-super/system_a.img \
               --image=system_b=/tmp/a31-super/system_b.img \
               --sparse --output=/tmp/a31-super/super.img
-            python3 tools/super_image_extract.py /tmp/a31-super/super.img /tmp/a31-super/out-a --partition system_a --slot 0
+            python3 /tools/super_image_extract.py /tmp/a31-super/super.img /tmp/a31-super/out-a --partition system_a --slot 0
             python3 tools/super_image_extract.py /tmp/a31-super/super.img /tmp/a31-super/out-b --partition system_b --slot 1
             grep -q system_a /tmp/a31-super/out-a/super-extraction-report.json
             grep -q system_b /tmp/a31-super/out-b/super-extraction-report.json
