@@ -1,4 +1,4 @@
-import pathlib,tempfile,unittest,zipfile
+import gzip,lzma,pathlib,tempfile,unittest,zipfile
 from tools.gsi_prepare import normalize,fs_type,select_image
 class PrepareTests(unittest.TestCase):
  def test_archive_requires_system_img(self):
@@ -23,4 +23,32 @@ class PrepareTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    src=pathlib.Path(d)/'unknown';dst=pathlib.Path(d)/'out';src.write_bytes(b'junk')
    with self.assertRaises(ValueError):normalize(src,dst)
+
+ def test_gzip_and_xz_wrapped_system_images(self):
+  image=bytearray(1200);image[1080:1082]=bytes.fromhex('53ef')
+  for label,wrapped in (('gzip',gzip.compress(bytes(image))),('xz',lzma.compress(bytes(image)))):
+   with self.subTest(wrapper=label),tempfile.TemporaryDirectory() as d:
+    src=pathlib.Path(d)/'wrapped.img';dst=pathlib.Path(d)/'system.img'
+    src.write_bytes(wrapped)
+    self.assertEqual(normalize(src,dst),'ext4')
+    self.assertEqual(dst.read_bytes(),bytes(image))
+
+ def test_sparse_declared_expansion_limit_is_checked_before_conversion(self):
+  with tempfile.TemporaryDirectory() as d:
+   src=pathlib.Path(d)/'system.img';dst=pathlib.Path(d)/'out.img'
+   header=bytearray(28);header[:4]=bytes.fromhex('3aff26ed')
+   header[12:16]=(4096).to_bytes(4,'little');header[16:20]=(10).to_bytes(4,'little')
+   src.write_bytes(header)
+   with self.assertRaisesRegex(ValueError,'declared expanded size'):
+    normalize(src,dst,1024)
+   self.assertFalse(dst.exists())
+
+ def test_failed_normalization_preserves_existing_output_and_cleans_temp(self):
+  with tempfile.TemporaryDirectory() as d:
+   src=pathlib.Path(d)/'unknown';dst=pathlib.Path(d)/'system.img'
+   src.write_bytes(b'unknown');dst.write_bytes(b'previous-good-output')
+   with self.assertRaises(ValueError):normalize(src,dst)
+   self.assertEqual(dst.read_bytes(),b'previous-good-output')
+   self.assertEqual(list(pathlib.Path(d).glob('.gsi-normalize-*')),[])
+
 if __name__=='__main__':unittest.main()
