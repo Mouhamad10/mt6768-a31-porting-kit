@@ -746,7 +746,7 @@
         "selinux-setup-abort"
       ],
       "trigger_mode": "all",
-      "conflict_note": "The ColorOS log uses nofail in boot ramdisk and comments the vendor product line; this is not a universal recipe. A separate project note records that nofail alone can regress boot."
+      "conflict_note": "The ColorOS17 notes use nofail in the boot ramdisk and comment the vendor product line, but this is not universal. PR #1 documented deleting a stale mandatory product fstab entry for a specific vendor-lumi layout; PR #3 records that changing the stale line to nofail regressed boot to an earlier first-stage failure. Only reconcile fstab against the exact LP map; do not apply nofail as a generic fix."
     },
     {
       "id": "vendor.media_profiles",
@@ -1704,6 +1704,35 @@
       "automation_class": "preflight_warning_only",
       "auto_apply": false,
       "security_note": "The source note reports approximately 32 free inodes on its SM-A315G ODM image; do not assume this exact count on SM-A315F."
+    },
+    {
+      "id": "fstab.product_delete_not_nofail",
+      "name": "Remove a stale mandatory product fstab entry only when LP metadata proves product is absent",
+      "subsystem": "fstab/first-stage mount",
+      "scope": "vendor fstab and boot ramdisk fstab",
+      "source_file": "bring-up/crash-database.md",
+      "source_section": "5. stale product partition fstab diagnosis; PR #1 and nofail regression PR #3",
+      "source_device_model": "A31 vendor-lumi test image (exact model not stated in PR body)",
+      "status": "documented_confirmed_for_one_vendor_layout_with_nofail_regression",
+      "conditions": [
+        "The exact target super/lpdump metadata proves product is not present",
+        "The matching fstab line is mandatory and references the absent logical partition",
+        "All vendor and ramdisk fstab copies are identified"
+      ],
+      "required_evidence": [
+        "exact target super metadata and logical partition group",
+        "all vendor/ramdisk fstab files and hashes",
+        "first-stage mount and SetupSelinux logs"
+      ],
+      "validation": [
+        "fstab-to-LP consistency check",
+        "first-stage mount test",
+        "SetupSelinux policy load test",
+        "recovery path"
+      ],
+      "automation_class": "vendor_fstab_manual_out_of_scope",
+      "auto_apply": false,
+      "known_bad_alternative": "Changing the stale entry to nofail regressed the tested device to an earlier first-stage failure; do not use nofail as a universal workaround."
     }
   ],
   "rom_outcomes": [
@@ -1844,6 +1873,12 @@
       "symptom": "Bluetooth pending; SIM not verified",
       "source": "RESUMEN_PROYECTO_A31.md",
       "result": "not a fully validated hardware port"
+    },
+    {
+      "id": "fstab.nofail_regression",
+      "symptom": "A stale mandatory product fstab entry changed to nofail still regressed boot, failing earlier in first-stage init",
+      "source": "bring-up/crash-database.md section 5; PR #3",
+      "result": "The tested vendor-lumi fix changed the stale fstab line to deletion after verifying product was absent from the flashed partition layout. This is specific to that layout and is not a generic A31 instruction."
     }
   ]
 }
