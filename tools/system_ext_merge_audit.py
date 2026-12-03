@@ -156,6 +156,82 @@ def _vintf_inventory(root, side):
     return results, errors
 
 
+
+def _path_has_symlink_ancestor(root, relative, include_final=True):
+    parts = pathlib.PurePosixPath(relative).parts
+    limit = len(parts) if include_final else max(0, len(parts) - 1)
+    current = pathlib.Path(root)
+    for part in parts[:limit]:
+        current = current / part
+        try:
+            if current.is_symlink():
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def _hardlink_audit(root):
+    by_inode = {}
+    link_counts = {}
+    for base, dirs, files in os.walk(root, topdown=True, followlinks=False):
+        for name in files:
+            path = pathlib.Path(base) / name
+            try:
+                st = path.lstat()
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+                rel = path.relative_to(root).as_posix()
+                key = (st.st_dev, st.st_ino)
+                by_inode.setdefault(key, []).append(rel)
+                link_counts[key] = st.st_nlink
+    groups = []
+    external = []
+    for key, paths in by_inode.items():
+        paths = sorted(paths)
+        if len(paths) > 1:
+            groups.append(paths)
+        if link_counts[key] > len(paths):
+            external.append({"paths": paths, "unseen_link_count": link_counts[key] - len(paths)})
+    return sorted(groups), sorted(external, key=lambda item: item["paths"])
+
+
+def _file_context_inventory(root, target_prefix=None):
+    candidates = [
+        "etc/selinux/plat_file_contexts",
+        "etc/selinux/system_ext_file_contexts",
+        "etc/selinux/file_contexts",
+    ]
+    if target_prefix:
+        candidates.extend(
+            f"{target_prefix}/etc/selinux/{name}"
+            for name in ("plat_file_contexts", "system_ext_file_contexts", "file_contexts")
+        )
+    found = []
+    for relative in candidates:
+        if _path_has_symlink_ancestor(root, relative):
+            continue
+        path = pathlib.Path(root) / relative
+        try:
+            st = path.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        record = {"path": relative, "size_bytes": st.st_size, "mentions_system_ext": False}
+        if st.st_size <= 16 * 1024 * 1024:
+            try:
+                record["mentions_system_ext"] = "system_ext" in path.read_text(
+                    encoding="utf-8", errors="ignore"
+                )
+            except OSError as exc:
+                record["read_error"] = str(exc)
+        else:
+            record["read_error"] = "file exceeds 16 MiB inspection limit"
+        found.append(record)
+    return found
+
 def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, device=None):
     system = pathlib.Path(system_tree)
     system_ext = pathlib.Path(system_ext_tree)
@@ -193,14 +269,30 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
     source_entries = list(_walk(system_ext))
     destination_entries = {}
     plan, conflicts, metadata_review, incomplete = [], [], [], []
+    for item in source_entries:
+        if item.get("xattrs_error"):
+            incomplete.append({
+                "path": item["path"], "source": item.get("xattrs_error"),
+                "destination": None,
+            })
+    source_hardlink_groups, source_external_hardlinks = _hardlink_audit(system_ext)
     for source in source_entries:
         rel = source["path"]
         destination_rel = (prefix / pathlib.PurePosixPath(rel)).as_posix()
         if compat_prefix_symlink:
-            action = "replace_compat_symlink_review" if rel == "." else "copy_new_after_manual_symlink_replacement"
+            if rel == ".":
+                action = "replace_compat_symlink_review"
+            elif source["type"] == "symlink":
+                action = "symlink_review"
+            elif source["type"] == "special":
+                conflicts.append({"path": rel, "reason": "special files are not eligible for automatic merge"})
+                continue
+            else:
+                action = "copy_new_after_manual_symlink_replacement"
             plan.append({
                 "source": rel, "destination": destination_rel, "action": action,
                 "reason": "AOSP /system/system_ext -> /system_ext compatibility symlink must be replaced manually before any copy",
+                "symlink_target": source.get("target"),
             })
             continue
         try:
@@ -273,6 +365,8 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
                 "reason": "same VINTF HAL identity exists in both trees; review before merge",
             })
 
+    source_file_contexts = _file_context_inventory(system_ext)
+    target_file_contexts = _file_context_inventory(system, prefix.as_posix())
     sensitive = []
     for item in source_entries:
         rel = item["path"]
@@ -292,8 +386,14 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
         "already_identical_entries": sum(x["action"] == "already_identical" for x in plan),
         "merge_directories": sum(x["action"] == "merge_directory" for x in plan),
         "metadata_review_count": len(metadata_review),
-        "blocking_conflict_count": len(conflicts),
+        "blocking_conflict_count": len(conflicts) + len(source_external_hardlinks),
         "xattr_audit_incomplete_count": len(incomplete),
+        "source_hardlink_group_count": len(source_hardlink_groups),
+        "source_external_hardlink_count": len(source_external_hardlinks),
+        "source_hardlink_groups": source_hardlink_groups,
+        "source_external_hardlinks": source_external_hardlinks,
+        "source_file_contexts": source_file_contexts,
+        "target_file_contexts": target_file_contexts,
         "vintf_hal_count_system": len(system_vintf),
         "vintf_hal_count_system_ext": len(ext_vintf),
         "duplicate_vintf_count": len(duplicate_vintf),
@@ -310,6 +410,7 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
             "Compile merged SELinux policy and validate file_contexts labels with the exact target policy.",
             "Resolve VINTF manifest/matrix conflicts and validate HAL instances against A31 vendor.",
             "Check init service/property conflicts and ELF/DEX dependencies before building.",
+            "Review source internal hardlink groups and external hardlinks; external hardlinks cannot be preserved by a simple tree copy.",
             "Preserve mode, uid/gid, timestamps, symlinks, hardlinks and security xattrs in any later apply step.",
         ],
         "automatic_apply_allowed": False,
