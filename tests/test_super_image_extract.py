@@ -5,6 +5,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from tools.super_image_extract import extract_super, sparse_expanded_size
@@ -100,18 +101,18 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
         self.assertEqual([x[0] for x in calls], ["lpdump"])
 
     def test_unsafe_metadata_partition_name_is_rejected(self):
-        self.env["LP_FIXTURE"] = json.dumps({"partitions": [
+        fixture = json.dumps({"partitions": [
             {"name": "../system", "size": "4096"}
         ]})
-        with self._patched_env():
+        with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
             with self.assertRaisesRegex(RuntimeError, "unsafe partition name"):
                 self._extract(self.root / "unsafe")
 
     def test_non_sector_aligned_metadata_size_is_rejected(self):
-        self.env["LP_FIXTURE"] = json.dumps({"partitions": [
+        fixture = json.dumps({"partitions": [
             {"name": "system", "size": "4097"}
         ]})
-        with self._patched_env():
+        with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
             with self.assertRaisesRegex(RuntimeError, "sector-aligned"):
                 self._extract(self.root / "bad-size")
 
@@ -174,16 +175,6 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
             extract_super(sparse, self.root / "sparse-limited", max_bytes=8192,
                           lpdump_path=self.lpdump, lpunpack_path=self.lpunpack,
                           simg2img_path=self.simg2img)
-
-    class _patched_env:
-        def __enter__(self):
-            self.old = os.environ.get("LP_FIXTURE")
-            os.environ["LP_FIXTURE"] = SuperImageExtractTests.current_env_fixture
-        def __exit__(self, *args):
-            if self.old is None:
-                os.environ.pop("LP_FIXTURE", None)
-            else:
-                os.environ["LP_FIXTURE"] = self.old
 
     def test_sparse_size_parser_rejects_bad_geometry(self):
         sparse = self.root / "bad.img"
