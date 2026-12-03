@@ -74,7 +74,7 @@ def main():
     parser.add_argument("--output", default="elf-compare.json")
     args = parser.parse_args()
     result = compare(load(args.target), load(args.donor))
-    pathlib.Path(args.output).write_text(json.dumps(result, indent=2) + "\\n")
+    pathlib.Path(args.output).write_text(json.dumps(result, indent=2) + "\n")
     print("Wrote", args.output)
 
 
