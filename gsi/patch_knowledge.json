@@ -230,15 +230,14 @@
       "requires_exact_file_sha256": true,
       "requires_elf_build_id": true,
       "required_evidence": [
-        "exact library SHA-256/build-id",
-        "AArch64 ELF verification",
-        "string occurrence count and SELinux context mapping"
+        "library SHA-256 and ELF build-id",
+        "AArch64 architecture",
+        "exact branch bytes and SELinux type availability"
       ],
       "validation": [
-        "disassemble branches",
-        "verify replacement string length and references",
-        "SELinux policy compile",
-        "CLAT/network runtime test"
+        "instruction disassembly",
+        "policy compilation",
+        "CLAT and tethering runtime tests"
       ],
       "automation_class": "manual_binary_and_string_patch",
       "auto_apply": false,
@@ -246,7 +245,11 @@
         "clat-coordinator-abort",
         "netbpf-load-fail"
       ],
-      "trigger_mode": "any"
+      "trigger_mode": "any",
+      "conditions": [
+        "The exact Android 17 donor library is used",
+        "CLAT or netd BPF label/branch failure is confirmed on the target"
+      ]
     },
     {
       "id": "bpf.libnetd_updatable",
@@ -272,16 +275,21 @@
       "requires_exact_file_sha256": true,
       "requires_elf_build_id": true,
       "required_evidence": [
-        "exact library SHA-256/build-id",
+        "library SHA-256/build-id",
         "instruction bytes at both offsets",
-        "function/control-flow analysis"
+        "function and branch-target disassembly"
       ],
       "validation": [
-        "disassembly and branch-target review",
-        "netd/tethering runtime test"
+        "ELF disassembly",
+        "netd startup",
+        "tethering/offload regression"
       ],
       "automation_class": "manual_binary_patch_only",
-      "auto_apply": false
+      "auto_apply": false,
+      "conditions": [
+        "Exact libnetd_updatable build fails due the recorded BPF gate",
+        "The affected branch is present at the expected bytes"
+      ]
     },
     {
       "id": "libc.epoll_pwait2_fallback",
@@ -477,17 +485,22 @@
       "requires_exact_file_sha256": true,
       "requires_elf_build_id": true,
       "required_evidence": [
-        "exact library hash/build-id",
+        "library SHA-256/build-id",
         "AArch64 ELF",
         "call-site and return-value semantics",
         "proof QTI implementation is optional on MTK target"
       ],
       "validation": [
         "disassemble symbol and callers",
-        "SurfaceFlinger runtime test"
+        "SurfaceFlinger startup",
+        "display composition and video playback"
       ],
       "automation_class": "manual_binary_vendor_specific",
-      "auto_apply": false
+      "auto_apply": false,
+      "conditions": [
+        "A QTI composer extension is loaded on the MTK target",
+        "GetSocId failure is proven to block HWC/SurfaceFlinger and the call is optional"
+      ]
     },
     {
       "id": "selinux.oplus_policy_cleanup",
@@ -687,8 +700,7 @@
         "each 32/64-bit library SHA-256/build-id",
         "ELF class and machine",
         "PLT relocation and symbol table",
-        "exact bytes at restore and patch offsets",
-        "proof QSPM service is optional on target"
+        "exact bytes at restore and patch offsets"
       ],
       "validation": [
         "disassemble before/after",
@@ -696,7 +708,11 @@
         "system_server watchdog and display service test"
       ],
       "automation_class": "manual_binary_qti_only",
-      "auto_apply": false
+      "auto_apply": false,
+      "conditions": [
+        "QSPM HAL waitForService is confirmed as the system_server watchdog source",
+        "Target MTK device does not provide the referenced QTI service"
+      ]
     },
     {
       "id": "fstab.product_layout",
