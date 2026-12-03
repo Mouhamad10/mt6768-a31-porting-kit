@@ -1,7 +1,7 @@
 name: A31 GSI Port Engine validation
 on:
   push:
-    branches: [main]
+    branches: [main, a31-erofs-forensic-audit]
   pull_request:
   workflow_dispatch:
 jobs:
