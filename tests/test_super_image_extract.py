@@ -2,6 +2,7 @@ import json
 import os
 import pathlib
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -275,6 +276,18 @@ source.write_bytes(source.read_bytes()+b"changed")
         struct.pack_into("<I", header, 20, 1)
         chunk_header = struct.pack("<HHII", 0xCAC1, 0, len(raw) // 4096, 12 + len(raw))
         path.write_bytes(header + chunk_header + raw)
+
+
+    def test_detect_cli_reports_dynamic_super(self):
+        image = self.root / "raw-super-cli"
+        data = bytearray(12288)
+        data[4096:4100] = bytes.fromhex("67446c61")
+        image.write_bytes(data)
+        tool = pathlib.Path(__file__).resolve().parents[1] / "tools" / "super_image_extract.py"
+        result = subprocess.run([sys.executable, str(tool), str(image), "--detect"],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "android_dynamic_super")
 
     def test_raw_super_geometry_is_detected_without_lpdump(self):
         image = self.root / "raw-super"
