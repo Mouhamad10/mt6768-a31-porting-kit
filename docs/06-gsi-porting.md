@@ -49,7 +49,7 @@ python3 tools/system_ext_merge_audit.py system-tree system-ext-tree \
   --report reports/system-ext-merge-audit.json
 ```
 
-The audit inventories destination collisions, metadata/xattr differences, symlink and hardlink hazards, file-context files, VINTF HAL duplicates and sensitive subsystem paths. It emits a proposed placement plan and blocking conflicts with `automatic_apply_allowed=false`; it never modifies either input tree. EROFS tree extraction requires root and host-kernel EROFS support. SELinux policy compilation, file-context validation and HAL/VINTF resolution remain required before any later manual merge.
+The audit inventories destination collisions, metadata/xattr differences, symlink and hardlink hazards, file-context files, VINTF HAL duplicates and sensitive subsystem paths. It emits a proposed placement plan and blocking conflicts with `automatic_apply_allowed=false`; it never modifies either input tree. Both ext4 and EROFS tree extraction require root and host-kernel support; ext4 uses a read-only `noload` mount to avoid journal replay. SELinux policy compilation, file-context validation and HAL/VINTF resolution remain required before any later manual merge.
 
 ## Compatibility analysis and patch knowledge
 
