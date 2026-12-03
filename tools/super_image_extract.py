@@ -12,6 +12,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 DEFAULT_MAX_BYTES = 16 * 1024**3
