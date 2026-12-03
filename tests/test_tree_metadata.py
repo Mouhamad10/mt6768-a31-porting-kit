@@ -3,7 +3,7 @@ import pathlib
 import tempfile
 import unittest
 
-from tools.tree_metadata import compare, snapshot_to
+from tools.tree_metadata import compare, copy_root_metadata, snapshot_to
 
 
 class TreeMetadataTests(unittest.TestCase):
@@ -81,6 +81,31 @@ class TreeMetadataTests(unittest.TestCase):
             result = compare(manifest, root, pathlib.Path(td) / "compare.json")
             self.assertEqual("FAIL", result["result"])
             self.assertIn("xattrs", result["changed"][0]["fields"])
+
+    def test_root_directory_metadata_is_included_and_checked(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td) / "tree"
+            root.mkdir()
+            (root / "file").write_text("payload")
+            manifest = pathlib.Path(td) / "source.json"
+            snapshot_to(root, manifest)
+            root.chmod(0o700)
+            result = compare(manifest, root, pathlib.Path(td) / "compare.json")
+            self.assertEqual("FAIL", result["result"])
+            root_change = next(item for item in result["changed"] if item["path"] == ".")
+            self.assertIn("mode", root_change["fields"])
+
+    def test_copy_root_metadata_restores_mode_and_timestamp(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = pathlib.Path(td) / "source"
+            destination = pathlib.Path(td) / "destination"
+            source.mkdir()
+            destination.mkdir()
+            source.chmod(0o711)
+            os.utime(source, ns=(1_700_000_000_000_000_000, 1_700_000_001_000_000_000))
+            copy_root_metadata(source, destination)
+            self.assertEqual(0o711, destination.stat().st_mode & 0o777)
+            self.assertEqual(source.stat().st_mtime_ns, destination.stat().st_mtime_ns)
 
     def test_snapshot_output_cannot_be_inside_source_tree(self):
         with tempfile.TemporaryDirectory() as td:
