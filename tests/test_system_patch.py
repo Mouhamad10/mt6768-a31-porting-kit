@@ -57,4 +57,16 @@ class PatchTest(unittest.TestCase):
    patch=root/'patch.json';patch.write_text(json.dumps({'schema':'a31-system-patch-v1','operations':[{'op':'set_property','path':'link','key':'x','value':'2','expected_sha256':hashlib.sha256(target.read_bytes()).hexdigest()}]}))
    r=subprocess.run(['python3',str(TOOL),'apply',str(root),str(patch)],capture_output=True)
    self.assertNotEqual(r.returncode,0);self.assertEqual(target.read_text(),'x=1\n')
+
+ def test_internal_symlink_path_is_rejected_without_patching_target(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td);target=root/'real.prop';target.write_text('x=1\\n')
+   (root/'alias.prop').symlink_to(target.name)
+   patch=root/'patch.json'
+   patch.write_text(json.dumps({'schema':'a31-system-patch-v1','operations':[{'op':'set_property','path':'alias.prop','key':'x','value':'2','expected_sha256':hashlib.sha256(target.read_bytes()).hexdigest()}]}))
+   r=subprocess.run(['python3',str(TOOL),'apply',str(root),str(patch)],capture_output=True)
+   self.assertNotEqual(r.returncode,0)
+   self.assertIn(b'symlinks',r.stderr)
+   self.assertEqual(target.read_text(),'x=1\\n')
+
 if __name__=='__main__':unittest.main()
