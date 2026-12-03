@@ -42,6 +42,20 @@ jobs:
           python3 tools/system_ext_merge_audit.py --help >/dev/null
           python3 -m unittest discover -s tests -p 'test_system_ext_merge_audit.py' -v
 
+      - name: Real 7z inventory and exact-member extraction smoke test
+        run: |
+          set -euo pipefail
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          mkdir -p "$TMP/images"
+          dd if=/dev/zero of="$TMP/images/system.img" bs=4096 count=1 status=none
+          printf '\\123\\357' | dd of="$TMP/images/system.img" bs=1 seek=1080 conv=notrunc status=none
+          (cd "$TMP" && 7z a -t7z donor.7z images/system.img >/dev/null)
+          python3 tools/gsi_archive_inventory.py "$TMP/donor.7z" --json "$TMP/inventory.json" >/dev/null
+          grep -q 'images/system.img' "$TMP/inventory.json"
+          python3 tools/gsi_extract.py "$TMP/donor.7z" "$TMP/out" --member images/system.img
+          cmp "$TMP/images/system.img" "$TMP/out/system.img"
+
       - name: Dynamic super extraction adapter CLI smoke test
         run: |
           python3 -m py_compile tools/super_image_extract.py
