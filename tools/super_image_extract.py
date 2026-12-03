@@ -174,6 +174,8 @@ def extract_super(super_image, destination, slot=0, partitions=None,
             command.append(f"--partition={item['name']}")
         command.extend([str(raw_image), str(stage)])
         _run(command, timeout, "lpunpack extraction")
+        if sparse_size is not None:
+            raw_image.unlink()
 
         outputs = []
         for item in selected:
