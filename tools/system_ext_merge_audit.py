@@ -121,40 +121,42 @@ def _metadata_fields(source, destination):
     return [field for field in fields if source.get(field) != destination.get(field)]
 
 
-def _vintf_inventory(root, side):
+def _vintf_inventory(root, side, target_prefix=None):
     results, errors = [], []
-    base = root / "etc" / "vintf"
-    if not base.is_dir() or base.is_symlink():
-        return results, errors
-    for path in sorted(base.rglob("*.xml")):
-        rel = path.relative_to(root).as_posix()
-        if _path_has_symlink_ancestor(root, rel) or path.is_symlink() or not path.is_file():
+    bases = [("etc/vintf", root / "etc" / "vintf")]
+    if side == "system" and target_prefix:
+        bases.append((f"{target_prefix}/etc/vintf", root / target_prefix / "etc" / "vintf"))
+    for relative_base, base in bases:
+        if not base.is_dir() or _path_has_symlink_ancestor(root, relative_base):
             continue
-        try:
-            tree = ET.parse(path)
-        except (ET.ParseError, OSError) as exc:
-            errors.append({"side": side, "path": rel, "error": str(exc)})
-            continue
-        for hal in tree.getroot().iter("hal"):
-            def child_text(name):
-                node = hal.find(name)
-                return (node.text or "").strip() if node is not None else ""
-            name = child_text("name")
-            transport = child_text("transport")
-            versions = [((node.text or "").strip()) for node in hal.findall("version")]
-            interfaces = []
-            for interface in hal.findall("interface"):
-                iface_name = interface.findtext("name", default="").strip()
-                for instance in interface.findall("instance"):
-                    interfaces.append((iface_name, (instance.text or "").strip()))
-            fqnames = [((node.text or "").strip()) for node in hal.findall("fqname")]
-            results.append({
-                "side": side, "path": rel, "name": name,
-                "transport": transport, "versions": versions,
-                "interfaces": interfaces, "fqnames": fqnames,
-            })
+        for path in sorted(base.rglob("*.xml")):
+            rel = path.relative_to(root).as_posix()
+            if _path_has_symlink_ancestor(root, rel) or path.is_symlink() or not path.is_file():
+                continue
+            try:
+                tree = ET.parse(path)
+            except (ET.ParseError, OSError) as exc:
+                errors.append({"side": side, "path": rel, "error": str(exc)})
+                continue
+            for hal in tree.getroot().iter("hal"):
+                def child_text(name):
+                    node = hal.find(name)
+                    return (node.text or "").strip() if node is not None else ""
+                name = child_text("name")
+                transport = child_text("transport")
+                versions = [((node.text or "").strip()) for node in hal.findall("version")]
+                interfaces = []
+                for interface in hal.findall("interface"):
+                    iface_name = interface.findtext("name", default="").strip()
+                    for instance in interface.findall("instance"):
+                        interfaces.append((iface_name, (instance.text or "").strip()))
+                fqnames = [((node.text or "").strip()) for node in hal.findall("fqname")]
+                results.append({
+                    "side": side, "path": rel, "name": name,
+                    "transport": transport, "versions": versions,
+                    "interfaces": interfaces, "fqnames": fqnames,
+                })
     return results, errors
-
 
 
 def _path_has_symlink_ancestor(root, relative, include_final=True):
@@ -374,7 +376,7 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
         plan.append({"source": rel, "destination": (prefix / pathlib.PurePosixPath(rel)).as_posix(),
                      "action": action})
 
-    system_vintf, system_vintf_errors = _vintf_inventory(system, "system")
+    system_vintf, system_vintf_errors = _vintf_inventory(system, "system", prefix.as_posix())
     ext_vintf, ext_vintf_errors = _vintf_inventory(system_ext, "system_ext")
     existing_keys = {}
     for item in system_vintf:
