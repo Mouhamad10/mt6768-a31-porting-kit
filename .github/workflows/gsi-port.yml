@@ -139,7 +139,10 @@ jobs:
           import hashlib,json,pathlib
           src=pathlib.Path("gsi.src")
           error=pathlib.Path("normalize-error.txt").read_text(errors="replace")
-          report={"status":"unsupported_or_ambiguous_container","source_sha256":hashlib.sha256(src.read_bytes()).hexdigest(),"error":error[-6000:],"filesystem":"not_assessed","porting":"not_attempted"}
+          digest=hashlib.sha256()
+          with src.open("rb") as stream:
+              for chunk in iter(lambda:stream.read(1024*1024),b""): digest.update(chunk)
+          report={"status":"unsupported_or_ambiguous_container","source_sha256":digest.hexdigest(),"error":error[-6000:],"filesystem":"not_assessed","porting":"not_attempted"}
           pathlib.Path("intake-status.json").write_text(json.dumps(report,indent=2)+"\\n")
           PY
             echo "processable=false" >> "$GITHUB_OUTPUT"
@@ -159,6 +162,12 @@ jobs:
             exit 0
           fi
           mv normalized/system.img system.raw
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path("normalized/extract-report.json")
+          r=json.loads(p.read_text());r["output"]="system.raw"
+          p.write_text(json.dumps(r,indent=2)+"\\n")
+          PY
           echo "normalized: $(du -h system.raw | cut -f1)  type: $(file -b system.raw)"
           echo "processable=true" >> "$GITHUB_OUTPUT"
           python3 - <<'PY'
