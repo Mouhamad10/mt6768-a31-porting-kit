@@ -44,6 +44,12 @@ OTA payload extraction uses the upstream payload-dumper-go project at a pinned r
 
 Binary offsets in the historical records do not include complete donor/target SHA-256 and ELF build-id identities. They are therefore manual-only references. Before any future binary patch can be proposed, the tool must verify the exact file hash, ELF build-id, architecture, file size, expected instruction bytes and surrounding control flow.
 
+## A31 EROFS kernel evidence
+
+The checked-in SM-A315F kernel source branch `Mouhamad10/SM-A315F:A315FXXS5DXB1` was inspected directly. Its `a31_defconfig` enables `CONFIG_EROFS_FS=y`, `CONFIG_EROFS_FS_ZIP=y` and `CONFIG_EROFS_FS_XATTR=y`. The corresponding `fs/erofs/` implementation contains both the legacy VLE compressed-inode layout and the flat-compression inode layout, and its decompressor uses LZ4. The EROFS security-label Kconfig option defaults to enabled when xattrs are enabled.
+
+This statically supports generating EROFS images with LZ4 or LZ4HC encoding for this kernel source. LZ4HC is an encoder-side compression-level choice; the kernel decodes the resulting LZ4 stream with its LZ4 decompressor. It does **not** establish that a particular built kernel binary has those options, nor does it replace a mount test using the exact kernel Image and generated image. The target profile therefore records the source/config evidence separately from runtime validation, which remains NOT TESTED.
+
 ## Target facts that must not be guessed
 
 1. **Model variant:** the repository target is SM-A315F, while the historical patch records name SM-A315G. Shared MT6768 hardware is not proof of identical vendor artifacts.
