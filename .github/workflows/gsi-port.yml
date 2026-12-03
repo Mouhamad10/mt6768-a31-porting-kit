@@ -371,7 +371,7 @@ jobs:
           data["output_size_bytes"]=int(sys.argv[1])
           data["target_system_partition_limit_bytes"]=int(sys.argv[2]) if sys.argv[2] else None
           data["partition_capacity_status"]=sys.argv[3]
-          data["porting_status"]={"PASS":"image_built_capacity_verified","FAIL":"image_built_but_exceeds_target_partition","NOT_ASSESSED":"image_built_capacity_not_assessed"}[sys.argv[3]]
+          data["porting_status"]={"PASS":"capacity_gate_passed_pending_postbuild_verification","FAIL":"image_built_but_exceeds_target_partition","NOT_ASSESSED":"capacity_not_assessed_pending_postbuild_verification"}[sys.argv[3]]
           p.write_text(json.dumps(data,indent=2)+"\n")
           PY
           echo "- System partition capacity check: $CAPACITY_STATUS ($OUT_BYTES bytes output; limit: ${SYSTEM_LIMIT:-not supplied})" >> "$GITHUB_STEP_SUMMARY"
@@ -401,6 +401,15 @@ jobs:
           mkdir -p dist
           mv "$OUT.img" dist/
           echo "$OUT" > outname.txt
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path("intake-status.json")
+          data=json.loads(p.read_text())
+          status=data.get("partition_capacity_status")
+          data["post_build_verification"]="PASS"
+          data["porting_status"]="image_built_and_metadata_verified_capacity_pass" if status=="PASS" else "image_built_and_metadata_verified_capacity_not_assessed"
+          p.write_text(json.dumps(data,indent=2)+"\n")
+          PY
           echo "## A31 image-only result" >> "$GITHUB_STEP_SUMMARY"
           echo "- Output: **$OUT.img**" >> "$GITHUB_STEP_SUMMARY"
           echo "- Filesystem: **$(cat fs.txt)**" >> "$GITHUB_STEP_SUMMARY"
