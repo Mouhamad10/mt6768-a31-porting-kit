@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Safe, evidence-first inspection of GSI payloads. Does not extract or modify images."""
-import argparse, hashlib, json, pathlib, zipfile, tarfile
+import argparse, hashlib, json, pathlib, zipfile, tarfile, struct
 LIMIT = 8 * 1024**3
 
 def sha256(path):
@@ -13,7 +13,12 @@ def detect(path):
     p=pathlib.Path(path)
     with p.open("rb") as f:
         head=f.read(64)
-        if head[:4]==bytes.fromhex("3aff26ed"): return "android_sparse"
+        if head[:4]==bytes.fromhex("3aff26ed"):
+            try:
+                from .super_image_extract import detect_super_image
+            except ImportError:
+                from super_image_extract import detect_super_image
+            return "android_sparse_super" if detect_super_image(p) else "android_sparse"
         f.seek(1024)
         if f.read(4)==bytes.fromhex("e2e1f5e0"): return "erofs"
         f.seek(1080)
