@@ -115,7 +115,7 @@ New here? Read [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) — what the r
 ### 2026-11-27 — permissive GSI intake foundation (MT6768 / Helio P65 / Galaxy A31 SM-A315F)
 
 - Reworked the GSI Action to accept direct image and archive URLs and preserve the payload if normalization or filesystem recognition is not possible.
-- Added an intake/normalization helper for ZIP, 7z (when available), XZ, gzip, LZ4, and Android sparse images.
+- Added an intake/normalization helper for ZIP, 7z (when available), XZ, gzip, LZ4, Zstandard, and Android sparse images.
 - ZIP/7z/TAR member selection requires a recognizable system-image name or an explicit exact `--member` path; multiple plausible candidates and missing/duplicate member paths fail closed.
 - Outputs include source and normalized SHA256, split image chunks, and a status file.
 - No porting success or boot compatibility is asserted: device-specific modifications are a work-in-progress and require verified tests.
@@ -141,14 +141,14 @@ New here? Read [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) — what the r
 
 ### 2026-11-27 — payload extraction and normalization engine
 
-- Added `tools/gsi_extract.py`: selects a single system payload from ZIP/TAR/7z archives without expanding archive paths, and normalizes XZ/gzip/LZ4 and Android sparse payloads where the required tools exist.
+- Added `tools/gsi_extract.py`: selects a single system payload from ZIP/TAR/7z archives without expanding archive paths, and normalizes XZ/gzip/LZ4/Zstandard and Android sparse payloads where the required tools exist.
 - Produces `system.img` plus a JSON provenance report containing source/output SHA-256, selected archive member, transformations and filesystem hint. Raw unknown inputs are preserved rather than falsely classified.
 - Added synthetic tests for safe ZIP-member handling and preservation of opaque payloads. Added F2FS recognition to the intake filesystem hint.
 - The engine extracts/normalizes the image payload only; it does not yet unpack filesystem contents, modify ROM files, assess compatibility, or claim boot success. Tests and CI status remain pending actual workflow execution.
 
 ### 2026-11-27 — first diagnostic analyzer stage
 
-- Added `tools/gsi_analyze.py`: read-only signature identification for Android sparse, ext4, EROFS, F2FS, XZ, gzip, LZ4, ZIP and TAR, archive listing where supported, SHA-256, candidate system image listing, and a JSON report explicitly marking compatibility and boot validation as unassessed.
+- Added `tools/gsi_analyze.py`: read-only signature identification for Android sparse, ext4, EROFS, F2FS, XZ, gzip, LZ4, Zstandard, ZIP and TAR, archive listing where supported, SHA-256, candidate system image listing, and a JSON report explicitly marking compatibility and boot validation as unassessed.
 - Added signature tests and a dedicated CI workflow for tests plus CLI smoke testing.
 - Smoke-checked the four filesystem/image signatures (sparse, ext4, EROFS, F2FS) against synthetic byte fixtures in this session. This does **not** yet prove the GitHub workflow executed or test real images.
 - Fixed TAR signature detection to inspect the TAR magic offset rather than the initial header bytes.
@@ -184,7 +184,7 @@ New here? Read [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) — what the r
 ### 2026-11-27 — GSI workflow now uses bounded extractor
 
 - Routed the manual GSI port workflow through `gsi_extract.py` rather than the older permissive intake normalizer; its provenance report is included with the packaged output.
-- The current bounded extractor handles raw payloads, ZIP/TAR/7z-selected payloads, gzip/XZ, LZ4 and sparse conversion when tools are present. 7z member extraction is streamed through a size bound rather than expanding archive paths into the workspace.
+- The current bounded extractor handles raw payloads, ZIP/TAR/7z-selected payloads, gzip/XZ, LZ4, Zstandard and sparse conversion when tools are present. 7z member extraction is streamed through a size bound rather than expanding archive paths into the workspace.
 - GitHub Actions should execute the test suite on this push; execution results are not yet verified from this session.
 
 
