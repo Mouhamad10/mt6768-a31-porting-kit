@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in EROFS rebuild restricted to standard LZ4 or no compression."""
+"""Opt-in EROFS rebuild restricted to standard LZ4, bounded LZ4HC, or no compression."""
 import argparse,json,pathlib,shutil,subprocess,hashlib,sys,tempfile,os
 def sha(p):
  h=hashlib.sha256()
