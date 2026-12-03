@@ -71,6 +71,19 @@ Dated entries for runs done *on the repo owner's behalf, using their vendor/GSI 
 authorization* - not every commit, just end-to-end tool runs worth a record of what was tested
 and what the result actually was.
 
+### 2026-12-03 — Generic GSI intake hardening: dynamic super, archive selection, Zstandard and system_ext audit
+
+Expanded the GSI path without changing the A31 vendor or pretending an audit is a merge:
+
+1. Added raw/sparse `super.img` geometry detection and bounded LP extraction. The workflow now accepts only an explicitly selected `system`, `system_a` or `system_b` partition, keeps LP metadata-copy selection separate, and runs AOSP LP tools in an isolated container with read-only input/tool mounts and a dedicated output mount. Multi-backing-device layouts remain rejected.
+2. Added real ZIP/TAR/7z archive inventory, exact archive-member selection for ambiguous system images, and bounded streaming Zstandard decompression. The selector rejects unsafe paths and refuses to route vendor/boot images as the system image.
+3. Added a read-only `system_ext` merge audit. It reports collisions, metadata/xattr differences, symlink and hardlink hazards, external hardlinks as blocking conflicts, file-context inventory and VINTF duplicate HALs. It never applies a merge. If the host has no mounted SELinux LSM, it explicitly marks `security.selinux` visibility incomplete.
+4. Changed standalone ext4/EROFS tree extraction to read-only mounts; ext4 uses `noload` to prevent journal replay, followed by `cp -a` and root-directory metadata restoration.
+
+**Verified CI:** [A31 GSI Port Engine validation run #774](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47174532317) — PASS: 206 unit tests, 14 system_ext audit tests, 26 super-extraction tests, actionlint, pinned payload-dumper-go SHA, real 7z inventory/exact-member extraction, AOSP `lpmake` sparse-super creation and `lpdump`/`lpunpack` extraction of both A/B system slots with byte-for-byte comparisons, and real EROFS LZ4/LZ4HC build/scan/host-mount round-trips. [ELF audit comparison run #777](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47174532399) — PASS. [ELF symbol comparison run #3](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47174461713) — PASS. [Port Evidence Pipeline run #21](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47174461767) — PASS.
+
+**Limits:** the LP integration uses a synthetic sparse super image with real AOSP host tools; it is not yet a Samsung donor firmware test. EROFS mounts are host-kernel tests, not A31-device-kernel tests. The system_ext audit is planning-only, no automatic merge/repair is claimed, and no physical SM-A315F boot test has been performed. PR #12 remains Draft.
+
 ### 2026-11-25 — Android 16 GSI vs the lumi vendor: cause #1 checked, a full port run end-to-end
 
 Two things, both against the official Google AOSP ARM64 GSI
