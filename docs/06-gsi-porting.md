@@ -1,35 +1,67 @@
-# GSI porting automation
+# A31 GSI porting engine
 
-Give the [`gsi-port.yml`](../.github/workflows/gsi-port.yml) workflow a **GSI URL** and it does the
-deterministic half of "porting a GSI to the A31":
+This project is evolving from a system-image normalizer into an evidence-driven GSI porting kit for the Samsung Galaxy A31 (repository target: **SM-A315F**, MT6768). The target vendor documented in the repository is Samsung Android 12 (A315FXXS5DXB1) with a 4.14-era kernel baseline.
 
-1. Downloads the GSI from the URL.
-2. Normalises it: decompresses `.xz` / `.gz` / `.zip` / `.7z`, converts an Android **sparse** image
-   to raw, and validates it is an `ext4`/`erofs` system image.
-3. Builds an **A31 flashing kit** ZIP (fastbootd/recovery steps + the vbmeta-disable note), uploaded
-   as an artifact. Optionally (toggle `attach_image`) it also converts and uploads the flashable
-   `system` image itself.
+The historical Claude patch records are valuable knowledge, but they primarily identify their successful test target as **SM-A315G**. They are not a drop-in patch set for SM-A315F. Every donor-specific binary, DEX, policy, HAL or partition edit must be revalidated against the exact target artifact.
 
-## What is and isn't automatable (be realistic)
+## Current workflow
 
-- **Deterministic (this workflow):** fetch, decompress, sparse↔raw, validate, and package the flash
-  steps. This always works and saves you the manual conversion.
-- **Not automatable from CI:** making a *specific* GSI actually boot and have working RIL, sensors,
-  fingerprint, etc. That depends on the GSI build vs. the A31's A12 vendor, and can only be
-  confirmed by **flashing and booting on the device**. CI has no A31 to boot on. The common per-GSI
-  fixups are listed in the flashing kit's README.
+Run **Actions → Port GSI for A31 → Run workflow** and provide a direct URL. The workflow currently performs these operations:
 
-## Picking a GSI that has a chance on the A31
+1. **Bounded download** — direct URL or GoFile share selection, with an 8 GiB intake limit.
+2. **Safe container normalization** — uses tools/gsi_extract.py rather than extracting an archive wholesale. Supported inputs include raw system images, ZIP/7z/TAR containers with a recognizable system image, XZ/GZIP/LZ4 wrappers and Android sparse images.
+3. **Filesystem classification** — ext4 and EROFS are currently editable/rebuildable. An unrecognized or unsupported payload is retained with an intake diagnostic artifact; it is not mislabeled as a successful port.
+4. **Tree preparation** — ext4 is mounted read/write. EROFS is mounted read-only and copied with metadata preservation; the source mount and copied tree are compared before editing.
+5. **A31 compatibility pass** — the current workflow applies the configured display-density value (default 420) and any supplied A31 overlay APKs. The 20-stage compatibility engine produces mostly static inventory and review findings; it does not automatically repair all reported subsystems.
+6. **Rebuild** — EROFS or ext4 output. EROFS supports standard LZ4 and LZ4HC with a configurable LZ4HC level (default 12).
+7. **Post-build verification** — filesystem check, read-only remount, requested density check, and a full tree comparison covering file hashes, types, modes, numeric uid/gid, timestamps, symlink targets, hard-link relationships and readable xattrs.
+8. **Artifacts** — the system image and forensic verification reports. A GoFile mirror is optional.
 
-- **arm64, A-only** (the A31 is A-only, not A/B).
-- Start with a **vndklite** + **permissive** build to confirm the base boots, then move to a normal
-  enforcing build.
-- Android 13–16 GSIs commonly boot on an A12 vendor with vndklite; a GSI that demands a newer vendor
-  than A12 would need a separate vendor port.
+A passing image-build workflow proves that the selected image could be normalized, edited, rebuilt and checked against the recorded tree metadata. It does **not** prove that Android boots or that hardware works.
 
-## Flow
+## Supported intake versus unsupported adapters
 
-1. Run the workflow with your GSI URL → download the flashing kit (and optionally the image).
-2. Follow the kit's README: fastbootd, disable vbmeta, `fastboot flash system`, wipe data.
-3. If it bootloops or a subsystem is dead, try a different GSI variant (type/version/permissive) —
-   that trial-and-error is the real "porting", and it is done on the device, not in CI.
+| Input form | Current status |
+|---|---|
+| Raw ext4/EROFS system image | Supported |
+| ZIP/7z/TAR containing a recognizable system image | Supported, bounded member extraction |
+| XZ/GZIP/LZ4-wrapped system image | Supported |
+| Android sparse system image | Supported through sparse-to-raw conversion |
+| ZIP/7z with ambiguous or unrecognized member names | Preserved as diagnostic intake; explicit member-selection support is still needed |
+| OTA payload.bin | Intake can be retained, but payload partition extraction is not implemented yet |
+| Dynamic super.img | Intake can be retained, but LP metadata parsing and lpunpack integration are not implemented yet |
+| F2FS or unknown filesystem | Intake diagnostic only; no supported editable/rebuild path yet |
+| Full Odin firmware / boot-vendor-odm package | Not a system-only GSI; requires a separate firmware workflow |
+
+The phrase “any GSI” is the target capability, not a claim about the current adapter coverage. Unsupported inputs should produce a useful inventory/diagnostic rather than being silently guessed or falsely reported as ported.
+
+## Compatibility analysis and patch knowledge
+
+- gsi/compat_engine.py inventories properties, BPF/APEX, framework/HAL candidates, init services, filesystem metadata, overlays/APKs, VINTF, partition scope and related static evidence.
+- tools/port_pipeline.py correlates boot logs with target/donor inventories.
+- tools/port_engine.py diagnoses boot-log signatures and emits only explicit, hash-guarded recipe proposals.
+- gsi/patch_knowledge.json contains 45 historical patch records distilled from All_Systems_Patches_List.txt, ColorOS17_PYB110_Patches_Log.txt and RESUMEN_PROYECTO_A31.md. The Port Engine may surface entries when matching boot signatures occur. Knowledge matches are advisory only; none is auto-applied.
+
+Binary offsets in the historical records do not include complete donor/target SHA-256 and ELF build-id identities. They are therefore manual-only references. Before any future binary patch can be proposed, the tool must verify the exact file hash, ELF build-id, architecture, file size, expected instruction bytes and surrounding control flow.
+
+## Target facts that must not be guessed
+
+1. **Model variant:** the repository target is SM-A315F, while the historical patch records name SM-A315G. Shared MT6768 hardware is not proof of identical vendor artifacts.
+2. **System partition capacity:** the records contain two different values, 5,995,782,144 and 5,988,556,800 bytes. The actual target size must come from the selected model/firmware's LP metadata or device block map. The workflow does not yet certify partition-capacity fit.
+3. **Android API ceiling:** an earlier summary calls API 36.0 the ceiling, while the later ColorOS 17 / SDK 37 record documents boot-to-UI after extensive ROM-specific changes. There is no universal API ceiling; compatibility is per build and subsystem.
+4. **system_ext:** the documented A31 target layout merges system_ext content beneath system. Do not assume a separate system_ext logical partition is required.
+5. **Vendor scope:** audio, RIL, sensors, camera HAL, VINTF and other vendor-side fixes cannot be solved by editing a system-only GSI. They require the target vendor/ODM/boot evidence and, where necessary, a separate vendor or firmware workflow.
+
+## What is not yet automatic
+
+- Extracting Android OTA payload.bin and selecting the correct system/slot partition.
+- Parsing dynamic-partition metadata from super.img, selecting the target system partition and reconciling system_ext placement.
+- Resolving ambiguous archive members through a user-selectable member list.
+- A device/firmware-specific profile with verified model, partition capacity, super layout, vendor API, VNDK and SELinux mapping.
+- Turning static BPF, ELF, VINTF, linker, APEX, SELinux, init and DEX findings into validated patch plans.
+- Syntax-aware and ABI-aware application/rollback for binary, DEX, SELinux and VINTF edits.
+- Runtime validation on an actual SM-A315F. GitHub Actions cannot establish boot success.
+
+## Safe operating rule
+
+The engine must prefer **inspect → prove applicability → generate a guarded plan → apply transactionally → verify → rollback on mismatch**. A patch name or a successful boot on another A31 variant is not sufficient evidence. Do not apply a donor offset to a different file build, do not remove services based only on their names, and do not alter vendor/boot/metadata partitions from a system-only workflow.
