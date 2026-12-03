@@ -88,8 +88,8 @@ class ExtractTests(unittest.TestCase):
    header[8:10]=(28).to_bytes(2,'little');header[10:12]=(12).to_bytes(2,'little')
    header[12:16]=(4096).to_bytes(4,'little');header[16:20]=(1).to_bytes(4,'little')
    header[20:24]=(1).to_bytes(4,'little')
-   chunk=(0xCAC1).to_bytes(2,'little')+b'\\x00\\x00'+(1).to_bytes(4,'little')+(12+4096).to_bytes(4,'little')
-   src.write_bytes(header+chunk+b'\\x00'*4096)
+   chunk=(0xCAC1).to_bytes(2,'little')+b'\x00\x00'+(1).to_bytes(4,'little')+(12+4096).to_bytes(4,'little')
+   src.write_bytes(header+chunk+b'\x00'*4096)
    def fake_run(command,**kwargs):
     pathlib.Path(command[-1]).write_bytes(b'X'*4095)
     return type('R',(),{'returncode':0})()
