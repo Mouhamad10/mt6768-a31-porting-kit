@@ -31,6 +31,8 @@ report = {
 }
 if not TARGET_PROFILE:
     report["warnings"].append("Target device profile unavailable; partition layout conclusions are limited.")
+elif not TARGET_PROFILE.get("capacity_verified", False):
+    report["warnings"].append("Exact target system logical-partition capacity is not verified; output flash-fit must be checked separately.")
 
 def record(stage, status, details):
     report["stages"].append({"stage": stage, "status": status, "details": details})
