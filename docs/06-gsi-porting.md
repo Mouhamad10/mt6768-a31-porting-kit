@@ -46,7 +46,7 @@ Binary offsets in the historical records do not include complete donor/target SH
 
 ## A31 EROFS kernel evidence
 
-The checked-in SM-A315F kernel source branch `Mouhamad10/SM-A315F:A315FXXS5DXB1` was inspected directly. Its `a31_defconfig` enables `CONFIG_EROFS_FS=y`, `CONFIG_EROFS_FS_ZIP=y` and `CONFIG_EROFS_FS_XATTR=y`. The corresponding `fs/erofs/` implementation contains both the legacy VLE compressed-inode layout and the flat-compression inode layout, and its decompressor uses LZ4. The EROFS security-label Kconfig option defaults to enabled when xattrs are enabled.
+The checked-in SM-A315F kernel source branch `Mouhamad10/SM-A315F:A315FXXS5DXB1` at commit `7094c6dc05cfe30576d0f01bf0109bcc1c369ed5` was inspected directly. Its `a31_defconfig` enables `CONFIG_EROFS_FS=y`, `CONFIG_EROFS_FS_ZIP=y` and `CONFIG_EROFS_FS_XATTR=y`. The corresponding `fs/erofs/` implementation contains both the legacy VLE compressed-inode layout and the flat-compression inode layout, and its decompressor uses LZ4. The EROFS security-label Kconfig option defaults to enabled when xattrs are enabled.
 
 This statically supports generating EROFS images with LZ4 or LZ4HC encoding for this kernel source. LZ4HC is an encoder-side compression-level choice; the kernel decodes the resulting LZ4 stream with its LZ4 decompressor. It does **not** establish that a particular built kernel binary has those options, nor does it replace a mount test using the exact kernel Image and generated image. The target profile therefore records the source/config evidence separately from runtime validation, which remains NOT TESTED.
 
