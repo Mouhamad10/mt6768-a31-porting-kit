@@ -5,12 +5,10 @@ This tool never copies or modifies files. It inventories collisions, metadata,
 symlinks, VINTF and file_contexts evidence so a later merge can be reviewed.
 """
 import argparse
-import hashlib
 import json
 import os
 import pathlib
 import posixpath
-import stat
 import sys
 import xml.etree.ElementTree as ET
 
@@ -148,21 +146,6 @@ def build_plan(source_tree, target_system_tree, profile_data, model="SM-A315F"):
         and prefix_item.get("type") == "symlink"
         and prefix_item.get("target") == "/system_ext"
     )
-    if prefix_item and prefix_item.get("type") != "directory":
-        action = "replace_compat_symlink_review" if compat_symlink else "conflict"
-        reason = (
-            "recognized AOSP /system/system_ext -> /system_ext compatibility symlink; "
-            "replacement with a directory requires explicit manual approval"
-            if compat_symlink else
-            f"target merge prefix exists as {prefix_item.get('type')}, not a directory"
-        )
-        plan_entries.append({
-            "source": ".", "target": prefix,
-            "action": action,
-            "reason": reason,
-        })
-        counts[action] += 1
-
     for relative, source_item in source_items.items():
         target_relative = prefix if relative == "." else f"{prefix}/{relative}"
         if relative == ".":
@@ -170,6 +153,12 @@ def build_plan(source_tree, target_system_tree, profile_data, model="SM-A315F"):
             if target_item is None:
                 action = "create_directory_candidate"
                 reason = "target system_ext directory is absent"
+            elif target_item.get("type") == "symlink" and compat_symlink:
+                action = "replace_compat_symlink_review"
+                reason = (
+                    "recognized AOSP /system/system_ext -> /system_ext compatibility symlink; "
+                    "replacement with a directory requires explicit manual approval"
+                )
             elif target_item.get("type") != "directory":
                 action = "conflict"
                 reason = f"target prefix is {target_item.get('type')}, not a directory"
