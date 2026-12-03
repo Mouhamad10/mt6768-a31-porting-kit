@@ -96,7 +96,10 @@ def _metadata(lpdump, image, slot, timeout):
         if (not isinstance(name, str) or len(name.encode("utf-8")) > 36
                 or not SAFE_PARTITION.fullmatch(name)):
             raise RuntimeError(f"LP metadata contains an unsafe partition name: {name!r}")
-        if entry.get("is_dynamic", True) is not True:
+        # lpdump's protobuf JSON uses lowerCamelCase (isDynamic/groupName);
+        # accept snake_case too for fixture/older-wrapper interoperability.
+        is_dynamic = entry.get("isDynamic", entry.get("is_dynamic", True))
+        if is_dynamic is not True:
             raise RuntimeError(f"LP metadata entry is not marked dynamic: {name}")
         if isinstance(size, bool):
             raise RuntimeError(f"LP metadata has an invalid size for {name}")
@@ -110,8 +113,8 @@ def _metadata(lpdump, image, slot, timeout):
             raise RuntimeError(f"LP metadata contains duplicate partition name: {name}")
         partitions[name] = {
             "name": name, "size_bytes": size,
-            "group_name": entry.get("group_name"),
-            "is_dynamic": entry.get("is_dynamic", True),
+            "group_name": entry.get("groupName", entry.get("group_name")),
+            "is_dynamic": is_dynamic,
         }
     return data, partitions
 
@@ -150,6 +153,14 @@ def extract_super(super_image, destination, slot=0, partitions=None,
     source_stat = source.stat()
     source_sha_before = sha256(source)
     dest.parent.mkdir(parents=True, exist_ok=True)
+    # Sparse expansion happens before LP metadata can be read, so enforce its
+    # peak temporary-space requirement before invoking simg2img.
+    if sparse_size is not None:
+        free_before_unsparse = shutil.disk_usage(dest.parent).free
+        if free_before_unsparse < sparse_size:
+            raise RuntimeError(
+                f"insufficient free space to unsparse super image: need {sparse_size} bytes, have {free_before_unsparse}"
+            )
     stage = pathlib.Path(tempfile.mkdtemp(prefix=".super-extract-", dir=str(dest.parent)))
     raw_dir = stage / "raw"
     images_dir = stage / "images"
