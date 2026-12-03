@@ -24,6 +24,8 @@ def choose(names, requested=None):
  if requested is not None:
   if not safe_name(requested):
    raise ValueError('requested archive member path is unsafe')
+  if pathlib.PurePosixPath(requested).name.lower() not in IMAGE_NAMES:
+   raise ValueError('requested archive member is not a recognized system image name')
   matches=[name for name in safe if name==requested]
   if len(matches)!=1:
    raise ValueError('requested archive member is missing or duplicated')
