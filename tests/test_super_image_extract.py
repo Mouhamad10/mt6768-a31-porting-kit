@@ -26,9 +26,11 @@ class SuperImageExtractTests(unittest.TestCase):
                 {"name": "product", "group_name": "main", "size": "4096", "is_dynamic": True},
             ]
         }
-        self.env = os.environ.copy()
-        self.env["LP_FIXTURE"] = json.dumps(self.metadata)
-        self.env["LP_CALL_LOG"] = str(self.root / "calls.jsonl")
+        self.env_patcher = patch.dict(os.environ, {
+            "LP_FIXTURE": json.dumps(self.metadata),
+            "LP_CALL_LOG": str(self.root / "calls.jsonl"),
+        })
+        self.env_patcher.start()
         self.lpdump = self._tool("lpdump", """#!/usr/bin/env python3
 import json, os, sys
 with open(os.environ['LP_CALL_LOG'], 'a') as f: f.write(json.dumps(['lpdump'] + sys.argv[1:]) + '\\n')
@@ -51,6 +53,7 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
 """)
 
     def tearDown(self):
+        self.env_patcher.stop()
         self.temp.cleanup()
 
     def _tool(self, name, body):
