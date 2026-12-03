@@ -93,7 +93,7 @@ class ExtractTests(unittest.TestCase):
    def fake_run(command,**kwargs):
     pathlib.Path(command[-1]).write_bytes(b'X'*4095)
     return type('R',(),{'returncode':0})()
-   with patch('tools.gsi_extract.shutil.which',return_value='/fake/simg2img'),patch('tools.gsi_extract.subprocess.run',side_effect=fake_run):
+   with patch('tools.gsi_extract.shutil.which',side_effect=lambda name:'/fake/simg2img' if name=='simg2img' else None),patch('tools.gsi_extract.subprocess.run',side_effect=fake_run):
     with self.assertRaisesRegex(ValueError,'does not match sparse header geometry'):
      normalize(src,root/'out',8192)
    self.assertFalse((root/'out'/'system.img').exists())
