@@ -35,7 +35,7 @@ A passing image-build workflow proves that the selected image could be normalize
 | F2FS or unknown filesystem | Intake diagnostic only; no supported editable/rebuild path yet |
 | Full Odin firmware / boot-vendor-odm package | Not a system-only GSI; requires a separate firmware workflow |
 
-OTA payload extraction uses the upstream payload-dumper-go project at a pinned release and verified SHA-256; provenance is recorded in gsi/external_tools.json. The phrase “any GSI” is the target capability, not a claim about the current adapter coverage. Unsupported inputs should produce a useful inventory/diagnostic rather than being silently guessed or falsely reported as ported.
+OTA payload extraction uses the upstream payload-dumper-go project at a pinned release and verified SHA-256; provenance is recorded in gsi/external_tools.json. For an archive with multiple plausible system images, inspect the member list and pass the exact relative member path with `python3 tools/gsi_extract.py donor.zip normalized --member 'exact/path/system.img'`; omitting `--member` when selection is ambiguous is a hard error. The phrase “any GSI” is the target capability, not a claim about the current adapter coverage. Unsupported inputs should produce a useful inventory/diagnostic rather than being silently guessed or falsely reported as ported.
 
 ## Compatibility analysis and patch knowledge
 
