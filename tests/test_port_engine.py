@@ -10,7 +10,14 @@ class EngineTests(unittest.TestCase):
   subprocess.run(cmd,check=True);return json.loads((p/'r.json').read_text())
  def test_diagnosis_correlation(self):
   with tempfile.TemporaryDirectory() as td:
-   p=pathlib.Path(td);d=self.run_engine(p,self.log(p));self.assertIn('netbpf-load-fail',d['matched_signature_ids']);self.assertIn('bpfloader-reboot',d['matched_signature_ids']);self.assertTrue(d['correlations'])
+   p=pathlib.Path(td);d=self.run_engine(p,self.log(p));self.assertIn('netbpf-load-fail',d['matched_signature_ids']);self.assertIn('bpfloader-reboot',d['matched_signature_ids']);self.assertTrue(d['correlations']);self.assertTrue(d["patch_knowledge"]["matched_candidates"]);self.assertTrue(all(not x["auto_apply"] for x in d["patch_knowledge"]["matched_candidates"]))
+ def test_unrelated_log_has_no_patch_knowledge_candidates(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=pathlib.Path(td);log=p/'unrelated.log';log.write_text('ordinary boot completed\\n')
+   d=self.run_engine(p,log)
+   self.assertEqual([],d['patch_knowledge']['matched_candidates'])
+   self.assertEqual('review-only; knowledge-base entries never become patch operations',d['patch_knowledge']['policy'])
+
  def test_proposal_apply_and_rollback(self):
   with tempfile.TemporaryDirectory() as td:
    p=pathlib.Path(td);tree=p/'tree';tree.mkdir();f=tree/'build.prop';f.write_text('ro.demo=old\n');rec=p/'rec.json'
