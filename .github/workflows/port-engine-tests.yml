@@ -45,7 +45,7 @@ jobs:
           python3 - "$TMP/source" <<'PY'
           import os,pathlib,sys
           root=pathlib.Path(sys.argv[1])
-          (root/"build.prop").write_text("ro.sf.lcd_density=420\\n")
+          (root/"build.prop").write_text("ro.sf.lcd_density=420\n")
           (root/"sub"/"payload.bin").write_bytes((b"A31-EROFS-LZ4-ROUNDTRIP-"*32768))
           os.symlink("../build.prop",root/"sub"/"build-link")
           PY
