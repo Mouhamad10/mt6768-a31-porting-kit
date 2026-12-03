@@ -6,7 +6,7 @@ class PipelineTests(unittest.TestCase):
    root=pathlib.Path(d);src=root/'input.bin';src.write_bytes(b'unknown payload')
    out=root/'report'
    r=run_pipeline(src,out,1024)
-   self.assertEqual(r['schema'],'a31-gsi-pipeline-report-v3')
+   self.assertEqual(r['schema'],'a31-gsi-pipeline-report-v4')
    self.assertEqual(r['normalization']['filesystem_hint'],'unknown')
    self.assertEqual(r['readiness']['compatibility_assessment'],'insufficient_evidence')
    self.assertEqual(r['readiness']['boot_test'],'not_performed')
@@ -28,6 +28,37 @@ class PipelineTests(unittest.TestCase):
    root=pathlib.Path(d);src=root/'payload';src.write_bytes(b'x')
    tree=root/'tree';tree.mkdir();out=root/'out'
    with self.assertRaises(ValueError):run_pipeline(src,out,100,tree,True)
+ def test_dynamic_super_routes_selected_system_partition_into_pipeline(self):
+  import json,os
+  from unittest.mock import patch
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);src=root/'super.img';b=bytearray(8192);b[4096:4100]=bytes.fromhex('67446c61');src.write_bytes(b)
+   bindir=root/'bin';bindir.mkdir()
+   metadata={'partitions':[{'name':'system','group_name':'main','size':'8192','is_dynamic':True},{'name':'vendor','group_name':'main','size':'4096','is_dynamic':True}]}
+   (bindir/'lpdump').write_text("#!/usr/bin/env python3\\nimport os\\nprint(os.environ['LP_FIXTURE'])\\n")
+   (bindir/'lpunpack').write_text("""#!/usr/bin/env python3
+import json,os,pathlib,sys
+args=sys.argv[1:];out=pathlib.Path(args[-1]);out.mkdir(parents=True,exist_ok=True)
+meta=json.loads(os.environ['LP_FIXTURE'])
+for name in [x.split('=',1)[1] for x in args if x.startswith('--partition=')]:
+ item=next(x for x in meta['partitions'] if x['name']==name)
+ data=bytearray(int(item['size']));data[1080:1082]=bytes.fromhex('53ef')
+ (out/(name+'.img')).write_bytes(data)
+""")
+   for tool in ('lpdump','lpunpack'):(bindir/tool).chmod(0o755)
+   env={'PATH':str(bindir)+os.pathsep+os.environ['PATH'],'LP_FIXTURE':json.dumps(metadata)}
+   out=root/'out'
+   with patch.dict(os.environ,env):
+    report=run_pipeline(src,out,16*1024**3,super_image=True,lp_slot=0,lp_partition='system')
+   self.assertEqual(report['input_container'],'android_dynamic_super')
+   self.assertEqual(report['super_extraction']['status'],'PASS')
+   self.assertEqual(report['normalization']['status'],'BYPASSED')
+   self.assertFalse(report['readiness']['input_normalized'])
+   self.assertTrue(report['readiness']['system_partition_extracted'])
+   self.assertEqual(report['filesystem_inspection']['filesystem'],'ext4')
+   self.assertTrue((out/'super-partitions'/'system.img').is_file())
+   self.assertFalse((out/'super-partitions'/'vendor.img').exists())
+
  def test_overlap_rejected(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);src=root/'source';src.write_bytes(b'x')
