@@ -120,7 +120,7 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
 
     def test_missing_partition_fails_without_publishing_output(self):
         dest = self.root / "missing"
-        with self.assertRaisesRegex(ValueError, "absent from selected LP metadata"):
+        with self.assertRaisesRegex(ValueError, "absent from selected metadata slot"):
             self._extract(dest, partitions=["system_ext"])
         self.assertFalse(dest.exists())
 
