@@ -72,13 +72,16 @@ def archive_member(src,dst,limit=MAX_BYTES,member=None):
    matches=[r for r in files if r.get('Path')==name]
    if len(matches)!=1:raise ValueError('ambiguous or duplicate 7z member')
    if int(matches[0]['Size'])>limit:raise ValueError('archive member exceeds size limit')
-   p=subprocess.Popen(['7z','x','-so',str(src),name],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
-   try:
-    with p.stdout as stream:copy_stream_bounded(stream,dst,limit)
-    rc=p.wait()
-    if rc:raise RuntimeError('7z extraction failed: '+str(rc))
-   except Exception:
-    p.kill();p.wait();pathlib.Path(dst).unlink(missing_ok=True);raise
+   with tempfile.TemporaryFile() as error_log:
+    p=subprocess.Popen(['7z','x','-so',str(src),name],stdout=subprocess.PIPE,stderr=error_log)
+    try:
+     with p.stdout as stream:copy_stream_bounded(stream,dst,limit)
+     rc=p.wait()
+     error_log.seek(0);stderr=error_log.read()
+     if rc:raise RuntimeError('7z extraction failed: '+stderr.decode(errors='replace')[-3000:])
+    except Exception:
+     if p.poll() is None:p.kill()
+     p.wait();pathlib.Path(dst).unlink(missing_ok=True);raise
    return name
  raise ValueError('unsupported archive')
 def run_bounded(cmd,dst,limit=MAX_BYTES):
