@@ -15,8 +15,20 @@ def fs_type(p):
  if magic==bytes.fromhex('1020f5f2'):return 'f2fs'
  return 'unknown'
 
-def choose(names):
- candidates=[n for n in names if pathlib.PurePosixPath(n).name.lower() in IMAGE_NAMES]
+def choose(names, requested=None):
+ def safe_name(name):
+  if not isinstance(name,str) or not name or name.startswith('/') or '\\\\' in name or '\\x00' in name:
+   return False
+  return all(part not in ('','.','..') for part in name.split('/'))
+ safe=[name for name in names if safe_name(name)]
+ if requested is not None:
+  if not safe_name(requested):
+   raise ValueError('requested archive member path is unsafe')
+  matches=[name for name in safe if name==requested]
+  if len(matches)!=1:
+   raise ValueError('requested archive member is missing or duplicated')
+  return requested
+ candidates=[n for n in safe if pathlib.PurePosixPath(n).name.lower() in IMAGE_NAMES]
  if candidates:return sorted(candidates,key=lambda n:(pathlib.PurePosixPath(n).name.lower()!='system.img',len(n)))[0]
  raise ValueError('archive does not contain a recognized system image')
 select_image=choose
