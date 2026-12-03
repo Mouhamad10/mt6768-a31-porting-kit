@@ -6,7 +6,9 @@ The historical Claude patch records are valuable knowledge, but they primarily i
 
 ## Current workflow
 
-Run **Actions → Port GSI for A31 → Run workflow** and provide a direct URL. For dynamic super input, set the exact `super_partition` name (`system` on non-A/B layouts, `system_a` or `system_b` on A/B layouts) and the LP metadata-copy index separately. The workflow currently performs these operations:
+Run **Actions → Port GSI for A31 → Run workflow** and provide a direct URL. For dynamic super input, set the exact `super_partition` name (`system` on non-A/B layouts, `system_a` or `system_b` on A/B layouts) and the LP metadata-copy index separately. For ZIP/7z/TAR archives containing more than one plausible system image, set the optional `archive_member` input to the exact relative member path. To inspect candidate members first, run `python3 tools/gsi_archive_inventory.py input.zip` (or the corresponding archive path). The selector is not used for OTA payloads or super images.
+
+The workflow currently performs these operations:
 
 1. **Bounded download** — direct URL or GoFile share selection, with a 16 GiB intake limit.
 2. **Safe container normalization** — uses tools/gsi_extract.py rather than extracting an archive wholesale. Supported inputs include raw system images, ZIP/7z/TAR containers with a recognizable system image, XZ/GZIP/LZ4 wrappers and Android sparse images.
