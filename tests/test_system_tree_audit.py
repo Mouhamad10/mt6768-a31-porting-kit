@@ -42,10 +42,10 @@ class AuditTests(unittest.TestCase):
             root = pathlib.Path(tmp) / "tree"
             (root / "system").mkdir(parents=True)
             (root / "product/overlay").mkdir(parents=True)
-            (root / "system/build.prop").write_text("ro.test=one\\nro.repeat=same\\n")
-            (root / "product/build.prop").write_text("ro.test=two\\nro.repeat=same\\n")
+            (root / "system/build.prop").write_text("ro.test=one\nro.repeat=same\n")
+            (root / "product/build.prop").write_text("ro.test=two\nro.repeat=same\n")
             (root / "system/init.rc").write_text(
-                "import /vendor/etc/init/foo.rc\\non property:sys.boot_completed=1\\nservice testd /system/bin/testd\\n"
+                "import /vendor/etc/init/foo.rc\non property:sys.boot_completed=1\nservice testd /system/bin/testd\n"
             )
             (root / "product/overlay/test.apk").write_text("fixture")
             data, _ = self.run_audit(root, tmp)
@@ -65,7 +65,7 @@ class AuditTests(unittest.TestCase):
             root = pathlib.Path(tmp) / "tree"
             (root / "system/lib64").mkdir(parents=True)
             source = pathlib.Path(tmp) / "fixture.c"
-            source.write_text("int fixture(void){return 42;}\\n")
+            source.write_text("int fixture(void){return 42;}\n")
             library = root / "system/lib64/libfixture.so"
             subprocess.run([compiler, "-shared", "-fPIC", str(source), "-Wl,-soname,libfixture.so", "-o", str(library)], check=True)
             data, _ = self.run_audit(root, tmp)
@@ -78,7 +78,7 @@ class AuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp) / "tree"
             (root / "system/lib64").mkdir(parents=True)
-            (root / "system/lib64/broken.so").write_bytes(b"\\x7fELFbroken")
+            (root / "system/lib64/broken.so").write_bytes(b"\x7fELFbroken")
             data, _ = self.run_audit(root, tmp)
             self.assertTrue(any(x["path"].endswith("broken.so") for x in data["errors"]))
 
