@@ -320,7 +320,7 @@ jobs:
           data["target_system_partition_limit_bytes"]=int(sys.argv[2]) if sys.argv[2] else None
           data["partition_capacity_status"]=sys.argv[3]
           data["porting_status"]="image_built_capacity_verified" if sys.argv[3]=="PASS" else "image_built_capacity_not_assessed"
-          p.write_text(json.dumps(data,indent=2)+"\\n")
+          p.write_text(json.dumps(data,indent=2)+"\n")
           PY
           OUTTYPE="$(file -b "$OUT.img")"
           echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $OUTTYPE"
