@@ -43,7 +43,7 @@ def audit_tree(tree, out):
 
 
 def run_pipeline(src, out, limit, system_tree=None, extract_tree=False,
-                 super_image=False, lp_slot=0, lp_partition="system"):
+                 super_image=False, lp_slot=0, lp_partition="system", lp_extra_partitions=None):
     src = pathlib.Path(src).resolve()
     out_arg = pathlib.Path(out)
     if out_arg.is_symlink():
@@ -73,12 +73,17 @@ def run_pipeline(src, out, limit, system_tree=None, extract_tree=False,
     super_report = None
     if super_image:
         super_dir = out / "super-partitions"
+        requested_partitions = [lp_partition] + list(lp_extra_partitions or [])
+        if len(set(requested_partitions)) != len(requested_partitions):
+            raise ValueError("LP partition selectors must be unique")
         command = [
             sys.executable,
             str(pathlib.Path(__file__).with_name("super_image_extract.py")),
             str(src), str(super_dir), "--slot", str(lp_slot),
-            "--partition", lp_partition, "--max-bytes", str(limit),
+            "--max-bytes", str(limit),
         ]
+        for requested_name in requested_partitions:
+            command.extend(["--partition", requested_name])
         result = subprocess.run(command, capture_output=True, text=True)
         if result.returncode:
             raise RuntimeError(
@@ -87,19 +92,38 @@ def run_pipeline(src, out, limit, system_tree=None, extract_tree=False,
         super_report_path = super_dir / "super-extraction-report.json"
         super_report = json.loads(super_report_path.read_text())
         extracted = super_report.get("extracted_partitions")
-        if not isinstance(extracted, list) or len(extracted) != 1:
-            raise RuntimeError("super extraction report must contain exactly one selected partition")
-        extracted_path = extracted[0].get("path")
+        if not isinstance(extracted, list) or len(extracted) != len(requested_partitions):
+            raise RuntimeError("super extraction report does not match the requested partition set")
+        suffix = "_a" if lp_slot == 0 else "_b"
+        selected_by_request = {}
+        for requested_name in requested_partitions:
+            candidates = [requested_name] if requested_name.endswith(("_a", "_b")) else [requested_name, requested_name + suffix]
+            matches = [item for item in extracted if item.get("name") in candidates]
+            if len(matches) != 1:
+                raise RuntimeError(f"cannot uniquely resolve extracted LP partition {requested_name!r}")
+            selected_by_request[requested_name] = matches[0]
+        system_entry = selected_by_request[lp_partition]
+        extracted_path = system_entry.get("path")
         if not isinstance(extracted_path, str) or pathlib.PurePosixPath(extracted_path).name != extracted_path:
             raise RuntimeError("super extraction report contains an unsafe output path")
         normalized = super_dir / extracted_path
         if normalized.is_symlink() or not normalized.is_file():
             raise RuntimeError(f"selected logical partition image is missing or unsafe: {extracted_path}")
+        system_ext_entries = [
+            item for request, item in selected_by_request.items()
+            if request == "system_ext" or item.get("name", "").startswith("system_ext_")
+        ]
+        system_ext_report = {
+            "requested": any(request == "system_ext" or request.startswith("system_ext_") for request in requested_partitions),
+            "extracted_partitions": [item.get("name") for item in system_ext_entries],
+            "merge_status": "NOT_PERFORMED" if system_ext_entries else "NOT_EXTRACTED",
+            "reason": "A31 system_ext placement, file_contexts and VINTF must be reviewed before merging",
+        }
         normalization = {
             "status": "BYPASSED",
-            "reason": "input is a dynamic super container; the selected logical partition was extracted directly",
+            "reason": "input is a dynamic super container; selected logical partitions were extracted directly",
             "requested_partition": lp_partition,
-            "selected_partition": extracted[0].get("name"),
+            "selected_partition": system_entry.get("name"),
             "metadata_slot": lp_slot,
             "image": str(normalized),
         }
@@ -144,11 +168,12 @@ def run_pipeline(src, out, limit, system_tree=None, extract_tree=False,
         tree_source = "user_supplied_tree"
 
     report = {
-        "schema": "a31-gsi-pipeline-report-v4",
+        "schema": "a31-gsi-pipeline-report-v5",
         "input": {"path": str(src), "bytes": src.stat().st_size, "sha256": digest(src)},
         "input_container": "android_dynamic_super" if super_image else "system_image_or_archive",
         "normalization": normalization,
         "super_extraction": super_report,
+        "system_ext": system_ext_report if super_image else {"requested": False, "extracted_partitions": [], "merge_status": "NOT_APPLICABLE"},
         "filesystem_image": str(normalized),
         "filesystem_inspection": inspect,
         "system_tree_audit": tree_summary,
@@ -156,6 +181,8 @@ def run_pipeline(src, out, limit, system_tree=None, extract_tree=False,
         "readiness": {
             "input_normalized": not super_image,
             "system_partition_extracted": super_image,
+            "system_ext_partition_extracted": bool(system_ext_entries) if super_image else False,
+            "system_ext_merge_performed": False,
             "filesystem_metadata_inspected": inspect.get("inspection") not in ("signature_only", None),
             "filesystem_contents_inventory": bool(tree_summary),
             "vendor_and_device_context_supplied": False,
@@ -167,7 +194,7 @@ def run_pipeline(src, out, limit, system_tree=None, extract_tree=False,
         "evidence_gaps": [
             "No A31 vendor/device baseline or VINTF comparison supplied.",
             "No runtime boot, hardware, or service validation performed.",
-        ],
+        ] + (["A separate system_ext image was extracted but deliberately not merged; verify the A31 target mount layout, file_contexts and VINTF first."] if super_image and system_ext_entries else []),
         "safe_next_inputs": [
             "A31 vendor/odm and VINTF/ELF baseline data",
             "Target device build and partition context",
@@ -195,12 +222,14 @@ def main():
     parser.add_argument("--lp-slot", type=int, default=0,
                         help="LP metadata slot (default: 0; not inferred from the device)")
     parser.add_argument("--lp-partition", default="system",
-                        help="Logical partition to inspect from super.img (default: system)")
+                        help="Primary logical partition to inspect from super.img (default: system)")
+    parser.add_argument("--lp-extra-partition", action="append", default=[],
+                        help="Additional logical partition to extract for separate review (repeatable; e.g. system_ext)")
     args = parser.parse_args()
     try:
         report = run_pipeline(
             args.input, args.output, args.max_bytes, args.system_tree,
-            args.extract_tree, args.super_image, args.lp_slot, args.lp_partition,
+            args.extract_tree, args.super_image, args.lp_slot, args.lp_partition, args.lp_extra_partition,
         )
         print(json.dumps(report, indent=2))
     except Exception as exc:
