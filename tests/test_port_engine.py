@@ -10,7 +10,7 @@ class EngineTests(unittest.TestCase):
   subprocess.run(cmd,check=True);return json.loads((p/'r.json').read_text())
  def test_diagnosis_correlation(self):
   with tempfile.TemporaryDirectory() as td:
-   p=pathlib.Path(td);d=self.run_engine(p,self.log(p));self.assertIn('netbpf-load-fail',d['matched_signature_ids']);self.assertIn('bpfloader-reboot',d['matched_signature_ids']);self.assertTrue(d['correlations']);self.assertTrue(d["patch_knowledge"]["matched_candidates"]);self.assertTrue(all(not x["auto_apply"] for x in d["patch_knowledge"]["matched_candidates"]))
+   p=pathlib.Path(td);d=self.run_engine(p,self.log(p));self.assertIn('netbpf-load-fail',d['matched_signature_ids']);self.assertIn('bpfloader-reboot',d['matched_signature_ids']);self.assertTrue(d['correlations']);self.assertTrue(d["patch_knowledge"]["matched_candidates"]);self.assertTrue(all(not x["auto_apply"] for x in d["patch_knowledge"]["matched_candidates"]));self.assertGreater(d["patch_knowledge"]["known_failure_count"],0);self.assertGreater(d["patch_knowledge"]["rom_outcome_count"],0)
  def test_historical_candidates_flag_a315g_to_a315f_variant_mismatch(self):
   with tempfile.TemporaryDirectory() as td:
    p=pathlib.Path(td);d=self.run_engine(p,self.log(p))
