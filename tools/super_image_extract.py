@@ -16,6 +16,7 @@ import tempfile
 
 DEFAULT_MAX_BYTES = 16 * 1024**3
 SPARSE_MAGIC = bytes.fromhex("3aff26ed")
+LP_GEOMETRY_MAGIC = bytes.fromhex("67446c61")
 SAFE_PARTITION = re.compile(r"^[A-Za-z0-9_]+$")
 
 
@@ -46,6 +47,83 @@ def sparse_expanded_size(path, limit):
     if expanded > limit:
         raise ValueError("expanded super image exceeds configured byte limit")
     return expanded
+
+
+
+def _sparse_has_lp_geometry(path):
+    """Check sparse RAW chunks covering LP geometry offsets without unsparsing."""
+    with pathlib.Path(path).open("rb") as stream:
+        header = stream.read(28)
+        if len(header) != 28 or header[:4] != SPARSE_MAGIC:
+            return False
+        major = int.from_bytes(header[4:6], "little")
+        file_header_size = int.from_bytes(header[8:10], "little")
+        chunk_header_size = int.from_bytes(header[10:12], "little")
+        block_size = int.from_bytes(header[12:16], "little")
+        total_blocks = int.from_bytes(header[16:20], "little")
+        total_chunks = int.from_bytes(header[20:24], "little")
+        if (major != 1 or file_header_size < 28 or file_header_size > 4096
+                or chunk_header_size < 12 or chunk_header_size > 256
+                or block_size < 512 or block_size % 4
+                or total_blocks <= 0 or total_chunks <= 0 or total_chunks > 1_000_000):
+            return False
+        stream.seek(file_header_size)
+        logical_offset = 0
+        found = False
+        for _ in range(total_chunks):
+            chunk_header = stream.read(chunk_header_size)
+            if len(chunk_header) != chunk_header_size:
+                return False
+            chunk_type = int.from_bytes(chunk_header[0:2], "little")
+            chunk_blocks = int.from_bytes(chunk_header[4:8], "little")
+            total_size = int.from_bytes(chunk_header[8:12], "little")
+            if chunk_type == 0xCAC1:  # RAW
+                payload_size = chunk_blocks * block_size
+            elif chunk_type == 0xCAC2:  # FILL
+                payload_size = 4
+            elif chunk_type == 0xCAC3:  # DONT_CARE
+                payload_size = 0
+            elif chunk_type == 0xCAC4:  # CRC32
+                payload_size = 4
+            else:
+                return False
+            if total_size != chunk_header_size + payload_size:
+                return False
+            data_offset = stream.tell()
+            logical_size = chunk_blocks * block_size
+            if chunk_type == 0xCAC1:
+                for target in (4096, 8192):
+                    if logical_offset <= target and target + 4 <= logical_offset + logical_size:
+                        stream.seek(data_offset + target - logical_offset)
+                        if stream.read(4) == LP_GEOMETRY_MAGIC:
+                            found = True
+                stream.seek(data_offset + payload_size)
+            else:
+                stream.seek(data_offset + payload_size)
+            if chunk_type != 0xCAC4:
+                logical_offset += logical_size
+            if found:
+                return True
+        return found and logical_offset == total_blocks * block_size
+
+
+def detect_super_image(path):
+    """Return True only when raw/sparse LP geometry magic is present."""
+    image = pathlib.Path(path)
+    if not image.is_file():
+        return False
+    with image.open("rb") as stream:
+        if stream.read(4) == SPARSE_MAGIC:
+            try:
+                sparse_expanded_size(image, DEFAULT_MAX_BYTES)
+            except ValueError:
+                return False
+            return _sparse_has_lp_geometry(image)
+        for offset in (4096, 8192):
+            stream.seek(offset)
+            if stream.read(4) == LP_GEOMETRY_MAGIC:
+                return True
+    return False
 
 
 def _tool(value, name):
@@ -293,7 +371,8 @@ def extract_super(super_image, destination, slot=0, partitions=None,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("super_image")
-    parser.add_argument("destination")
+    parser.add_argument("destination", nargs="?")
+    parser.add_argument("--detect", action="store_true", help="identify raw or Android-sparse dynamic super images without extracting")
     parser.add_argument("--slot", type=int, default=0)
     parser.add_argument("--partition", action="append", dest="partitions",
                         help="extract only this logical partition (repeatable; default: all)")
@@ -303,14 +382,27 @@ def main():
     parser.add_argument("--lpunpack")
     parser.add_argument("--simg2img")
     args = parser.parse_args()
-    report = extract_super(
-        args.super_image, args.destination, slot=args.slot,
-        partitions=args.partitions, max_bytes=args.max_bytes,
-        timeout=args.timeout, lpdump_path=args.lpdump,
-        lpunpack_path=args.lpunpack, simg2img_path=args.simg2img,
-    )
+    if args.detect:
+        if detect_super_image(args.super_image):
+            print("android_dynamic_super")
+            return 0
+        print("not_super")
+        return 1
+    if not args.destination:
+        parser.error("destination is required unless --detect is used")
+    try:
+        report = extract_super(
+            args.super_image, args.destination, slot=args.slot,
+            partitions=args.partitions, max_bytes=args.max_bytes,
+            timeout=args.timeout, lpdump_path=args.lpdump,
+            lpunpack_path=args.lpunpack, simg2img_path=args.simg2img,
+        )
+    except Exception as exc:
+        print("ERROR: " + str(exc), file=sys.stderr)
+        return 2
     print(json.dumps(report, indent=2))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
