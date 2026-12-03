@@ -178,19 +178,52 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
         profile = profiles[device]
         if profile.get("system_ext_layout") != "merged_under_system":
             raise ValueError("target profile does not declare system_ext merged under system")
+        if "system_ext" in profile.get("logical_partitions", []):
+            raise ValueError("target profile declares a separate system_ext partition")
+        merge_config = profile.get("system_ext_merge")
+        if not isinstance(merge_config, dict):
+            raise ValueError("target profile has no system_ext merge placement evidence")
+        if merge_config.get("automatic_merge_allowed") is not False:
+            raise ValueError("target profile must keep automatic system_ext merge disabled")
+        if merge_config.get("target_relative_prefix") != prefix.as_posix():
+            raise ValueError("target-prefix does not match the target profile's verified system_ext prefix")
 
+    prefix_path = system / prefix
+    compat_prefix_symlink = prefix_path.is_symlink() and os.readlink(prefix_path) == "/system_ext"
     source_entries = list(_walk(system_ext))
     destination_entries = {}
     plan, conflicts, metadata_review, incomplete = [], [], [], []
     for source in source_entries:
         rel = source["path"]
+        destination_rel = (prefix / pathlib.PurePosixPath(rel)).as_posix()
+        if compat_prefix_symlink:
+            action = "replace_compat_symlink_review" if rel == "." else "copy_new_after_manual_symlink_replacement"
+            plan.append({
+                "source": rel, "destination": destination_rel, "action": action,
+                "reason": "AOSP /system/system_ext -> /system_ext compatibility symlink must be replaced manually before any copy",
+            })
+            continue
         try:
             dest_path = _safe_destination(system, prefix, rel)
         except ValueError as exc:
             conflicts.append({"path": rel, "reason": str(exc)})
             continue
+        if source["type"] == "special":
+            conflicts.append({"path": rel, "reason": "special files are not eligible for automatic merge"})
+            continue
+        if source["type"] == "symlink":
+            target = source.get("target", "")
+            escapes = target.startswith("/") or pathlib.PurePosixPath(
+                os.path.normpath(os.path.join(os.path.dirname(rel), target))
+            ).is_absolute() or os.path.normpath(os.path.join(os.path.dirname(rel), target)).startswith("../")
+            plan.append({
+                "source": rel, "destination": destination_rel,
+                "action": "symlink_review",
+                "symlink_target": target, "escapes_source": escapes,
+            })
+            continue
         if not dest_path.exists() and not dest_path.is_symlink():
-            plan.append({"source": rel, "destination": (prefix / pathlib.PurePosixPath(rel)).as_posix(),
+            plan.append({"source": rel, "destination": destination_rel,
                          "action": "copy_new"})
             continue
         try:
