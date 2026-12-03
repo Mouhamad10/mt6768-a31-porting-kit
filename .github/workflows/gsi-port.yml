@@ -143,7 +143,7 @@ jobs:
           with src.open("rb") as stream:
               for chunk in iter(lambda:stream.read(1024*1024),b""): digest.update(chunk)
           report={"status":"unsupported_or_ambiguous_container","source_sha256":digest.hexdigest(),"error":error[-6000:],"filesystem":"not_assessed","porting":"not_attempted"}
-          pathlib.Path("intake-status.json").write_text(json.dumps(report,indent=2)+"\\n")
+          pathlib.Path("intake-status.json").write_text(json.dumps(report,indent=2)+"\n")
           PY
             echo "processable=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -155,7 +155,7 @@ jobs:
           import json,pathlib,sys
           p=pathlib.Path("intake-status.json")
           report={"status":"payload_normalized_but_filesystem_unsupported","filesystem":sys.argv[1],"porting":"not_attempted","reason":"Only validated ext4 and EROFS trees are currently editable/rebuildable."}
-          p.write_text(json.dumps(report,indent=2)+"\\n")
+          p.write_text(json.dumps(report,indent=2)+"\n")
           PY
             echo "::warning::Payload retained for diagnostics; unsupported filesystem: $FS"
             echo "processable=false" >> "$GITHUB_OUTPUT"
@@ -166,14 +166,14 @@ jobs:
           import json,pathlib
           p=pathlib.Path("normalized/extract-report.json")
           r=json.loads(p.read_text());r["output"]="system.raw"
-          p.write_text(json.dumps(r,indent=2)+"\\n")
+          p.write_text(json.dumps(r,indent=2)+"\n")
           PY
           echo "normalized: $(du -h system.raw | cut -f1)  type: $(file -b system.raw)"
           echo "processable=true" >> "$GITHUB_OUTPUT"
           python3 - <<'PY'
           import json,pathlib
           r=json.load(open("normalized/extract-report.json"))
-          pathlib.Path("intake-status.json").write_text(json.dumps({"status":"processable","filesystem":r["filesystem_hint"],"selected_member":r.get("selected_member"),"transformations":r.get("transformations",[]),"source_sha256":r["source_sha256"],"normalized_sha256":r["output_sha256"],"porting":"ready_for_a31_recipe"},indent=2)+"\\n")
+          pathlib.Path("intake-status.json").write_text(json.dumps({"status":"processable","filesystem":r["filesystem_hint"],"selected_member":r.get("selected_member"),"transformations":r.get("transformations",[]),"source_sha256":r["source_sha256"],"normalized_sha256":r["output_sha256"],"porting":"ready_for_a31_recipe"},indent=2)+"\n")
           PY
 
       - name: Apply A31 system recipe
