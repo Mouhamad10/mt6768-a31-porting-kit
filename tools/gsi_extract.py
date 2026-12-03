@@ -85,7 +85,7 @@ def run_bounded(cmd,dst,limit=MAX_BYTES):
  with tempfile.TemporaryFile() as error_log:
   p=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=error_log)
   try:
-   with open(dst,'wb') as out:
+   with p.stdout, open(dst,'wb') as out:
     total=0
     while True:
      b=p.stdout.read(1024*1024)
