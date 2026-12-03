@@ -293,7 +293,7 @@ jobs:
             fi
             SYSTEM_SOURCE="payload-extracted/system.img"
           fi
-          if ! python3 ../kit/tools/gsi_extract.py "$SYSTEM_SOURCE" normalized --max-bytes 8589934592 2>normalize-error.txt; then
+          if ! python3 ../kit/tools/gsi_extract.py "$SYSTEM_SOURCE" normalized --max-bytes 17179869184 2>normalize-error.txt; then
             python3 - <<'PY'
           import hashlib,json,pathlib
           src=pathlib.Path("gsi.src");h=hashlib.sha256()
