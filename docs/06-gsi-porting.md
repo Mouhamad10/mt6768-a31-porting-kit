@@ -47,7 +47,7 @@ Binary offsets in the historical records do not include complete donor/target SH
 ## Target facts that must not be guessed
 
 1. **Model variant:** the repository target is SM-A315F, while the historical patch records name SM-A315G. Shared MT6768 hardware is not proof of identical vendor artifacts.
-2. **System partition capacity:** the records contain two different values, 5,995,782,144 and 5,988,556,800 bytes. The actual target size must come from the selected model/firmware's LP metadata or device block map. The workflow does not yet certify partition-capacity fit.
+2. **System partition capacity:** the records contain two different values, 5,995,782,144 and 5,988,556,800 bytes. The actual target size must come from the selected model/firmware's LP metadata or device block map. The workflow accepts this exact value as system_partition_limit_bytes and rejects output larger than it; if omitted, the report marks capacity NOT_ASSESSED.
 3. **Android API ceiling:** an earlier summary calls API 36.0 the ceiling, while the later ColorOS 17 / SDK 37 record documents boot-to-UI after extensive ROM-specific changes. There is no universal API ceiling; compatibility is per build and subsystem.
 4. **system_ext:** the documented A31 target layout merges system_ext content beneath system. Do not assume a separate system_ext logical partition is required.
 5. **Vendor scope:** audio, RIL, sensors, camera HAL, VINTF and other vendor-side fixes cannot be solved by editing a system-only GSI. They require the target vendor/ODM/boot evidence and, where necessary, a separate vendor or firmware workflow.
@@ -58,7 +58,7 @@ Binary offsets in the historical records do not include complete donor/target SH
 - Applying incremental OTA payloads that require base images.
 - Parsing dynamic-partition metadata from super.img, selecting the target system partition and reconciling system_ext placement.
 - Resolving ambiguous archive members through a user-selectable member list.
-- A device/firmware-specific profile with verified model, partition capacity, super layout, vendor API, VNDK and SELinux mapping.
+- A fully verified device/firmware profile with exact partition capacity, super layout, vendor API, VNDK and SELinux mapping.
 - Turning static BPF, ELF, VINTF, linker, APEX, SELinux, init and DEX findings into validated patch plans.
 - Syntax-aware and ABI-aware application/rollback for binary, DEX, SELinux and VINTF edits.
 - Runtime validation on an actual SM-A315F. GitHub Actions cannot establish boot success.
