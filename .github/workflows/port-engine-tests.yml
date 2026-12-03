@@ -54,11 +54,13 @@ jobs:
           TMP="$(mktemp -d)"
           trap 'sudo rm -rf "$TMP"' EXIT
           docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$GITHUB_WORKSPACE/tools:/tools:ro" -v "$TMP:/tmp/a31-super" -w /tmp/a31-super alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf sh -ec '
-            apk add --no-cache android-tools-lpdump=35.0.2-r21 android-tools-lpunpack=35.0.2-r21 android-tools-lpmake=35.0.2-r21 android-tools-simg2img=35.0.2-r21 python3
-            printf "A31-SUPER-SLOT-A-TEST" > /tmp/a31-super/system_a.img
-            printf "A31-SUPER-SLOT-B-TEST" > /tmp/a31-super/system_b.img
-            truncate -s 4096 /tmp/a31-super/system_a.img
-            truncate -s 4096 /tmp/a31-super/system_b.img
+            apk add --no-cache android-tools-lpdump=35.0.2-r21 android-tools-lpunpack=35.0.2-r21 android-tools-lpmake=35.0.2-r21 android-tools-img2simg=35.0.2-r21 android-tools-simg2img=35.0.2-r21 python3
+            printf "A31-SUPER-SLOT-A-TEST" > /tmp/a31-super/system_a.raw.img
+            printf "A31-SUPER-SLOT-B-TEST" > /tmp/a31-super/system_b.raw.img
+            truncate -s 4096 /tmp/a31-super/system_a.raw.img
+            truncate -s 4096 /tmp/a31-super/system_b.raw.img
+            img2simg /tmp/a31-super/system_a.raw.img /tmp/a31-super/system_a.img
+            img2simg /tmp/a31-super/system_b.raw.img /tmp/a31-super/system_b.img
             lpmake --metadata-size=65536 --metadata-slots=2 --device-size=16777216 --alignment=4096 \
               --group=main:8192 \
               --partition=system_a:readonly:4096:main \
@@ -70,8 +72,8 @@ jobs:
             python3 /tools/super_image_extract.py /tmp/a31-super/super.img /tmp/a31-super/out-b --partition system_b --slot 1
             grep -q system_a /tmp/a31-super/out-a/super-extraction-report.json
             grep -q system_b /tmp/a31-super/out-b/super-extraction-report.json
-            cmp /tmp/a31-super/system_a.img /tmp/a31-super/out-a/system_a.img
-            cmp /tmp/a31-super/system_b.img /tmp/a31-super/out-b/system_b.img
+            cmp /tmp/a31-super/system_a.raw.img /tmp/a31-super/out-a/system_a.img
+            cmp /tmp/a31-super/system_b.raw.img /tmp/a31-super/out-b/system_b.img
           '
 
       - name: EROFS LZ4 and LZ4HC build/extract smoke test
