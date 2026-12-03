@@ -2,12 +2,12 @@
 
 tools/system_image_extract.py is a read-only extraction helper for raw ext4 and EROFS images:
 
-- ext4: debugfs -R rdump
+- ext4: root-only read-only loop mount with `ro,noload` (no journal replay), `cp -a`, and root-directory metadata restoration
 - EROFS: root-only read-only loop mount, `cp -a`, and root-directory metadata restoration
 
 It reads only the filesystem magic offsets when classifying an image; it does not load a multi-gigabyte image into memory merely to inspect its header. Android sparse images and compression wrappers must be normalized first. The destination must be empty.
 
-**Important:** EROFS extraction requires root and host-kernel EROFS support. `cp -a` plus root-directory restoration is intended to preserve metadata, but it is not proof by itself. Capability xattrs and SELinux labels must still pass the separate tree metadata audit before a rebuild is trusted.
+**Important:** both extraction paths require root and host-kernel filesystem support. The ext4 mount uses `noload` to avoid journal replay. `cp -a` plus root-directory restoration is intended to preserve metadata, but it is not proof by itself. Capability xattrs and SELinux labels must still pass the separate tree metadata audit before a rebuild is trusted.
 
 ## Metadata verifier
 
@@ -28,7 +28,7 @@ Example:
 
 A mismatch returns a non-zero exit status. The snapshot includes the root directory itself. The copy-root command transfers root-directory ownership, mode, xattrs and timestamps when copying a mounted image tree. The verifier does not repair descendant metadata, and it intentionally does not compare ctime/atime or inode numbers. It is a filesystem-fidelity check, not Android boot validation.
 
-The main gsi-port.yml workflow uses a read-only EROFS mount plus cp -a, verifies the extracted tree against the source mount, then snapshots the post-recipe tree and compares the rebuilt image after a read-only remount. If metadata differs, the image is not published as a successful build.
+The read-only extraction helper uses mount plus cp -a for both ext4 and EROFS. The main gsi-port.yml workflow separately snapshots the post-recipe tree and compares the rebuilt image after a read-only remount. If metadata differs, the image is not published as a successful build.
 
 
 ## Dynamic super image extraction
