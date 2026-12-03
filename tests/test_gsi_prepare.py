@@ -9,6 +9,7 @@ class PrepareTests(unittest.TestCase):
   self.assertEqual(select_image(['vendor.img','nested/system.raw']),'nested/system.raw')
   self.assertEqual(select_image(['system.erofs','boot.img']),'system.erofs')
   self.assertEqual(select_image(['system.ext4','vendor.img']),'system.ext4')
+  self.assertEqual(select_image(['system.img.zst','vendor.img']),'system.img.zst')
 
  def test_detect_ext4(self):
   with tempfile.TemporaryDirectory() as d:
