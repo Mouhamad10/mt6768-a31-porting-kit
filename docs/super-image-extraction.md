@@ -20,7 +20,7 @@ Detect raw or Android-sparse LP geometry without unsparsing the entire image:
 python3 tools/super_image_extract.py super.img --detect
 ```
 
-The command prints `android_dynamic_super` and exits 0 when LP geometry is found; otherwise it prints `not_super` and exits 1. This is a geometry prefilter, not a substitute for the subsequent `lpdump` metadata validation.
+The command prints `android_dynamic_super` and exits 0 when LP geometry is found; otherwise it prints `not_super` and exits 1. For sparse input it inspects RAW chunks for LP geometry magic without fully unsparsing the image. This is a geometry prefilter, not a substitute for the subsequent `lpdump` metadata validation.
 
 Extract the explicitly named A-side logical partition using metadata copy 0:
 
@@ -53,10 +53,10 @@ Before invoking `lpunpack`, the adapter:
 1. Rejects symlink inputs/outputs, non-regular inputs, invalid slots, and overlapping paths.
 2. Enforces a 16 GiB input/expanded-super limit and a 16 GiB selected-output limit by default.
 3. Validates Android sparse header geometry before invoking `simg2img`, then checks the exact expanded byte count.
-4. Reads LP metadata using `lpdump`, requires a valid partitions array, and rejects unsafe names, duplicate names, invalid sizes, non-sector-aligned sizes, and non-dynamic entries.
+4. Reads LP metadata using `lpdump`'s canonical JSON schema, validates the single backing block device and its declared size against the raw image, requires a valid partitions array/group/dynamic marker, and rejects unsafe names, duplicate names, invalid sizes, non-sector-aligned sizes, and non-dynamic entries.
 5. Uses a private staging directory and only publishes after extraction succeeds.
 6. Checks the exact set of output filenames and each extracted image's size against LP metadata.
-7. Records SHA-256 for the input and every extracted partition image, along with slot, group, and tool paths.
+7. Records SHA-256 for the input and every extracted partition image, along with LP metadata slot, backing block-device geometry, group, and tool paths.
 
 An existing non-empty output directory is never overwritten. A failed extraction removes its staging directory and does not publish partial output. The sparse-to-raw intermediate is deleted before publishing.
 
