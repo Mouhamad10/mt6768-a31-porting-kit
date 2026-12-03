@@ -4,6 +4,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from tools.system_ext_merge_audit import audit
@@ -119,7 +120,7 @@ class SystemExtMergeAuditTests(unittest.TestCase):
         self.assertEqual(os.readlink(self.system / "system_ext"), "/system_ext")
 
     def test_host_without_selinux_lsm_marks_label_audit_incomplete(self):
-        with unittest.mock.patch("tools.system_ext_merge_audit._selinux_lsm_available", return_value=False):
+        with patch("tools.system_ext_merge_audit._selinux_lsm_available", return_value=False):
             report = audit(self.system, self.system_ext, "system_ext")
         self.assertFalse(report["host_selinux_lsm_available"])
         self.assertGreater(report["xattr_audit_incomplete_count"], 0)
