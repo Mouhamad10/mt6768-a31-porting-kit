@@ -25,7 +25,7 @@ class TargetProfileTests(unittest.TestCase):
         self.assertEqual("7094c6dc05cfe30576d0f01bf0109bcc1c369ed5", evidence["commit_sha"])
         self.assertEqual("A315FXXS5DXB1", evidence["branch"])
         self.assertEqual("LZ4", erofs["decompressor"])
-        self.assertFalse(erofs["runtime_mount_test"])
+        self.assertFalse(erofs["a31_kernel_runtime_mount_test"])
         self.assertEqual("source_and_defconfig_only", erofs["evidence_status"])
 
     def test_a315f_capacity_is_not_fabricated(self):
