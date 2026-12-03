@@ -3,11 +3,11 @@
 tools/system_image_extract.py is a read-only extraction helper for raw ext4 and EROFS images:
 
 - ext4: debugfs -R rdump
-- EROFS: fsck.erofs --extract
+- EROFS: root-only read-only loop mount, `cp -a`, and root-directory metadata restoration
 
 It reads only the filesystem magic offsets when classifying an image; it does not load a multi-gigabyte image into memory merely to inspect its header. Android sparse images and compression wrappers must be normalized first. The destination must be empty.
 
-**Important:** the standalone debugfs/fsck.erofs extraction backends are not, by themselves, proof that Android metadata was preserved. In particular, capability xattrs can be lost by extraction/chown ordering. Do not use a tree extracted by this helper for a production rebuild without a separate metadata audit.
+**Important:** EROFS extraction requires root and host-kernel EROFS support. `cp -a` plus root-directory restoration is intended to preserve metadata, but it is not proof by itself. Capability xattrs and SELinux labels must still pass the separate tree metadata audit before a rebuild is trusted.
 
 ## Metadata verifier
 
