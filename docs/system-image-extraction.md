@@ -33,21 +33,14 @@ The main gsi-port.yml workflow uses a read-only EROFS mount plus cp -a, verifies
 
 ## Dynamic super image extraction
 
-`tools/super_image_extract.py` extracts logical partitions from raw or Android-sparse `super.img` using AOSP host utilities. It requires `lpdump` and `lpunpack`; sparse inputs also require `simg2img`. Use tools built from a matching AOSP revision. Example:
+`tools/super_image_extract.py` extracts logical partitions from raw or Android-sparse `super.img` using AOSP host utilities. It requires `lpdump` and `lpunpack`; sparse inputs also require `simg2img`. Use tools built from a matching AOSP revision. First inspect the selected metadata slot to learn the exact partition names:
 
 ```bash
-python3 tools/super_image_extract.py super.img extracted-super --slot 0 --partition system --partition vendor --partition product --partition odm
+lpdump --slot=0 --json super.img
+python3 tools/super_image_extract.py super.img extracted-super --slot 0 --partition system_a --partition vendor_a --partition product_a
 ```
 
-If no `--partition` is specified, all partitions in the selected metadata slot are extracted. Slot defaults to 0 and is recorded in the report; the adapter does not infer the active device slot. It validates LP JSON metadata, applies a total-size limit, checks available disk space, stages output privately, verifies each extracted image's exact metadata-declared size, hashes output files, and only then publishes the output directory. It is read-only with respect to the input image. It does not merge `system_ext`, rebuild `super.img`, flash partitions, or prove device bootability.
+Use the exact names returned by `lpdump` (for example, A/B metadata may contain `system_a`/ `system_b`; non-A/B metadata may use `system`). This adapter does not infer or rewrite slot suffixes. If no `--partition` is specified, all partitions in the selected metadata slot are extracted. Slot defaults to 0 and is recorded in the report; the adapter does not infer the active device slot. It validates LP JSON metadata, rejects multi-block-device layouts, applies a total-size limit, checks available disk space, stages output privately, verifies each extracted image's exact metadata-declared size, hashes output files, and only then publishes the output directory. It is read-only with respect to the input image. It does not merge `system_ext`, rebuild `super.img`, flash partitions, or prove device bootability.
 
 
-## Dynamic super image extraction
 
-`tools/super_image_extract.py` extracts logical partitions from raw or Android-sparse `super.img` using AOSP host utilities. It requires `lpdump` and `lpunpack`; sparse inputs also require `simg2img`. Use tools built from a matching AOSP revision. Example:
-
-```bash
-python3 tools/super_image_extract.py super.img extracted-super --slot 0 --partition system --partition vendor --partition product --partition odm
-```
-
-If no `--partition` is specified, all partitions in the selected metadata slot are extracted. Slot defaults to 0 and is recorded in the report; the adapter does not infer the active device slot. It validates LP JSON metadata, applies a total-size limit, checks available disk space, stages output privately, verifies each extracted image's exact metadata-declared size, hashes output files, and only then publishes the output directory. It is read-only with respect to the input image. It does not merge `system_ext`, rebuild `super.img`, flash partitions, or prove device bootability.
