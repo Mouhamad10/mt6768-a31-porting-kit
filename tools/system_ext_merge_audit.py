@@ -408,19 +408,38 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
         "metadata_review", "symlink_review", "replace_compat_symlink_review",
         "copy_new_after_manual_symlink_replacement",
     }
+    readiness_reasons = []
+    if conflicts:
+        readiness_reasons.append("blocking_path_type_content_or_external_hardlink_conflicts")
+    if metadata_review:
+        readiness_reasons.append("filesystem_metadata_differences")
+    if incomplete:
+        readiness_reasons.append("incomplete_xattr_audit")
+    if duplicate_vintf:
+        readiness_reasons.append("duplicate_vintf_hal_identity")
+    if system_vintf_errors or ext_vintf_errors:
+        readiness_reasons.append("vintf_xml_parse_errors")
+    if any(item.get("action") in review_actions for item in plan):
+        readiness_reasons.append("symlink_or_metadata_relocation_review")
+    if sensitive:
+        readiness_reasons.append("sensitive_subsystem_paths_present")
+    if source_file_contexts or target_file_contexts:
+        readiness_reasons.append("file_contexts_mapping_requires_semantic_validation")
+    if source_hardlink_groups:
+        readiness_reasons.append("internal_hardlink_groups_require_preservation_review")
     if conflicts:
         merge_readiness = "BLOCKED"
-    elif metadata_review or incomplete or duplicate_vintf or system_vintf_errors or ext_vintf_errors or any(
-        item.get("action") in review_actions for item in plan
-    ):
+    elif readiness_reasons:
         merge_readiness = "REVIEW_REQUIRED"
     else:
         merge_readiness = "MANUAL_VALIDATION_REQUIRED"
+    readiness_reasons.append("automatic_merge_apply_is_disabled_until_target_policy_and_runtime_validation")
 
     report = {
         "schema": "a31-system-ext-merge-audit-v1",
         "status": "AUDIT_ONLY_NOT_APPLIED",
         "merge_readiness": merge_readiness,
+        "merge_readiness_reasons": readiness_reasons,
         "target_device": device,
         "target_prefix": prefix.as_posix(),
         "target_profile_layout": profile.get("system_ext_layout") if profile else None,
