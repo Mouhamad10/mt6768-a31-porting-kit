@@ -82,6 +82,22 @@ class SystemExtMergeAuditTests(unittest.TestCase):
         self.assertEqual(report["duplicate_vintf_count"], 1)
         self.assertFalse(report["automatic_apply_allowed"])
 
+    def test_existing_merged_system_ext_vintf_is_included_in_duplicate_scan(self):
+        source = self.system_ext / "etc" / "vintf"
+        target = self.system / "system_ext" / "etc" / "vintf"
+        source.mkdir(parents=True)
+        target.mkdir(parents=True)
+        xml = (
+            '<manifest version="1.0"><hal format="hidl"><name>android.hardware.audio</name>'
+            '<transport>hwbinder</transport><version>7.1</version><interface><name>IDevicesFactory</name>'
+            '<instance>default</instance></interface></hal></manifest>'
+        )
+        (source / "manifest.xml").write_text(xml)
+        (target / "manifest.xml").write_text(xml)
+        report = audit(self.system, self.system_ext, "system_ext")
+        self.assertEqual(report["duplicate_vintf_count"], 1)
+        self.assertTrue(any(item["path"].startswith("system_ext/etc/vintf") for item in report["duplicate_vintf"][0]["system"]))
+
     def test_profile_must_confirm_merged_system_ext_layout(self):
         profile = self.root / "profile.json"
         profile.write_text(json.dumps({"profiles": {"SM-A315F": {"system_ext_layout": "separate_partition"}}}))
