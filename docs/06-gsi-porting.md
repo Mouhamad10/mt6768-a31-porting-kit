@@ -11,7 +11,7 @@ Run **Actions → Port GSI for A31 → Run workflow** and provide a direct URL. 
 The workflow currently performs these operations:
 
 1. **Bounded download** — direct URL or GoFile share selection, with a 16 GiB intake limit.
-2. **Safe container normalization** — uses tools/gsi_extract.py rather than extracting an archive wholesale. Supported inputs include raw system images, ZIP/7z/TAR containers with a recognizable system image, XZ/GZIP/LZ4 wrappers and Android sparse images.
+2. **Safe container normalization** — uses tools/gsi_extract.py rather than extracting an archive wholesale. Supported inputs include raw system images, ZIP/7z/TAR containers with a recognizable system image, XZ/GZIP/LZ4/Zstandard wrappers and Android sparse images.
 3. **Filesystem classification** — ext4 and EROFS are currently editable/rebuildable. An unrecognized or unsupported payload is retained with an intake diagnostic artifact; it is not mislabeled as a successful port.
 4. **Tree preparation** — ext4 is mounted read/write. EROFS is mounted read-only and copied with metadata preservation; the source mount and copied tree are compared before editing.
 5. **A31 compatibility pass** — the current workflow applies the configured display-density value (default 420) and any supplied A31 overlay APKs. The 20-stage compatibility engine produces mostly static inventory and review findings; it does not automatically repair all reported subsystems.
@@ -27,7 +27,7 @@ A passing image-build workflow proves that the selected image could be normalize
 |---|---|
 | Raw ext4/EROFS system image | Supported |
 | ZIP/7z/TAR containing a recognizable system image | Supported, bounded member extraction |
-| XZ/GZIP/LZ4-wrapped system image | Supported |
+| XZ/GZIP/LZ4/Zstandard-wrapped system image | Supported |
 | Android sparse system image | Supported through sparse-to-raw conversion |
 | ZIP/7z with ambiguous or unrecognized member names | Supported with explicit `--member` exact-path selection; if omitted and ambiguous, extraction fails closed |
 | OTA payload.bin or OTA ZIP containing payload.bin | Supported through pinned payload-dumper-go 2.1.0; system/system_a/system_b selection is explicit. If a separate system_ext partition exists, extraction succeeds but the port is gated; a read-only merge audit is available, while applying the merge and compiling/validating file contexts remain manual |
