@@ -34,7 +34,7 @@ class PipelineTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);src=root/'super.img';b=bytearray(8192);b[4096:4100]=bytes.fromhex('67446c61');src.write_bytes(b)
    bindir=root/'bin';bindir.mkdir()
-   metadata={'blockDevices':[{'name':'super','size':'16777216'}],'partitions':[{'name':'system_a','groupName':'main','size':'8192','isDynamic':True},{'name':'system_b','groupName':'main','size':'8192','isDynamic':True},{'name':'vendor_a','groupName':'main','size':'4096','isDynamic':True},{'name':'vendor_b','groupName':'main','size':'4096','isDynamic':True}],{'name':'system_ext_a','groupName':'main','size':'4096','isDynamic':True},{'name':'system_ext_b','groupName':'main','size':'4096','isDynamic':True}]}
+   metadata={'blockDevices':[{'name':'super','size':'16777216'}],'partitions':[{'name':'system_a','groupName':'main','size':'8192','isDynamic':True},{'name':'system_b','groupName':'main','size':'8192','isDynamic':True},{'name':'vendor_a','groupName':'main','size':'4096','isDynamic':True},{'name':'vendor_b','groupName':'main','size':'4096','isDynamic':True},{'name':'system_ext_a','groupName':'main','size':'4096','isDynamic':True},{'name':'system_ext_b','groupName':'main','size':'4096','isDynamic':True}]}
    (bindir/'lpdump').write_text("""#!/usr/bin/env python3
 import os
 print(os.environ['LP_FIXTURE'])
@@ -52,7 +52,7 @@ for name in [x.split('=',1)[1] for x in args if x.startswith('--partition=')]:
    env={'PATH':str(bindir)+os.pathsep+os.environ['PATH'],'LP_FIXTURE':json.dumps(metadata)}
    out=root/'out'
    with patch.dict(os.environ,env):
-    report=run_pipeline(src,out,16*1024**3,super_image=True,lp_slot=1,lp_partition='system',lp_extra_partitions=['system_ext'])
+    report=run_pipeline(src,out,16*1024**3,super_image=True,lp_slot=1,lp_partition='system_b',lp_extra_partitions=['system_ext_b'])
    self.assertEqual(report['input_container'],'android_dynamic_super')
    self.assertEqual(report['super_extraction']['status'],'PASS')
    self.assertEqual(report['normalization']['status'],'BYPASSED')
