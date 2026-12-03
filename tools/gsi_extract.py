@@ -31,6 +31,8 @@ def is_tar_payload(src):
   f.seek(257)
   return f.read(5)==b'ustar'
 def is_7z(src):
+ with pathlib.Path(src).open('rb') as stream:
+  if stream.read(6)!=bytes.fromhex('377abcaf271c'):return False
  if not shutil.which('7z'):return False
  r=subprocess.run(['7z','l','-slt',str(src)],capture_output=True,text=True)
  return r.returncode==0 and 'Type = 7z' in r.stdout
