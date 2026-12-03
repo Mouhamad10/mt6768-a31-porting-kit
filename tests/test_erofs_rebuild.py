@@ -46,6 +46,7 @@ class RebuildTests(unittest.TestCase):
    with patch('tools.erofs_rebuild.shutil.which',side_effect=lambda x:'/fake/'+x if x in ('mkfs.erofs','fsck.erofs') else None),patch('tools.erofs_rebuild.subprocess.run',side_effect=fake_run):
     r=rebuild(tree,out,'lz4hc')
    self.assertIn('-zlz4hc,12',seen[0])
+   self.assertIn('--extract',seen[1])
    self.assertEqual(r['compression'],'lz4hc')
 
  def test_fsck_failure_discards_stage(self):
