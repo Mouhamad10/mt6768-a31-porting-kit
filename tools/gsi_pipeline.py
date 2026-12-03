@@ -71,6 +71,9 @@ def run_pipeline(src, out, limit, system_tree=None, extract_tree=False,
         raise ValueError("LP metadata slot must be an unsigned 32-bit integer")
     if not isinstance(lp_partition, str) or not SAFE_LP_PARTITION.fullmatch(lp_partition):
         raise ValueError("LP partition name must be a safe exact metadata name")
+    system_base_name = lp_partition[:-2] if lp_partition.endswith(("_a", "_b")) else lp_partition
+    if system_base_name != "system":
+        raise ValueError("primary LP partition must be system, system_a, or system_b; use --lp-extra-partition for other partitions")
     if lp_extra_partitions is None:
         extra_partitions = []
     elif isinstance(lp_extra_partitions, (list, tuple)):
