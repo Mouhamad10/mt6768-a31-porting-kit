@@ -17,7 +17,7 @@ def fs_type(p):
 
 def choose(names, requested=None):
  def safe_name(name):
-  if not isinstance(name,str) or not name or name.startswith('/') or '\\\\' in name or '\\x00' in name:
+  if not isinstance(name,str) or not name or name.startswith('/') or '\\' in name or '\x00' in name or any(ord(ch)<32 or ord(ch)==127 for ch in name):
    return False
   return all(part not in ('','.','..') for part in name.split('/'))
  safe=[name for name in names if safe_name(name)]
