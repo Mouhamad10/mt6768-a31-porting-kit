@@ -99,7 +99,7 @@ jobs:
             python3 - "$ARCHIVE_MEMBER" <<'PY'
           import sys
           value=sys.argv[1]
-          if value.startswith("/") or "\\" in value or "\x00" in value or any(part in ("", ".", "..") for part in value.split("/")):
+          if value.startswith("/") or "\\" in value or any(ord(ch) < 32 or ord(ch) == 127 for ch in value) or any(part in ("", ".", "..") for part in value.split("/")):
               raise SystemExit("archive_member must be a safe relative archive path")
           PY
           fi
