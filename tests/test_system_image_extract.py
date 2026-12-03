@@ -1,7 +1,7 @@
 import pathlib,subprocess,tempfile,unittest,sys
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
-from tools.system_image_extract import detect, extract_erofs
+from tools.system_image_extract import detect, extract_erofs, extract_ext4
 ROOT=pathlib.Path(__file__).resolve().parents[1];TOOL=ROOT/'tools/system_image_extract.py'
 class ExtractGuard(unittest.TestCase):
  def test_detect_reads_only_magic_offsets(self):
@@ -28,6 +28,26 @@ class ExtractGuard(unittest.TestCase):
     extract_erofs(image,destination)
    self.assertIn('mount',calls[0][0])
    self.assertEqual(calls[0][1:5],['-t','erofs','-o','loop,ro'])
+   self.assertIn('cp',calls[1][0])
+   self.assertIn('umount',calls[2][0])
+   copy_root.assert_called_once()
+
+
+ def test_ext4_extraction_uses_read_only_no_journal_mount(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td);image=root/'system.ext4';image.write_bytes(b'fake')
+   destination=root/'tree';destination.mkdir()
+   calls=[]
+   def fake_run(command,**kwargs):
+    calls.append(command)
+    return type('Result',(),{'returncode':0,'stdout':'','stderr':''})()
+   with patch('tools.system_image_extract.os.geteuid',return_value=0), \
+        patch('tools.system_image_extract.shutil.which',side_effect=lambda name:'/fake/'+name), \
+        patch('tools.system_image_extract.subprocess.run',side_effect=fake_run), \
+        patch('tools.system_image_extract.copy_root_metadata') as copy_root:
+    extract_ext4(image,destination)
+   self.assertIn('mount',calls[0][0])
+   self.assertEqual(calls[0][1:5],['-t','ext4','-o','loop,ro,noload'])
    self.assertIn('cp',calls[1][0])
    self.assertIn('umount',calls[2][0])
    copy_root.assert_called_once()
