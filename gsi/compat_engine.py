@@ -287,17 +287,22 @@ def stage16():
     sibling partitions as missing would create false alarms because vendor,
     product, odm and system_ext are not payloads of a system-only image.
     """
-    expected=("system","system_ext","product","vendor","odm")
-    # A super/root tree has a child directory named system. A standalone
-    # system.img tree normally has build.prop at its root instead.
+    # The documented A31 layout has logical system/vendor/product/odm;
+    # system_ext content is merged beneath system, not required as a sibling.
+    expected=("system","vendor","product","odm")
     if (ROOT/"system").is_dir():
         details={}
         for name in expected:
             p=ROOT/name
             details[name]={"present":p.exists(),"build_prop":(str(p/"build.prop") if (p/"build.prop").is_file() else None),"bytes":sum(x.stat().st_size for x in p.rglob("*") if x.is_file()) if p.exists() else 0}
         absent=[k for k,v in details.items() if not v["present"]]
-        record("16-partition-layout","needs-review" if absent else "audit",
-               {"scope":"multi-partition-tree","partitions":details,"missing":absent})
+        separate_system_ext=(ROOT/"system_ext").exists()
+        merged_system_ext=(ROOT/"system"/"system_ext").exists()
+        record("16-partition-layout","needs-review" if absent or separate_system_ext else "audit",
+               {"scope":"multi-partition-tree","partitions":details,"missing":absent,
+                "system_ext":{"target_layout":"merged-under-system","merged_path_present":merged_system_ext,
+                              "separate_partition_present":separate_system_ext,
+                              "note":"A separate system_ext directory is reported for review; it is not a required A31 sibling logical partition."}})
     elif (ROOT/"build.prop").is_file():
         record("16-partition-layout","not-assessable",
                {"scope":"system-image-root",
