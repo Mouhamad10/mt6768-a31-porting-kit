@@ -21,11 +21,11 @@ class SuperImageExtractTests(unittest.TestCase):
         self.super = self.root / "super.img"
         self.super.write_bytes(b"RAW-SUPER" + b"\0" * 8192)
         self.metadata = {
-            "blockDevices": [{"name": "super", "size": "16777216"}],
+            "block_devices": [{"name": "super", "size": "8192", "block_size": "4096"}],
             "partitions": [
-                {"name": "system", "groupName": "main", "size": "8192", "isDynamic": True},
-                {"name": "vendor", "groupName": "main", "size": "4096", "isDynamic": True},
-                {"name": "product", "groupName": "main", "size": "4096", "isDynamic": True},
+                {"name": "system", "group_name": "main", "size": "8192", "is_dynamic": True},
+                {"name": "vendor", "group_name": "main", "size": "4096", "is_dynamic": True},
+                {"name": "product", "group_name": "main", "size": "4096", "is_dynamic": True},
             ]
         }
         self.env_patcher = patch.dict(os.environ, {
@@ -76,6 +76,7 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
         report = self._extract(dest, slot=1, partitions=["system"])
         self.assertEqual(report["status"], "PASS")
         self.assertEqual(report["metadata_slot"], 1)
+        self.assertEqual(report["backing_block_device"]["size_bytes"], 8192)
         self.assertEqual(report["extracted_partitions"][0]["group_name"], "main")
         self.assertEqual([x["name"] for x in report["extracted_partitions"]], ["system"])
         self.assertEqual((dest / "system.img").stat().st_size, 8192)
@@ -88,9 +89,9 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
 
 
     def test_exact_a_b_partition_names_are_independent_of_metadata_slot(self):
-        fixture = json.dumps({"blockDevices": [{"name": "super"}], "partitions": [
-            {"name": "system_a", "groupName": "main", "size": "8192", "isDynamic": True},
-            {"name": "system_b", "groupName": "main", "size": "8192", "isDynamic": True},
+        fixture = json.dumps({"block_devices": [{"name": "super", "size": "8192", "block_size": "4096"}], "partitions": [
+            {"name": "system_a", "group_name": "main", "size": "8192", "is_dynamic": True},
+            {"name": "system_b", "group_name": "main", "size": "8192", "is_dynamic": True},
         ]})
         with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
             # The metadata copy number and the logical partition suffix are
@@ -120,8 +121,8 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
 
     def test_multi_device_super_metadata_is_rejected_before_unpack(self):
         fixture = json.dumps({
-            "blockDevices": [{"name": "super"}, {"name": "super2"}],
-            "partitions": [{"name": "system", "size": "4096", "isDynamic": True}]
+            "block_devices": [{"name": "super", "size": "8192", "block_size": "4096"}, {"name": "super2", "size": "8192", "block_size": "4096"}],
+            "partitions": [{"name": "system", "size": "4096", "is_dynamic": True}]
         })
         with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
             with self.assertRaisesRegex(RuntimeError, "multi-device super layouts"):
@@ -144,7 +145,7 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
         self.assertEqual([x[0] for x in calls], ["lpdump"])
 
     def test_unsafe_metadata_partition_name_is_rejected(self):
-        fixture = json.dumps({"blockDevices": [{"name": "super"}], "partitions": [
+        fixture = json.dumps({"block_devices": [{"name": "super", "size": "8192", "block_size": "4096"}], "partitions": [
             {"name": "../system", "size": "4096"}
         ]})
         with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
@@ -152,15 +153,15 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
                 self._extract(self.root / "unsafe")
 
     def test_static_partition_entry_is_not_extracted_as_dynamic(self):
-        fixture = json.dumps({"blockDevices": [{"name": "super"}], "partitions": [
-            {"name": "system", "size": "4096", "isDynamic": False}
+        fixture = json.dumps({"block_devices": [{"name": "super", "size": "8192", "block_size": "4096"}], "partitions": [
+            {"name": "system", "size": "4096", "is_dynamic": False}
         ]})
         with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
             with self.assertRaisesRegex(RuntimeError, "not marked dynamic"):
                 self._extract(self.root / "static-entry")
 
     def test_non_sector_aligned_metadata_size_is_rejected(self):
-        fixture = json.dumps({"blockDevices": [{"name": "super"}], "partitions": [
+        fixture = json.dumps({"block_devices": [{"name": "super", "size": "8192", "block_size": "4096"}], "partitions": [
             {"name": "system", "size": "4097"}
         ]})
         with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
