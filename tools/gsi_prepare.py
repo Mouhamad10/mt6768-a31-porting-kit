@@ -56,16 +56,17 @@ def normalize(src,dst,limit=MAX_OUTPUT):
   if expanded>limit:raise ValueError('sparse image declared expanded size exceeds limit')
   return expanded
  def run_bounded(command,target):
-  process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-  try:
-   with process.stdout as stream:copy_stream_bounded(stream,target)
-   stderr=process.stderr.read() if process.stderr else b''
-   rc=process.wait()
-   if rc:raise RuntimeError(command[0]+' failed: '+stderr.decode(errors='replace')[-3000:])
-  except Exception:
-   process.kill();process.wait()
-   pathlib.Path(target).unlink(missing_ok=True)
-   raise
+  with tempfile.TemporaryFile() as error_log:
+   process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=error_log)
+   try:
+    with process.stdout as stream:copy_stream_bounded(stream,target)
+    rc=process.wait()
+    error_log.seek(0);stderr=error_log.read()
+    if rc:raise RuntimeError(command[0]+' failed: '+stderr.decode(errors='replace')[-3000:])
+   except Exception:
+    process.kill();process.wait()
+    pathlib.Path(target).unlink(missing_ok=True)
+    raise
  try:
   current=work/'payload'
   if zipfile.is_zipfile(src):
