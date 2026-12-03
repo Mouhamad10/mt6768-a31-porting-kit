@@ -39,7 +39,7 @@ class TargetProfileTests(unittest.TestCase):
         self.assertFalse(profile["capacity_verified"])
 
     def test_a315f_system_ext_merge_prefix_is_evidence_backed_and_manual_only(self):
-        profile = load_profiles()["profiles"]["SM-A315F"]
+        profile = PROFILES["profiles"]["SM-A315F"]
         merge = profile["system_ext_merge"]
         self.assertEqual(merge["target_relative_prefix"], "system_ext")
         self.assertIn("source.android.com", merge["placement_source"])
