@@ -164,6 +164,15 @@ class EngineTests(unittest.TestCase):
             self.assertEqual("system-image-root",stage["details"]["scope"])
             self.assertNotIn("missing",stage["details"])
 
+    def test_report_identifies_selected_a31_target_profile(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td)
+            (root/"build.prop").write_text("ro.build.version.sdk=36\\n")
+            data=self.run_engine(root,td)
+            self.assertEqual("SM-A315F",data["target_profile"]["model"])
+            self.assertEqual("MT6768",data["target_profile"]["soc"])
+            self.assertFalse(data["target_profile"]["capacity_verified"])
+
     def test_stage16_accepts_a31_merged_system_ext_layout(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td)
