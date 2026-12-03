@@ -423,7 +423,9 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
         readiness_reasons.append("symlink_or_metadata_relocation_review")
     if sensitive:
         readiness_reasons.append("sensitive_subsystem_paths_present")
-    if source_file_contexts or target_file_contexts:
+    if not target_file_contexts or not any(item.get("mentions_system_ext") for item in target_file_contexts):
+        readiness_reasons.append("target_file_contexts_missing_or_without_system_ext_rules")
+    elif source_file_contexts or target_file_contexts:
         readiness_reasons.append("file_contexts_mapping_requires_semantic_validation")
     if source_hardlink_groups:
         readiness_reasons.append("internal_hardlink_groups_require_preservation_review")
