@@ -34,8 +34,8 @@ class PipelineTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);src=root/'super.img';b=bytearray(8192);b[4096:4100]=bytes.fromhex('67446c61');src.write_bytes(b)
    bindir=root/'bin';bindir.mkdir()
-   metadata={'partitions':[{'name':'system','group_name':'main','size':'8192','is_dynamic':True},{'name':'vendor','group_name':'main','size':'4096','is_dynamic':True}]}
-   (bindir/'lpdump').write_text("#!/usr/bin/env python3\\nimport os\\nprint(os.environ['LP_FIXTURE'])\\n")
+   metadata={'blockDevices':[{'name':'super','size':'16777216'}],'partitions':[{'name':'system','groupName':'main','size':'8192','isDynamic':True},{'name':'vendor','groupName':'main','size':'4096','isDynamic':True}]}
+   (bindir/'lpdump').write_text("#!/usr/bin/env python3\nimport os\nprint(os.environ['LP_FIXTURE'])\n")
    (bindir/'lpunpack').write_text("""#!/usr/bin/env python3
 import json,os,pathlib,sys
 args=sys.argv[1:];out=pathlib.Path(args[-1]);out.mkdir(parents=True,exist_ok=True)
