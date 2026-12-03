@@ -14,27 +14,29 @@ Use AOSP `system/extras/partition_tools` tools built for the host platform. Do n
 
 ## Usage
 
-Extract the system partition from metadata slot A:
+Extract the explicitly named A-side logical partition using metadata copy 0:
 
 ```sh
-python3 tools/super_image_extract.py super.img extracted-super --partition system --slot 0
+python3 tools/super_image_extract.py super.img extracted-super --partition system_a --slot 0
 ```
 
-Extract the system partition from metadata slot B:
+Extract the explicitly named B-side logical partition using metadata copy 0:
 
 ```sh
-python3 tools/super_image_extract.py super.img extracted-super-b --partition system --slot 1
+python3 tools/super_image_extract.py super.img extracted-super-b --partition system_b --slot 0
 ```
 
 Extract additional partitions by repeating `--partition`:
 
 ```sh
-python3 tools/super_image_extract.py super.img extracted --partition system --partition vendor --partition product --slot 0
+python3 tools/super_image_extract.py super.img extracted --partition system_a --partition vendor_a --partition product_a --slot 0
 ```
 
-Generic selectors such as `system` resolve to `system_a` for slot 0 and `system_b` for slot 1 when those names are present. Non-A/B images with an unsuffixed `system` partition are supported. Explicit suffixed names are also accepted. If a selector is ambiguous or absent, extraction stops.
+Partition names are exact metadata names. A/B images commonly expose both `system_a` and `system_b`; select the desired one explicitly. Non-A/B images commonly use the unsuffixed name `system`. If a selector is absent, extraction stops.
 
-By default, omitting all `--partition` arguments extracts every partition listed by the selected LP metadata copy. For A/B images this can include both `_a` and `_b` partition names; use explicit selectors for a single partition set.
+**Important:** `--slot` selects the LP metadata copy, not Android's active boot slot and not the `_a`/`_b` partition suffix. These are independent dimensions. For example, `--slot 1 --partition system_a` still selects the exact `system_a` entry from metadata copy 1. Do not infer the bootable/active slot from the metadata-copy number.
+
+By default, omitting all `--partition` arguments extracts every partition listed by the selected LP metadata copy. For A/B images this can include both `_a` and `_b` partition names; use explicit exact selectors for one partition set.
 
 ## Safety and verification
 
