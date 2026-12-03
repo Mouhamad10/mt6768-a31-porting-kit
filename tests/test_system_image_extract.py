@@ -1,4 +1,7 @@
-import pathlib,subprocess,tempfile,unittest,sys\nfrom unittest.mock import patch\nsys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))\nfrom tools.system_image_extract import detect
+import pathlib,subprocess,tempfile,unittest,sys
+from unittest.mock import patch
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
+from tools.system_image_extract import detect
 ROOT=pathlib.Path(__file__).resolve().parents[1];TOOL=ROOT/'tools/system_image_extract.py'
 class ExtractGuard(unittest.TestCase):
  def test_detect_reads_only_magic_offsets(self):
