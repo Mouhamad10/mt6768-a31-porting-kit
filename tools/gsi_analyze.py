@@ -22,13 +22,15 @@ def detect(path):
   if ext==bytes.fromhex('53ef'):return 'ext4'
   f.seek(1024);f2=f.read(4)
   if f2==bytes.fromhex('1020f5f2'):return 'f2fs'
-  if size>=8192:
-   f.seek(4096)
-   if f.read(4)==bytes.fromhex('67446c61'):return 'android_super'
+  if size>=8196:
+   for offset in (4096,8192):
+    f.seek(offset)
+    if f.read(4)==bytes.fromhex('67446c61'):return 'android_super'
   if head[:6]==b'\xfd7zXZ\x00':return 'xz'
   if head[:6]==bytes.fromhex('377abcaf271c'):return '7z'
   if head[:2]==b'\x1f\x8b':return 'gzip'
   if head[:4]==bytes.fromhex('04224d18'):return 'lz4'
+  if head[:4]==bytes.fromhex('28b52ffd'):return 'zstd'
   if head[:4]==b'PK\x03\x04':return 'zip'
   if size>262:
    f.seek(257)
@@ -67,7 +69,7 @@ def main():
  candidates=[]
  for item in listing:
   n=item['name'];base=pathlib.PurePosixPath(n).name.lower()
-  if base in ('system.img','system.img.xz','system.img.gz','system.img.lz4') or ('system' in base and base.endswith('.img')):candidates.append(item)
+  if base in ('system.img','system.img.xz','system.img.gz','system.img.lz4','system.img.zst') or ('system' in base and base.endswith('.img')):candidates.append(item)
  report={'input':str(p),'size_bytes':p.stat().st_size,'sha256':sha256(p),'type':typ,'archive_members':listing,'system_candidates':candidates,'assessment':'identified' if typ!='unknown' else 'unknown_preserved','compatibility':'not assessed','boot_test':'not performed'}
  text=json.dumps(report,indent=2);print(text)
  if a.out:pathlib.Path(a.out).write_text(text+'\n')
