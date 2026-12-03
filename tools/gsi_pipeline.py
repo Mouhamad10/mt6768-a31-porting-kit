@@ -64,8 +64,8 @@ def run_pipeline(src, out, limit, system_tree=None, extract_tree=False,
         raise ValueError("system-tree must be a directory")
     if extract_tree and tree:
         raise ValueError("choose supplied system-tree OR extraction, not both")
-    if isinstance(lp_slot, bool) or not isinstance(lp_slot, int) or lp_slot not in (0, 1):
-        raise ValueError("LP metadata slot must be 0 (A/default) or 1 (B)")
+    if isinstance(lp_slot, bool) or not isinstance(lp_slot, int) or not 0 <= lp_slot <= 0xFFFFFFFF:
+        raise ValueError("LP metadata slot must be an unsigned 32-bit integer")
     if not isinstance(lp_partition, str) or not lp_partition:
         raise ValueError("LP partition name must be non-empty")
 
@@ -94,13 +94,14 @@ def run_pipeline(src, out, limit, system_tree=None, extract_tree=False,
         extracted = super_report.get("extracted_partitions")
         if not isinstance(extracted, list) or len(extracted) != len(requested_partitions):
             raise RuntimeError("super extraction report does not match the requested partition set")
-        suffix = "_a" if lp_slot == 0 else "_b"
         selected_by_request = {}
         for requested_name in requested_partitions:
-            candidates = [requested_name] if requested_name.endswith(("_a", "_b")) else [requested_name, requested_name + suffix]
-            matches = [item for item in extracted if item.get("name") in candidates]
+            matches = [item for item in extracted if item.get("name") == requested_name]
             if len(matches) != 1:
-                raise RuntimeError(f"cannot uniquely resolve extracted LP partition {requested_name!r}")
+                raise RuntimeError(
+                    f"cannot resolve exact extracted LP partition {requested_name!r}; "
+                    "use the name reported by lpdump"
+                )
             selected_by_request[requested_name] = matches[0]
         system_entry = selected_by_request[lp_partition]
         extracted_path = system_entry.get("path")
