@@ -2,7 +2,7 @@ name: Port GSI for A31 (SM-A315F)
 
 # Manual run: Actions -> "Port GSI for A31 (SM-A315F)" -> Run workflow, provide a direct system-image/archive URL.
 # Current scope: bounded intake, ext4/EROFS tree editing, A31 density/overlay pass, rebuild and metadata verification.
-# OTA payload.bin and dynamic super.img are retained as intake diagnostics until dedicated adapters are implemented.
+# OTA payload.bin is extracted with a pinned payload-dumper-go adapter; separate system_ext is gated for review. Dynamic super.img remains intake-only.
 #
 # Honest scope: a GSI is the SYSTEM partition only, so this edits /system (density, props,
 # RRO overlays, size). Vendor-side problems (audio/RIL/sensor HALs) are NOT fixable from a GSI
@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       gsi_url:
-        description: "Direct URL to a system image/archive; payload.bin and super.img are intake-diagnostic only for now"
+        description: "Direct URL to a system image/archive or OTA payload.bin; super.img is intake-diagnostic only"
         required: true
       label:
         description: "Short name for the output"
