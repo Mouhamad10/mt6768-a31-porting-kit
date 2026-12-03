@@ -10,6 +10,11 @@ import subprocess
 import tarfile
 import zipfile
 
+try:
+    from .gsi_prepare import IMAGE_NAMES
+except ImportError:
+    from gsi_prepare import IMAGE_NAMES
+
 SUFFIXES = (".img", ".img.xz", ".img.gz", ".img.lz4", ".img.zst", ".bin", ".raw", ".ext4", ".erofs")
 
 
@@ -68,7 +73,16 @@ def inventory(p):
         items = _seven_zip_inventory(p)
     else:
         raise ValueError("supported inventory containers: ZIP, TAR and 7z")
-    return {"archive": str(p), "image_candidates": items, "selection_required": len(items) > 1}
+    system_candidates = [
+        item for item in items
+        if pathlib.PurePosixPath(item["name"]).name.lower() in IMAGE_NAMES
+    ]
+    return {
+        "archive": str(p),
+        "image_candidates": items,
+        "system_candidates": system_candidates,
+        "selection_required": len(system_candidates) > 1,
+    }
 
 
 if __name__ == "__main__":
