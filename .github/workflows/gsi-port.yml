@@ -29,6 +29,10 @@ on:
       output_format:
         description: "Shrink format: erofs or ext4"
         default: "erofs"
+      erofs_compression:
+        description: "EROFS compression: lz4 or lz4hc"
+        required: true
+        default: "lz4hc"
       mirror:
         description: "Mirror final system image to GoFile"
         default: "true"
@@ -44,6 +48,7 @@ jobs:
         env:
           DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
           FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
+          COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
         run: |
           set -e
@@ -52,6 +57,7 @@ jobs:
           L="$LABEL"
           [[ "$D" =~ ^[0-9]+$ ]] && [ "$D" -ge 100 ] && [ "$D" -le 1000 ] || { echo "::error::density must be 100..1000"; exit 1; }
           [ "$F" = "erofs" ] || [ "$F" = "ext4" ] || { echo "::error::output_format must be erofs or ext4"; exit 1; }
+          [ "$COMPRESSION" = "lz4" ] || [ "$COMPRESSION" = "lz4hc" ] || { echo "::error::erofs_compression must be lz4 or lz4hc"; exit 1; }
           [ "${#L}" -ge 1 ] && [ "${#L}" -le 60 ] || { echo "::error::label must be 1-60 characters"; exit 1; }
           [[ "$L" =~ ^[A-Za-z0-9._-]+([[:space:]][A-Za-z0-9._-]+)*$ ]] || { echo "::error::label may contain letters, numbers, dots, underscores, hyphens, and single spaces between words"; exit 1; }
 
@@ -222,6 +228,7 @@ jobs:
         env:
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
           FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
+          COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
         run: |
           set -e
@@ -247,7 +254,11 @@ jobs:
           print(f"Manifest entries: {len(items)}")
           PY
             if [ "$FMT" = "erofs" ]; then
-              sudo mkfs.erofs -zlz4 "$OUT.img" sysroot
+              case "$COMPRESSION" in
+                lz4) sudo mkfs.erofs -zlz4 "$OUT.img" sysroot ;;
+                lz4hc) sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot ;;
+                *) echo "::error::Unsupported EROFS compression: $COMPRESSION"; exit 1 ;;
+              esac
               # Validate the completed filesystem before any artifact is published.
               sudo fsck.erofs --check "$OUT.img"
             else
@@ -309,7 +320,7 @@ jobs:
           echo "- Output: **$OUT.img**" >> "$GITHUB_STEP_SUMMARY"
           echo "- Filesystem: **$(cat fs.txt)**" >> "$GITHUB_STEP_SUMMARY"
           echo "- Format: **$FMT**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Compression: **EROFS lz4hc (high compression)** when EROFS output is selected and a tree is available." >> "$GITHUB_STEP_SUMMARY"
+          echo "- Compression: **EROFS $COMPRESSION** when EROFS output is selected and a tree is available." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload image only
         uses: actions/upload-artifact@v4
