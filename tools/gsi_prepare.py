@@ -3,7 +3,7 @@
 import argparse, gzip, lzma, pathlib, shutil, subprocess, zipfile, sys, tarfile, tempfile
 MAX_OUTPUT=8*1024**3
 MAX_LAYERS=6
-IMAGE_NAMES={"system.img","system.raw","system","system.ext4","system.erofs","system.img.xz","system.img.gz","system.img.lz4","system.img.zst","system.img.7z"}
+IMAGE_NAMES={"system.img","system.raw","system","system.ext4","system.erofs","system.img.xz","system.img.gz","system.img.lz4" ,"system.img.zst"}
 
 def fs_type(p):
  p=pathlib.Path(p)
