@@ -249,6 +249,7 @@ def extract_super(super_image, destination, slot=0, partitions=None,
                 raise RuntimeError("destination changed during extraction; refusing to publish")
             dest.rmdir()
         os.replace(images_dir, dest)
+        shutil.rmtree(stage, ignore_errors=True)
         return report
     except Exception:
         shutil.rmtree(stage, ignore_errors=True)
