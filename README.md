@@ -116,7 +116,7 @@ New here? Read [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) — what the r
 
 - Reworked the GSI Action to accept direct image and archive URLs and preserve the payload if normalization or filesystem recognition is not possible.
 - Added an intake/normalization helper for ZIP, 7z (when available), XZ, gzip, LZ4, and Android sparse images.
-- ZIP/7z member selection prefers a recognizable system image name; if none is found, it falls back to a candidate instead of blocking the run.
+- ZIP/7z/TAR member selection requires a recognizable system-image name or an explicit exact `--member` path; multiple plausible candidates and missing/duplicate member paths fail closed.
 - Outputs include source and normalized SHA256, split image chunks, and a status file.
 - No porting success or boot compatibility is asserted: device-specific modifications are a work-in-progress and require verified tests.
 
