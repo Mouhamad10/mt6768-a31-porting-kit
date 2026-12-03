@@ -238,7 +238,7 @@ jobs:
           src=pathlib.Path("gsi.src");h=hashlib.sha256()
           with src.open("rb") as stream:
               for chunk in iter(lambda:stream.read(1024*1024),b""):h.update(chunk)
-          pathlib.Path("intake-status.json").write_text(json.dumps({"status":"super_extraction_failed","source_sha256":h.hexdigest(),"error":pathlib.Path("normalize-error.txt").read_text(errors="replace")[-6000:],"porting_status":"not_attempted"},indent=2)+"\\n")
+          pathlib.Path("intake-status.json").write_text(json.dumps({"status":"super_extraction_failed","source_sha256":h.hexdigest(),"error":pathlib.Path("normalize-error.txt").read_text(errors="replace")[-6000:],"porting_status":"not_attempted"},indent=2)+"\n")
           PY
               echo "processable=false" >> "$GITHUB_OUTPUT"
               exit 0
@@ -252,7 +252,7 @@ jobs:
             SYSTEM_EXT_NAMES="$(python3 - <<'PY'
           import json
           report=json.load(open("super-extracted/super-extraction-report.json"))
-          print("\\n".join(p["name"] for p in report["available_partitions"] if p["name"]=="system_ext" or p["name"].startswith("system_ext_")))
+          print(",".join(p["name"] for p in report["available_partitions"] if p["name"]=="system_ext" or p["name"].startswith("system_ext_")))
           PY
           )"
             if [ -n "$SYSTEM_EXT_NAMES" ]; then
@@ -260,7 +260,7 @@ jobs:
           import json,pathlib
           report=json.load(open("super-extracted/super-extraction-report.json"))
           names=[p["name"] for p in report["available_partitions"] if p["name"]=="system_ext" or p["name"].startswith("system_ext_")]
-          pathlib.Path("intake-status.json").write_text(json.dumps({"status":"separate_system_ext_requires_merge_review","source_sha256":report["input"]["sha256"],"super_extraction":report,"available_system_ext_partitions":names,"porting_status":"blocked_until_system_ext_merge_and_file_contexts_are_verified"},indent=2)+"\\n")
+          pathlib.Path("intake-status.json").write_text(json.dumps({"status":"separate_system_ext_requires_merge_review","source_sha256":report["input"]["sha256"],"super_extraction":report,"available_system_ext_partitions":names,"porting_status":"blocked_until_system_ext_merge_and_file_contexts_are_verified"},indent=2)+"\n")
           PY
               echo "::warning::super.img contains a separate system_ext partition. It is not merged automatically; inspect its file_contexts and VINTF mapping first."
               echo "processable=false" >> "$GITHUB_OUTPUT"
