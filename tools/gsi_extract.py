@@ -106,11 +106,12 @@ def normalize(src,outdir,limit=MAX_BYTES,member=None):
  if not src.is_file():raise ValueError('input is not a file')
  if outdir==src or src in outdir.parents or outdir in src.parents:raise ValueError('input and output directory must not overlap')
  outdir.mkdir(parents=True,exist_ok=True);final=outdir/'system.img';report_path=outdir/'extract-report.json'
- work=pathlib.Path(tempfile.mkdtemp(prefix='.gsi-extract-',dir=outdir));current=work/'payload';member=None;steps=[]
+ requested_member=member;selected_member=None
+ work=pathlib.Path(tempfile.mkdtemp(prefix='.gsi-extract-',dir=outdir));current=work/'payload';steps=[]
  try:
   if zipfile.is_zipfile(src) or is_tar_payload(src) or is_7z(src):
-   member=archive_member(src,current,limit,member)
-  elif member is not None:
+   selected_member=archive_member(src,current,limit,requested_member)
+  elif requested_member is not None:
    raise ValueError('--member requires a ZIP, 7z or TAR archive')
   else:bounded_copy(src,current,limit)
   for idx in range(MAX_STEPS):
@@ -137,7 +138,7 @@ def normalize(src,outdir,limit=MAX_BYTES,member=None):
    steps.append(label);current=nxt
   else:raise ValueError('normalization exceeded maximum transformation count')
   staged=work/'system.img';bounded_copy(current,staged)
-  report={'source':str(src),'source_sha256':sha256(src),'selected_member':member,'transformations':steps,'output':str(final),'output_sha256':sha256(staged),'filesystem_hint':fs_type(staged),'extraction':'normalized_payload_only','filesystem_contents_extracted':False,'compatibility':'not_assessed','boot_test':'not_performed','size_limit_bytes':limit}
+  report={'source':str(src),'source_sha256':sha256(src),'selected_member':selected_member,'transformations':steps,'output':str(final),'output_sha256':sha256(staged),'filesystem_hint':fs_type(staged),'extraction':'normalized_payload_only','filesystem_contents_extracted':False,'compatibility':'not_assessed','boot_test':'not_performed','size_limit_bytes':limit}
   staged.replace(final);tmpreport=work/'report.json';tmpreport.write_text(json.dumps(report,indent=2)+'\n');tmpreport.replace(report_path)
   return report
  finally:shutil.rmtree(work,ignore_errors=True)
