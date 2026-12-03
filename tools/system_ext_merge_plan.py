@@ -24,6 +24,9 @@ FILE_CONTEXT_CANDIDATES = (
     "etc/selinux/plat_file_contexts",
     "etc/selinux/system_ext_file_contexts",
     "etc/selinux/file_contexts",
+    "system_ext/etc/selinux/plat_file_contexts",
+    "system_ext/etc/selinux/system_ext_file_contexts",
+    "system_ext/etc/selinux/file_contexts",
 )
 
 
@@ -113,6 +116,10 @@ def build_plan(source_tree, target_system_tree, profile_data, model="SM-A315F"):
     merge_config = profile.get("system_ext_merge")
     if not isinstance(merge_config, dict):
         raise ValueError(f"profile {model} has no evidence-backed system_ext merge configuration")
+    if profile.get("system_ext_layout") != "merged_under_system":
+        raise ValueError(f"profile {model} does not declare system_ext merged under system")
+    if "system_ext" in profile.get("logical_partitions", []):
+        raise ValueError("profile declares a separate system_ext partition; merge plan is not applicable")
     if merge_config.get("automatic_merge_allowed") is not False:
         raise ValueError("system_ext merge profile must explicitly keep automatic merge disabled")
     prefix = _safe_prefix(merge_config.get("target_relative_prefix", ""))
@@ -132,16 +139,29 @@ def build_plan(source_tree, target_system_tree, profile_data, model="SM-A315F"):
         "conflict": 0,
         "blocked_special": 0,
         "blocked_parent_symlink": 0,
+        "replace_compat_symlink_review": 0,
     }
 
     prefix_item = target_items.get(prefix)
+    compat_symlink = bool(
+        prefix_item
+        and prefix_item.get("type") == "symlink"
+        and prefix_item.get("target") == "/system_ext"
+    )
     if prefix_item and prefix_item.get("type") != "directory":
+        action = "replace_compat_symlink_review" if compat_symlink else "conflict"
+        reason = (
+            "recognized AOSP /system/system_ext -> /system_ext compatibility symlink; "
+            "replacement with a directory requires explicit manual approval"
+            if compat_symlink else
+            f"target merge prefix exists as {prefix_item.get('type')}, not a directory"
+        )
         plan_entries.append({
             "source": ".", "target": prefix,
-            "action": "conflict",
-            "reason": f"target merge prefix exists as {prefix_item.get('type')}, not a directory",
+            "action": action,
+            "reason": reason,
         })
-        counts["conflict"] += 1
+        counts[action] += 1
 
     for relative, source_item in source_items.items():
         target_relative = prefix if relative == "." else f"{prefix}/{relative}"
@@ -167,7 +187,8 @@ def build_plan(source_tree, target_system_tree, profile_data, model="SM-A315F"):
 
         parent_link = next(
             (parent for parent in _target_ancestors(prefix, relative)
-             if target_items.get(parent, {}).get("type") == "symlink"),
+             if target_items.get(parent, {}).get("type") == "symlink"
+             and not (compat_symlink and parent == prefix)),
             None,
         )
         if parent_link:
@@ -234,7 +255,11 @@ def build_plan(source_tree, target_system_tree, profile_data, model="SM-A315F"):
         for rel, item in source_items.items()
         if item.get("type") == "symlink"
     ]
-    conflicts = counts["conflict"] + counts["blocked_special"] + counts["blocked_parent_symlink"]
+    external_hardlinks = source.get("external_hardlinks", [])
+    conflicts = (
+        counts["conflict"] + counts["blocked_special"]
+        + counts["blocked_parent_symlink"] + len(external_hardlinks)
+    )
     return {
         "schema": SCHEMA,
         "status": "BLOCKED" if conflicts else "REVIEW_REQUIRED",
@@ -248,14 +273,20 @@ def build_plan(source_tree, target_system_tree, profile_data, model="SM-A315F"):
         "target_entries": len(target_items),
         "summary": counts,
         "source_hardlink_groups": source.get("hardlink_groups", []),
-        "source_external_hardlinks": source.get("external_hardlinks", []),
+        "source_external_hardlinks": external_hardlinks,
         "source_symlinks": source_symlinks,
+        "target_prefix_compat_symlink": {
+            "present": compat_symlink,
+            "target": prefix_item.get("target") if compat_symlink else None,
+            "action": "MANUAL_REPLACEMENT_REVIEW" if compat_symlink else "NONE",
+        },
         "source_selinux_xattr_entries": source_selinux_xattrs,
         "target_file_contexts": file_contexts,
         "source_vintf_files": source_vintf,
         "target_vintf_files": target_vintf,
         "plan": plan_entries,
         "required_manual_gates": [
+            "Review internal and external hard-link groups; external hardlinks block the plan.",
             "Validate every source symlink against the final A31 runtime path.",
             "Reconcile source SELinux xattrs with the target system/system_ext file_contexts and policy; this tool does not relabel.",
             "Review VINTF manifests and compatibility matrices semantically; XML parsing alone is not a compatibility check.",
@@ -283,8 +314,14 @@ def main():
         profile_data = json.loads(pathlib.Path(args.profiles).read_text(encoding="utf-8"))
         report = build_plan(args.system_ext_tree, args.target_system_tree, profile_data, args.model)
         report_path = pathlib.Path(args.report)
-        if report_path.resolve() in (pathlib.Path(args.system_ext_tree).resolve(), pathlib.Path(args.target_system_tree).resolve()):
-            raise ValueError("report path must not replace either tree root")
+        if report_path.is_symlink():
+            raise ValueError("report path must not be a symlink")
+        report_resolved = report_path.resolve()
+        if any(
+            report_resolved == root or root in report_resolved.parents
+            for root in (pathlib.Path(args.system_ext_tree).resolve(), pathlib.Path(args.target_system_tree).resolve())
+        ):
+            raise ValueError("report path must be outside both source and target trees")
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(json.dumps({
