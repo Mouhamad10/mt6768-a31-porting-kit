@@ -13,7 +13,16 @@ jobs:
         run: |
           sudo find /etc/apt/sources.list.d -type f -exec grep -l 'packages.microsoft.com' {} + | while read -r f; do sudo mv "$f" "$f.disabled"; done
           sudo apt-get update
-          sudo apt-get install -y android-sdk-libsparse-utils xz-utils lz4 p7zip-full file e2fsprogs erofs-utils f2fs-tools
+          sudo apt-get install -y android-sdk-libsparse-utils xz-utils lz4 p7zip-full file e2fsprogs erofs-utils f2fs-tools shellcheck
+      - name: Validate workflow syntax with pinned actionlint
+        run: |
+          URL="https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
+          SHA="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+          curl -fL --retry 3 --max-filesize 10485760 "$URL" -o /tmp/actionlint.tar.gz
+          echo "$SHA  /tmp/actionlint.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/actionlint
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp/actionlint
+          /tmp/actionlint/actionlint .github/workflows/gsi-port.yml .github/workflows/port-engine-tests.yml .github/workflows/compat-engine-tests.yml
       - name: Verify pinned OTA payload extractor
         run: |
           URL="https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz"
