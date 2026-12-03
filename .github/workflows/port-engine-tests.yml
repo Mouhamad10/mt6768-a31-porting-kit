@@ -40,7 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           TMP="$(mktemp -d)"
-          trap 'rm -rf "$TMP"' EXIT
+          cleanup() { sudo umount "$TMP/lz4-out" 2>/dev/null || true; sudo umount "$TMP/lz4hc-out" 2>/dev/null || true; rm -rf "$TMP"; }
+          trap cleanup EXIT
           mkdir -p "$TMP/source/sub"
           python3 - "$TMP/source" <<'PY'
           import os,pathlib,sys
@@ -52,10 +53,11 @@ jobs:
           for MODE in lz4 lz4hc; do
             python3 tools/erofs_rebuild.py "$TMP/source" "$TMP/$MODE.img" --compression "$MODE" --compression-level 12
             mkdir "$TMP/$MODE-out"
-            fsck.erofs --extract="$TMP/$MODE-out" "$TMP/$MODE.img"
+            sudo mount -t erofs -o loop,ro "$TMP/$MODE.img" "$TMP/$MODE-out"
             cmp "$TMP/source/build.prop" "$TMP/$MODE-out/build.prop"
             cmp "$TMP/source/sub/payload.bin" "$TMP/$MODE-out/sub/payload.bin"
             test "$(readlink "$TMP/$MODE-out/sub/build-link")" = "../build.prop"
+            sudo umount "$TMP/$MODE-out"
             python3 - "$TMP/$MODE.img.report.json" <<'PY'
           import json,pathlib,sys
           report=json.loads(pathlib.Path(sys.argv[1]).read_text())
