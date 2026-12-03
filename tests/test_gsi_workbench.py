@@ -1,4 +1,4 @@
-import pathlib, tempfile, unittest
+import pathlib, tempfile, unittest, struct
 from tools.gsi_workbench import analyze, detect
 
 class WorkbenchTests(unittest.TestCase):
@@ -10,6 +10,19 @@ class WorkbenchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p=pathlib.Path(d)/"fake.img"; b=bytearray(1200); b[1080:1082]=bytes.fromhex("53ef"); p.write_bytes(b)
             self.assertEqual(detect(p),"ext4")
+    def test_sparse_dynamic_super_geometry_magic(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=pathlib.Path(d)/"super-sparse.img"
+            header=bytearray(28);header[:4]=bytes.fromhex("3aff26ed")
+            struct.pack_into("<H",header,4,1);struct.pack_into("<H",header,8,28)
+            struct.pack_into("<H",header,10,12);struct.pack_into("<I",header,12,4096)
+            struct.pack_into("<I",header,16,3);struct.pack_into("<I",header,20,1)
+            payload=bytearray(3*4096);payload[4096:4100]=bytes.fromhex("67446c61")
+            chunk=struct.pack("<HHII",0xCAC1,0,3,12+len(payload))
+            p.write_bytes(header+chunk+payload)
+            self.assertEqual(detect(p),"android_sparse_super")
+            self.assertEqual(analyze(p)["type"],"android_sparse_super")
+
     def test_raw_dynamic_super_geometry_magic(self):
         with tempfile.TemporaryDirectory() as d:
             p=pathlib.Path(d)/"super.img"; b=bytearray(8192)
