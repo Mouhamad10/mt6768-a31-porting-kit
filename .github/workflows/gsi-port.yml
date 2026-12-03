@@ -215,8 +215,12 @@ jobs:
             echo "SRC=mount" > src.txt
           elif [ "$FS" = "erofs" ]; then
             sudo mount -t erofs -o loop,ro system.raw sysroot || { echo "::error::EROFS mount failed"; exit 1; }
+            # Snapshot the original EROFS tree before copying; compare all content,
+            # ownership, modes, timestamps, hardlinks and xattrs after extraction.
+            sudo python3 ../kit/tools/tree_metadata.py snapshot sysroot erofs-source-metadata.json
             mkdir -p extracted
             sudo cp -a sysroot/. extracted/
+            sudo python3 ../kit/tools/tree_metadata.py compare erofs-source-metadata.json extracted --report erofs-extraction-check.json
             sudo umount sysroot
             sudo rm -rf sysroot
             mv extracted sysroot
@@ -269,23 +273,7 @@ jobs:
           FMT="$FORMAT"
           if grep -qE "SRC=(mount|tree)$" src.txt; then
             # Record a content/link manifest of the final edited tree before filesystem construction.
-            sudo python3 - sysroot source-manifest.json <<'PY'
-          import hashlib,json,os,sys
-          root,output=sys.argv[1:]
-          items={}
-          for base,dirs,files in os.walk(root,followlinks=False):
-              for name in dirs+files:
-                  p=os.path.join(base,name); rel=os.path.relpath(p,root)
-                  if os.path.islink(p): items[rel]={"type":"link","target":os.readlink(p)}
-                  elif os.path.isfile(p):
-                      h=hashlib.sha256()
-                      with open(p,"rb") as f:
-                          for b in iter(lambda:f.read(1024*1024),b""): h.update(b)
-                      items[rel]={"type":"file","sha256":h.hexdigest()}
-          with open(output,"w") as f: json.dump(items,f,sort_keys=True)
-          print(f"Manifest entries: {len(items)}")
-          PY
-            if [ "$FMT" = "erofs" ]; then
+            # Record post-recipe content and complete filesystem metadata before rebuilding.\n            sudo python3 ../kit/tools/tree_metadata.py snapshot sysroot source-metadata.json\n            if [ "$FMT" = "erofs" ]; then
               case "$COMPRESSION" in
                 lz4) sudo mkfs.erofs -zlz4 "$OUT.img" sysroot ;;
                 lz4hc) sudo mkfs.erofs -zlz4hc,$COMPRESSION_LEVEL "$OUT.img" sysroot ;;
@@ -325,25 +313,7 @@ jobs:
           fi
           VERIFIED_PROPS="$(sudo find verify-root -type f -name build.prop | wc -l)"
           [ "$VERIFIED_PROPS" -gt 0 ] || { sudo umount verify-root; echo "::error::no build.prop found in output"; exit 1; }
-          sudo python3 - source-manifest.json verify-root <<'PY'
-          import hashlib,json,os,sys
-          expected_file,root=sys.argv[1:]
-          expected=json.load(open(expected_file)); actual={}
-          for base,dirs,files in os.walk(root,followlinks=False):
-              for name in dirs+files:
-                  p=os.path.join(base,name); rel=os.path.relpath(p,root)
-                  if os.path.islink(p): actual[rel]={"type":"link","target":os.readlink(p)}
-                  elif os.path.isfile(p):
-                      h=hashlib.sha256()
-                      with open(p,"rb") as f:
-                          for b in iter(lambda:f.read(1024*1024),b""): h.update(b)
-                      actual[rel]={"type":"file","sha256":h.hexdigest()}
-          missing=sorted(set(expected)-set(actual)); extra=sorted(set(actual)-set(expected)); changed=sorted(k for k in expected.keys()&actual.keys() if expected[k]!=actual[k])
-          print(f"manifest: expected={len(expected)} actual={len(actual)} missing={len(missing)} extra={len(extra)} changed={len(changed)}")
-          if missing or extra or changed:
-              print("Mismatch samples:",missing[:10],extra[:10],changed[:10]); sys.exit(1)
-          PY
-          sudo umount verify-root
+          sudo python3 ../kit/tools/tree_metadata.py compare source-metadata.json verify-root --report output-metadata-check.json\n          sudo umount verify-root
           echo "Verified read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS)."
           mkdir -p dist
           mv "$OUT.img" dist/
@@ -372,6 +342,20 @@ jobs:
             work/normalized/**
             work/intake-status.json
             work/normalize-error.txt
+          if-no-files-found: warn
+
+      - name: Upload filesystem metadata verification reports
+        if: steps.normalize.outputs.processable == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: a31-filesystem-verification
+          path: |
+            work/intake-status.json
+            work/compat-report.json
+            work/erofs-source-metadata.json
+            work/erofs-extraction-check.json
+            work/source-metadata.json
+            work/output-metadata-check.json
           if-no-files-found: warn
 
       - name: Mirror a direct link (GoFile)
