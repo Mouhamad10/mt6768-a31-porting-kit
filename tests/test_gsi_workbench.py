@@ -29,6 +29,12 @@ class WorkbenchTests(unittest.TestCase):
             b[4096:4100]=bytes.fromhex("67446c61"); p.write_bytes(b)
             self.assertEqual(detect(p),"android_super")
             self.assertEqual(analyze(p)["type"],"android_super")
+    def test_raw_super_backup_geometry_detected(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=pathlib.Path(d)/"super-backup.img"; b=bytearray(12288)
+            b[8192:8196]=bytes.fromhex("67446c61"); p.write_bytes(b)
+            self.assertEqual(detect(p),"android_super")
+
     def test_empty_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             p=pathlib.Path(d)/"empty"; p.touch()
