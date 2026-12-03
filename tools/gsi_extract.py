@@ -101,11 +101,15 @@ def sparse_size(p,limit=MAX_BYTES):
  if size>limit:raise ValueError('sparse image declared expanded size exceeds limit')
  return size
 def normalize(src,outdir,limit=MAX_BYTES,member=None):
- src=pathlib.Path(src).resolve();outdir=pathlib.Path(outdir).resolve()
+ src_arg=pathlib.Path(src);outdir_arg=pathlib.Path(outdir)
+ if outdir_arg.is_symlink():raise ValueError('output directory must not be a symlink')
+ src=src_arg.resolve();outdir=outdir_arg.resolve()
  if limit<=0:raise ValueError('limit must be positive')
  if not src.is_file():raise ValueError('input is not a file')
  if outdir==src or src in outdir.parents or outdir in src.parents:raise ValueError('input and output directory must not overlap')
  outdir.mkdir(parents=True,exist_ok=True);final=outdir/'system.img';report_path=outdir/'extract-report.json'
+ if final.is_symlink() or report_path.is_symlink():raise ValueError('output artifacts must not be symlinks')
+ if final.exists() or report_path.exists():raise ValueError('output artifacts already exist; use a fresh output directory')
  requested_member=member;selected_member=None
  work=pathlib.Path(tempfile.mkdtemp(prefix='.gsi-extract-',dir=outdir));current=work/'payload';steps=[]
  try:
@@ -124,10 +128,11 @@ def normalize(src,outdir,limit=MAX_BYTES,member=None):
     with gzip.open(current,'rb') as op:copy_stream_bounded(op,nxt,limit)
     label='gzip'
    elif h[:4]==bytes.fromhex('3aff26ed'):
-    sparse_size(current,limit)
+    expected_size=sparse_size(current,limit)
     if not shutil.which('simg2img'):raise RuntimeError('simg2img unavailable')
     subprocess.run(['simg2img',str(current),str(nxt)],check=True)
-    if nxt.stat().st_size>limit:raise ValueError('payload exceeds extraction size limit')
+    if not nxt.is_file() or nxt.stat().st_size!=expected_size:
+     raise ValueError('simg2img output size does not match sparse header geometry')
     label='sparse_to_raw'
    elif h[:4]==bytes.fromhex('04224d18'):
     if not shutil.which('lz4'):raise RuntimeError('lz4 unavailable')
@@ -143,7 +148,12 @@ def normalize(src,outdir,limit=MAX_BYTES,member=None):
   else:raise ValueError('normalization exceeded maximum transformation count')
   staged=work/'system.img';bounded_copy(current,staged)
   report={'source':str(src),'source_sha256':sha256(src),'selected_member':selected_member,'transformations':steps,'output':str(final),'output_sha256':sha256(staged),'filesystem_hint':fs_type(staged),'extraction':'normalized_payload_only','filesystem_contents_extracted':False,'compatibility':'not_assessed','boot_test':'not_performed','size_limit_bytes':limit}
-  staged.replace(final);tmpreport=work/'report.json';tmpreport.write_text(json.dumps(report,indent=2)+'\n');tmpreport.replace(report_path)
+  tmpreport=work/'report.json';tmpreport.write_text(json.dumps(report,indent=2)+'\n')
+  staged.replace(final)
+  try:tmpreport.replace(report_path)
+  except Exception:
+   final.unlink(missing_ok=True)
+   raise
   return report
  finally:shutil.rmtree(work,ignore_errors=True)
 if __name__=='__main__':
