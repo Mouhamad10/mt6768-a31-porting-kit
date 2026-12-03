@@ -224,7 +224,7 @@ jobs:
           if python3 ../kit/tools/super_image_extract.py gsi.src --detect >/dev/null 2>&1; then
             mkdir -p super-tool-work
             if ! docker run --rm \
-              -e SUPER_METADATA_SLOT="$SUPER_METADATA_SLOT" -e SUPER_PARTITION="$SUPER_PARTITION" \
+              -e SUPER_METADATA_SLOT="$SUPER_METADATA_SLOT" -e SUPER_PARTITION="$SUPER_PARTITION" -e PYTHONDONTWRITEBYTECODE=1 \
               -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
               -v "$PWD/gsi.src:/super.img:ro" \
               -v "$PWD/super-tool-work:/output:rw" \
