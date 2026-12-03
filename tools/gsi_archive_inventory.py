@@ -81,4 +81,4 @@ if __name__ == "__main__":
         target = pathlib.Path(args.json)
         if target.is_symlink():
             raise SystemExit("report output must not be a symlink")
-        target.write_text(output + "\\n")
+        target.write_text(output + "\n")
