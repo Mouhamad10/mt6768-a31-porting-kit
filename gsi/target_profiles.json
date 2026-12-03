@@ -10,6 +10,7 @@
       "kernel_source_evidence": {
         "repository": "Mouhamad10/SM-A315F",
         "branch": "A315FXXS5DXB1",
+        "commit_sha": "7094c6dc05cfe30576d0f01bf0109bcc1c369ed5",
         "defconfig": "arch/arm64/configs/a31_defconfig",
         "filesystem_source": "fs/erofs/",
         "validation": "static_source_and_defconfig_verified; runtime_mount_not_tested"
