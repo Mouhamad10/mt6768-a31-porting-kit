@@ -41,6 +41,10 @@ class PatchKnowledgeTests(unittest.TestCase):
         self.assertIn("model_variant_mismatch", ids)
         self.assertIn("android_api_ceiling_conflict", ids)
 
+    def test_rom_outcomes_and_known_failures_are_retained(self):
+        self.assertGreater(len(self.db["rom_outcomes"]), 0)
+        self.assertGreater(len(self.db["known_failures"]), 0)
+
     def test_knox_override_is_not_automatable(self):
         item = next(x for x in self.db["patches"] if x["id"] == "knox.integrity_bypass")
         self.assertEqual("security_sensitive_no_automation", item["automation_class"])
