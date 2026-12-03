@@ -35,6 +35,60 @@ def xattrs(path):
     return result
 
 
+def describe_item(path, st):
+    if stat.S_ISLNK(st.st_mode):
+        kind = "symlink"
+    elif stat.S_ISREG(st.st_mode):
+        kind = "file"
+    elif stat.S_ISDIR(st.st_mode):
+        kind = "directory"
+    elif stat.S_ISCHR(st.st_mode):
+        kind = "char_device"
+    elif stat.S_ISBLK(st.st_mode):
+        kind = "block_device"
+    elif stat.S_ISFIFO(st.st_mode):
+        kind = "fifo"
+    elif stat.S_ISSOCK(st.st_mode):
+        kind = "socket"
+    else:
+        kind = "unknown"
+    item = {
+        "type": kind,
+        "file_type_bits": stat.S_IFMT(st.st_mode),
+        "mode": stat.S_IMODE(st.st_mode),
+        "uid": st.st_uid,
+        "gid": st.st_gid,
+        "mtime_ns": st.st_mtime_ns,
+        "xattrs": xattrs(path),
+    }
+    if kind == "file":
+        item["size"] = st.st_size
+        item["sha256"] = sha256_file(path)
+    elif kind == "symlink":
+        item["target"] = os.readlink(path)
+    elif kind in ("char_device", "block_device"):
+        item["rdev"] = st.st_rdev
+    return item, kind
+
+
+def copy_root_metadata(source, destination):
+    source = pathlib.Path(source)
+    destination = pathlib.Path(destination)
+    source_st = os.lstat(source)
+    destination_st = os.lstat(destination)
+    if not stat.S_ISDIR(source_st.st_mode) or not stat.S_ISDIR(destination_st.st_mode):
+        raise ValueError("copy-root requires two real directories")
+    source_attrs = xattrs(source)
+    destination_names = set(os.listxattr(destination, follow_symlinks=False))
+    for name in destination_names - set(source_attrs):
+        os.removexattr(destination, name, follow_symlinks=False)
+    os.chown(destination, source_st.st_uid, source_st.st_gid, follow_symlinks=False)
+    os.chmod(destination, stat.S_IMODE(source_st.st_mode), follow_symlinks=False)
+    for name, encoded in source_attrs.items():
+        os.setxattr(destination, name, base64.b64decode(encoded), follow_symlinks=False)
+    os.utime(destination, ns=(source_st.st_atime_ns, source_st.st_mtime_ns), follow_symlinks=False)
+
+
 def snapshot(root):
     root = pathlib.Path(root).resolve()
     if not root.is_dir():
@@ -42,49 +96,18 @@ def snapshot(root):
     items = {}
     inode_paths = collections.defaultdict(list)
     inode_links = {}
+    root_st = os.lstat(root)
+    items["."], _ = describe_item(root, root_st)
     for base, dirs, files in os.walk(root, topdown=True, followlinks=False):
         for name in sorted(dirs + files):
             path = pathlib.Path(base) / name
             rel = path.relative_to(root).as_posix()
             st = os.lstat(path)
-            if stat.S_ISLNK(st.st_mode):
-                kind = "symlink"
-            elif stat.S_ISREG(st.st_mode):
-                kind = "file"
-            elif stat.S_ISDIR(st.st_mode):
-                kind = "directory"
-            elif stat.S_ISCHR(st.st_mode):
-                kind = "char_device"
-            elif stat.S_ISBLK(st.st_mode):
-                kind = "block_device"
-            elif stat.S_ISFIFO(st.st_mode):
-                kind = "fifo"
-            elif stat.S_ISSOCK(st.st_mode):
-                kind = "socket"
-            else:
-                kind = "unknown"
-
-            item = {
-                "type": kind,
-                "file_type_bits": stat.S_IFMT(st.st_mode),
-                "mode": stat.S_IMODE(st.st_mode),
-                "uid": st.st_uid,
-                "gid": st.st_gid,
-                "mtime_ns": st.st_mtime_ns,
-                "xattrs": xattrs(path),
-            }
-            if kind == "file":
-                item["size"] = st.st_size
-                item["sha256"] = sha256_file(path)
-                if st.st_nlink > 1:
-                    key = (st.st_dev, st.st_ino)
-                    inode_paths[key].append(rel)
-                    inode_links[key] = st.st_nlink
-            elif kind == "symlink":
-                item["target"] = os.readlink(path)
-            elif kind in ("char_device", "block_device"):
-                item["rdev"] = st.st_rdev
-            items[rel] = item
+            items[rel], kind = describe_item(path, st)
+            if kind == "file" and st.st_nlink > 1:
+                key = (st.st_dev, st.st_ino)
+                inode_paths[key].append(rel)
+                inode_links[key] = st.st_nlink
 
     hardlink_groups = []
     external_hardlinks = []
@@ -107,6 +130,7 @@ def snapshot(root):
         "hardlink_groups": hardlink_groups,
         "external_hardlinks": external_hardlinks,
         "metadata_scope": [
+            "root directory and every descendant entry",
             "content SHA-256 and size",
             "file type and permission/special mode bits",
             "numeric uid/gid",
@@ -199,14 +223,19 @@ def main():
     cmp.add_argument("expected_manifest")
     cmp.add_argument("tree")
     cmp.add_argument("--report", default="tree-metadata-comparison.json")
+    rootcopy = sub.add_parser("copy-root")
+    rootcopy.add_argument("source")
+    rootcopy.add_argument("destination")
     args = parser.parse_args()
     try:
         if args.command == "snapshot":
             snapshot_to(args.tree, args.output)
-        else:
+        elif args.command == "compare":
             report = compare(args.expected_manifest, args.tree, args.report)
             if report["result"] != "PASS":
                 return 1
+        else:
+            copy_root_metadata(args.source, args.destination)
         return 0
     except Exception as exc:
         print("ERROR:", exc, file=sys.stderr)
