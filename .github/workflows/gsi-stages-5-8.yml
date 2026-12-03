@@ -14,6 +14,14 @@ on:
         description: Optional target density (leave blank to skip)
         required: false
         default: "420"
+      compression:
+        description: EROFS compression algorithm
+        required: true
+        type: choice
+        options:
+          - lz4
+          - lz4hc
+        default: lz4hc
 jobs:
   staged-port:
     runs-on: ubuntu-24.04
@@ -65,10 +73,10 @@ jobs:
             report.pop('skipped',None)
           pathlib.Path('work/stage5-recipe-report.json').write_text(json.dumps(report,indent=2)+'\n')
           PY
-      - name: Stage 6 - rebuild EROFS (standard LZ4)
+      - name: Stage 6 - rebuild EROFS (LZ4 or LZ4HC)
         run: |
           set -euo pipefail
-          python3 tools/erofs_rebuild.py work/tree work/system-erofs.img --compression lz4
+          python3 tools/erofs_rebuild.py work/tree work/system-erofs.img --compression '${{ inputs.compression }}'
       - name: Stage 7 - validation checks
         run: |
           set -euo pipefail
