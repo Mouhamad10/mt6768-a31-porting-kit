@@ -7,7 +7,7 @@ tools/system_image_extract.py is a read-only extraction helper for raw ext4 and 
 
 It reads only the filesystem magic offsets when classifying an image; it does not load a multi-gigabyte image into memory merely to inspect its header. Android sparse images and compression wrappers must be normalized first. The destination must be empty.
 
-**Important:** both extraction paths require root and host-kernel filesystem support. The ext4 mount uses `noload` to avoid journal replay. `cp -a` plus root-directory restoration is intended to preserve metadata, but it is not proof by itself. Capability xattrs and SELinux labels must still pass the separate tree metadata audit before a rebuild is trusted.
+**Important:** both extraction paths require root and host-kernel filesystem support. The ext4 mount uses `noload` to avoid journal replay. `cp -a` plus root-directory restoration is intended to preserve metadata, but it is not proof by itself. Capability xattrs and SELinux labels must still pass the separate tree metadata audit before a rebuild is trusted. The system_ext audit also checks whether the host has a mounted SELinux LSM; without it, `security.selinux` visibility is marked incomplete and cannot be treated as verified.
 
 ## Metadata verifier
 
