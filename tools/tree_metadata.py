@@ -81,12 +81,12 @@ def copy_root_metadata(source, destination):
     source_attrs = xattrs(source)
     destination_names = set(os.listxattr(destination, follow_symlinks=False))
     for name in destination_names - set(source_attrs):
-        os.removexattr(destination, name, follow_symlinks=False)
-    os.chown(destination, source_st.st_uid, source_st.st_gid, follow_symlinks=False)
-    os.chmod(destination, stat.S_IMODE(source_st.st_mode), follow_symlinks=False)
+        os.removexattr(destination, name)
+    os.chown(destination, source_st.st_uid, source_st.st_gid)
+    os.chmod(destination, stat.S_IMODE(source_st.st_mode))
     for name, encoded in source_attrs.items():
-        os.setxattr(destination, name, base64.b64decode(encoded), follow_symlinks=False)
-    os.utime(destination, ns=(source_st.st_atime_ns, source_st.st_mtime_ns), follow_symlinks=False)
+        os.setxattr(destination, name, base64.b64decode(encoded))
+    os.utime(destination, ns=(source_st.st_atime_ns, source_st.st_mtime_ns))
 
 
 def snapshot(root):
