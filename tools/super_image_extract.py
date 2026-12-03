@@ -90,6 +90,8 @@ def _sparse_has_lp_geometry(path):
             if total_size != chunk_header_size + payload_size:
                 return False
             data_offset = stream.tell()
+            if data_offset + payload_size > image.stat().st_size:
+                return False
             logical_size = chunk_blocks * block_size
             if chunk_type == 0xCAC1:
                 for target in (4096, 8192):
@@ -102,8 +104,6 @@ def _sparse_has_lp_geometry(path):
                 stream.seek(data_offset + payload_size)
             if chunk_type != 0xCAC4:
                 logical_offset += logical_size
-            if found:
-                return True
         return found and logical_offset == total_blocks * block_size
 
 
