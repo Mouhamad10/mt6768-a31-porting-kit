@@ -1,0 +1,196 @@
+import json
+import os
+import pathlib
+import struct
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from tools.super_image_extract import extract_super, sparse_expanded_size
+
+
+class SuperImageExtractTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.temp.name)
+        self.tools = self.root / "bin"
+        self.tools.mkdir()
+        self.super = self.root / "super.img"
+        self.super.write_bytes(b"RAW-SUPER" + b"\0" * 8192)
+        self.metadata = {
+            "partitions": [
+                {"name": "system", "group_name": "main", "size": "8192", "is_dynamic": True},
+                {"name": "vendor", "group_name": "main", "size": "4096", "is_dynamic": True},
+                {"name": "product", "group_name": "main", "size": "4096", "is_dynamic": True},
+            ]
+        }
+        self.env = os.environ.copy()
+        self.env["LP_FIXTURE"] = json.dumps(self.metadata)
+        self.env["LP_CALL_LOG"] = str(self.root / "calls.jsonl")
+        self.lpdump = self._tool("lpdump", """#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ['LP_CALL_LOG'], 'a') as f: f.write(json.dumps(['lpdump'] + sys.argv[1:]) + '\\n')
+print(os.environ['LP_FIXTURE'])
+""")
+        self.lpunpack = self._tool("lpunpack", """#!/usr/bin/env python3
+import json, os, pathlib, sys
+args=sys.argv[1:]
+with open(os.environ['LP_CALL_LOG'], 'a') as f: f.write(json.dumps(['lpunpack'] + args) + '\\n')
+out=pathlib.Path(args[-1]); out.mkdir(parents=True, exist_ok=True)
+meta=json.loads(os.environ['LP_FIXTURE'])
+names=[x.split('=',1)[1] for x in args if x.startswith('--partition=')]
+if not names: names=[x['name'] for x in meta['partitions']]
+for item in meta['partitions']:
+ if item['name'] in names: (out/(item['name']+'.img')).write_bytes(b'P'*int(item['size']))
+""")
+        self.simg2img = self._tool("simg2img", """#!/usr/bin/env python3
+import pathlib, shutil, sys
+shutil.copyfile(sys.argv[1],sys.argv[2])
+""")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _tool(self, name, body):
+        path = self.tools / name
+        path.write_text(body)
+        path.chmod(0o755)
+        return str(path)
+
+    def _extract(self, dest, **kwargs):
+        return extract_super(
+            self.super, dest, lpdump_path=self.lpdump,
+            lpunpack_path=self.lpunpack, simg2img_path=self.simg2img,
+            **kwargs
+        )
+
+    def test_extracts_requested_partition_and_records_provenance(self):
+        dest = self.root / "out"
+        report = self._extract(dest, slot=1, partitions=["system"])
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(report["metadata_slot"], 1)
+        self.assertEqual([x["name"] for x in report["extracted_partitions"]], ["system"])
+        self.assertEqual((dest / "system.img").stat().st_size, 8192)
+        self.assertFalse((dest / "vendor.img").exists())
+        self.assertTrue((dest / "super-extraction-report.json").is_file())
+        calls = [json.loads(x) for x in (self.root / "calls.jsonl").read_text().splitlines()]
+        self.assertIn("--slot=1", calls[0])
+        self.assertIn("--slot=1", calls[1])
+        self.assertIn("--partition=system", calls[1])
+
+    def test_default_extracts_all_partitions(self):
+        dest = self.root / "all"
+        report = self._extract(dest)
+        self.assertEqual(report["selected_partition_count"], 3)
+        self.assertEqual({p.name for p in dest.glob("*.img")}, {"system.img", "vendor.img", "product.img"})
+
+    def test_missing_partition_fails_without_publishing_output(self):
+        dest = self.root / "missing"
+        with self.assertRaisesRegex(ValueError, "absent from selected LP metadata"):
+            self._extract(dest, partitions=["system_ext"])
+        self.assertFalse(dest.exists())
+
+    def test_declared_output_limit_fails_before_lpunpack(self):
+        dest = self.root / "limited"
+        with self.assertRaisesRegex(ValueError, "exceed configured output byte limit"):
+            self._extract(dest, partitions=["system", "vendor"], max_bytes=8192)
+        self.assertFalse(dest.exists())
+        calls = [json.loads(x) for x in (self.root / "calls.jsonl").read_text().splitlines()]
+        self.assertEqual([x[0] for x in calls], ["lpdump"])
+
+    def test_unsafe_metadata_partition_name_is_rejected(self):
+        self.env["LP_FIXTURE"] = json.dumps({"partitions": [
+            {"name": "../system", "size": "4096"}
+        ]})
+        with self._patched_env():
+            with self.assertRaisesRegex(RuntimeError, "unsafe partition name"):
+                self._extract(self.root / "unsafe")
+
+    def test_non_sector_aligned_metadata_size_is_rejected(self):
+        self.env["LP_FIXTURE"] = json.dumps({"partitions": [
+            {"name": "system", "size": "4097"}
+        ]})
+        with self._patched_env():
+            with self.assertRaisesRegex(RuntimeError, "sector-aligned"):
+                self._extract(self.root / "bad-size")
+
+    def test_symlink_destination_is_rejected(self):
+        target = self.root / "target"
+        target.mkdir()
+        link = self.root / "link"
+        link.symlink_to(target, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "must not be symlinks"):
+            self._extract(link)
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_nonempty_destination_is_not_overwritten(self):
+        dest = self.root / "existing"
+        dest.mkdir()
+        keep = dest / "keep.txt"
+        keep.write_text("preserve")
+        with self.assertRaisesRegex(ValueError, "empty directory"):
+            self._extract(dest)
+        self.assertEqual(keep.read_text(), "preserve")
+
+    def test_lpunpack_failure_does_not_publish_partial_tree(self):
+        broken = self._tool("lpunpack-fail", "#!/usr/bin/env python3\nraise SystemExit(9)\n")
+        with self.assertRaisesRegex(RuntimeError, "lpunpack extraction failed"):
+            extract_super(self.super, self.root / "failed", lpdump_path=self.lpdump,
+                          lpunpack_path=broken)
+        self.assertFalse((self.root / "failed").exists())
+
+    def test_sparse_super_is_unsparsed_with_exact_size_check(self):
+        sparse = self.root / "super-sparse.img"
+        header = bytearray(28)
+        header[:4] = bytes.fromhex("3aff26ed")
+        struct.pack_into("<H", header, 4, 1)
+        struct.pack_into("<H", header, 8, 28)
+        struct.pack_into("<H", header, 10, 12)
+        struct.pack_into("<I", header, 12, 4096)
+        struct.pack_into("<I", header, 16, 2)
+        struct.pack_into("<I", header, 20, 1)
+        sparse.write_bytes(header + b"fake-chunk")
+        raw_fixture = self.root / "raw-fixture"
+        raw_fixture.write_bytes(b"R" * 8192)
+        self._tool("simg2img", "#!/usr/bin/env python3\nimport shutil,sys\nshutil.copyfile("+repr(str(raw_fixture))+",sys.argv[2])\n")
+        report = extract_super(sparse, self.root / "sparse-out", lpdump_path=self.lpdump,
+                               lpunpack_path=self.lpunpack, simg2img_path=self.simg2img)
+        self.assertEqual(report["input"]["format"], "android_sparse")
+        self.assertFalse((self.root / "sparse-out" / "super.raw.img").exists())
+
+    def test_sparse_declared_size_is_bounded(self):
+        sparse = self.root / "super-sparse.img"
+        header = bytearray(28)
+        header[:4] = bytes.fromhex("3aff26ed")
+        struct.pack_into("<H", header, 4, 1)
+        struct.pack_into("<H", header, 8, 28)
+        struct.pack_into("<H", header, 10, 12)
+        struct.pack_into("<I", header, 12, 4096)
+        struct.pack_into("<I", header, 16, 4)
+        struct.pack_into("<I", header, 20, 1)
+        sparse.write_bytes(header + b"fake")
+        with self.assertRaisesRegex(ValueError, "expanded super image exceeds"):
+            extract_super(sparse, self.root / "sparse-limited", max_bytes=8192,
+                          lpdump_path=self.lpdump, lpunpack_path=self.lpunpack,
+                          simg2img_path=self.simg2img)
+
+    class _patched_env:
+        def __enter__(self):
+            self.old = os.environ.get("LP_FIXTURE")
+            os.environ["LP_FIXTURE"] = SuperImageExtractTests.current_env_fixture
+        def __exit__(self, *args):
+            if self.old is None:
+                os.environ.pop("LP_FIXTURE", None)
+            else:
+                os.environ["LP_FIXTURE"] = self.old
+
+    def test_sparse_size_parser_rejects_bad_geometry(self):
+        sparse = self.root / "bad.img"
+        sparse.write_bytes(bytes.fromhex("3aff26ed") + b"\0" * 24)
+        with self.assertRaisesRegex(ValueError, "unsupported or malformed|invalid Android sparse geometry"):
+            sparse_expanded_size(sparse, 1024 * 1024)
+
+
+if __name__ == "__main__":
+    unittest.main()
