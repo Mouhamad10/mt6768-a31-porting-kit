@@ -26,6 +26,12 @@ class AnalyzerTests(unittest.TestCase):
  def test_raw_super_geometry_magic(self):
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d)/'super.img';b=bytearray(8192);b[4096:4100]=bytes.fromhex('67446c61');p.write_bytes(b);self.assertEqual(detect(p),'android_super')
+ def test_zstd_magic(self):
+  with tempfile.TemporaryDirectory() as d:
+   p=pathlib.Path(d)/'system.img.zst';p.write_bytes(bytes.fromhex('28b52ffd')+bytes(32));self.assertEqual(detect(p),'zstd')
+ def test_raw_super_backup_geometry_magic(self):
+  with tempfile.TemporaryDirectory() as d:
+   p=pathlib.Path(d)/'super-backup.img';b=bytearray(8196);b[8192:8196]=bytes.fromhex('67446c61');p.write_bytes(b);self.assertEqual(detect(p),'android_super')
  def test_7z_magic(self):
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d)/'archive.7z';p.write_bytes(bytes.fromhex('377abcaf271c')+bytes(20));self.assertEqual(detect(p),'7z')
