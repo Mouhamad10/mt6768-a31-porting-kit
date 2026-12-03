@@ -20,6 +20,9 @@ def detect(path):
         if f.read(2)==bytes.fromhex("53ef"): return "ext4"
         f.seek(1024)
         if f.read(4)==bytes.fromhex("1020f5f2"): return "f2fs"
+        if p.stat().st_size >= 8192:
+            f.seek(4096)
+            if f.read(4)==bytes.fromhex("67446c61"): return "android_super"
         if head[:6]==b"\xfd7zXZ\x00": return "xz"
         if head[:2]==b"\x1f\x8b": return "gzip"
         if head[:4]==bytes.fromhex("04224d18"): return "lz4"
