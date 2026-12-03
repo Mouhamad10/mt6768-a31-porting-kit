@@ -49,6 +49,7 @@ jobs:
 
       - name: Validate workflow inputs
         env:
+          GSI_URL: ${{ github.event.inputs.gsi_url }}
           DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
           FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
           COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
@@ -56,7 +57,7 @@ jobs:
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
         run: |
           set -e
-          [ -n "${GSI_URL:-}" ] || { echo "::error::gsi_url is required"; exit 1; }\n          [ -n "${GSI_URL:-}" ] || { echo "::error::gsi_url is required"; exit 1; }
+          [ -n "${GSI_URL:-}" ] || { echo "::error::gsi_url is required"; exit 1; }
           D="$DENSITY"
           F="$FORMAT"
           L="$LABEL"
@@ -272,8 +273,9 @@ jobs:
           OUT="system-a31-$LABEL"
           FMT="$FORMAT"
           if grep -qE "SRC=(mount|tree)$" src.txt; then
-            # Record a content/link manifest of the final edited tree before filesystem construction.
-            # Record post-recipe content and complete filesystem metadata before rebuilding.\n            sudo python3 ../kit/tools/tree_metadata.py snapshot sysroot source-metadata.json\n            if [ "$FMT" = "erofs" ]; then
+            # Snapshot final post-recipe content and Android filesystem metadata before image construction.
+            sudo python3 ../kit/tools/tree_metadata.py snapshot sysroot source-metadata.json
+            if [ "$FMT" = "erofs" ]; then
               case "$COMPRESSION" in
                 lz4) sudo mkfs.erofs -zlz4 "$OUT.img" sysroot ;;
                 lz4hc) sudo mkfs.erofs -zlz4hc,$COMPRESSION_LEVEL "$OUT.img" sysroot ;;
@@ -313,8 +315,9 @@ jobs:
           fi
           VERIFIED_PROPS="$(sudo find verify-root -type f -name build.prop | wc -l)"
           [ "$VERIFIED_PROPS" -gt 0 ] || { sudo umount verify-root; echo "::error::no build.prop found in output"; exit 1; }
-          sudo python3 ../kit/tools/tree_metadata.py compare source-metadata.json verify-root --report output-metadata-check.json\n          sudo umount verify-root
-          echo "Verified read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS)."
+          sudo python3 ../kit/tools/tree_metadata.py compare source-metadata.json verify-root --report output-metadata-check.json
+          sudo umount verify-root
+          echo "Verified read-only mount, density=$LCD_DENSITY, and complete content and filesystem metadata manifest (build.prop files: $VERIFIED_PROPS)."
           mkdir -p dist
           mv "$OUT.img" dist/
           echo "$OUT" > outname.txt
