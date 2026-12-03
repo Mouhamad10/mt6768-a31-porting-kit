@@ -112,6 +112,10 @@ def normalize(src,dst,limit=MAX_OUTPUT):
     tool=shutil.which('lz4')
     if not tool:raise RuntimeError('lz4 missing')
     run_bounded([tool,'-d','-c',str(current)],nxt)
+   elif head[:4]==bytes.fromhex('28b52ffd'):
+    tool=shutil.which('zstd')
+    if not tool:raise RuntimeError('zstd missing')
+    run_bounded([tool,'-d','-c',str(current)],nxt)
    else:
     break
    if not nxt.is_file() or nxt.stat().st_size>limit:raise ValueError('normalized output exceeds limit')
