@@ -14,6 +14,14 @@ Use AOSP `system/extras/partition_tools` tools built for the host platform. Do n
 
 ## Usage
 
+Detect raw or Android-sparse LP geometry without unsparsing the entire image:
+
+```sh
+python3 tools/super_image_extract.py super.img --detect
+```
+
+The command prints `android_dynamic_super` and exits 0 when LP geometry is found; otherwise it prints `not_super` and exits 1. This is a geometry prefilter, not a substitute for the subsequent `lpdump` metadata validation.
+
 Extract the explicitly named A-side logical partition using metadata copy 0:
 
 ```sh
