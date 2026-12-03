@@ -359,8 +359,7 @@ jobs:
           test -s "$OUT.img" || { echo "::error::output image is empty"; exit 1; }
           OUT_BYTES="$(stat -c %s "$OUT.img")"
           if [ -n "$SYSTEM_LIMIT" ]; then
-            [ "$OUT_BYTES" -le "$SYSTEM_LIMIT" ] || { echo "::error::output image ($OUT_BYTES bytes) exceeds target system partition ($SYSTEM_LIMIT bytes)"; exit 1; }
-            CAPACITY_STATUS="PASS"
+            if [ "$OUT_BYTES" -le "$SYSTEM_LIMIT" ]; then CAPACITY_STATUS="PASS"; else CAPACITY_STATUS="FAIL"; fi
           else
             CAPACITY_STATUS="NOT_ASSESSED"
             echo "::warning::No exact target system partition capacity supplied; output is not certified flash-fit."
@@ -372,9 +371,14 @@ jobs:
           data["output_size_bytes"]=int(sys.argv[1])
           data["target_system_partition_limit_bytes"]=int(sys.argv[2]) if sys.argv[2] else None
           data["partition_capacity_status"]=sys.argv[3]
-          data["porting_status"]="image_built_capacity_verified" if sys.argv[3]=="PASS" else "image_built_capacity_not_assessed"
+          data["porting_status"]={"PASS":"image_built_capacity_verified","FAIL":"image_built_but_exceeds_target_partition","NOT_ASSESSED":"image_built_capacity_not_assessed"}[sys.argv[3]]
           p.write_text(json.dumps(data,indent=2)+"\n")
           PY
+          echo "- System partition capacity check: $CAPACITY_STATUS ($OUT_BYTES bytes output; limit: ${SYSTEM_LIMIT:-not supplied})" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CAPACITY_STATUS" = "FAIL" ]; then
+            echo "::error::output image ($OUT_BYTES bytes) exceeds target system partition ($SYSTEM_LIMIT bytes)"
+            exit 1
+          fi
           OUTTYPE="$(file -b "$OUT.img")"
           echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $OUTTYPE"
           # Content-level verification: mount the rebuilt image read-only and confirm the requested density survived.
@@ -426,7 +430,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload filesystem metadata verification reports
-        if: steps.normalize.outputs.processable == 'true'
+        if: always() && steps.normalize.outputs.processable == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: a31-filesystem-verification
