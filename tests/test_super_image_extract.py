@@ -119,6 +119,17 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
         self.assertEqual(report["selected_partition_count"], 3)
         self.assertEqual({p.name for p in dest.glob("*.img")}, {"system.img", "vendor.img", "product.img"})
 
+    def test_backing_device_larger_than_raw_image_is_rejected(self):
+        fixture = json.dumps({
+            "block_devices": [{"name": "super", "size": "16777216", "block_size": "4096"}],
+            "partitions": [{"name": "system", "size": "4096", "is_dynamic": True}],
+        })
+        with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
+            with self.assertRaisesRegex(RuntimeError, "exceeds raw super image size"):
+                self._extract(self.root / "truncated-super")
+        calls = [json.loads(x) for x in (self.root / "calls.jsonl").read_text().splitlines()]
+        self.assertEqual([x[0] for x in calls], ["lpdump"])
+
     def test_multi_device_super_metadata_is_rejected_before_unpack(self):
         fixture = json.dumps({
             "block_devices": [{"name": "super", "size": "8192", "block_size": "4096"}, {"name": "super2", "size": "8192", "block_size": "4096"}],
