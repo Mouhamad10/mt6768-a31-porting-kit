@@ -10,7 +10,7 @@ class RebuildTests(unittest.TestCase):
  def test_invalid_compression_rejected(self):
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d);tree=p/'tree';tree.mkdir()
-   with self.assertRaises(ValueError):rebuild(tree,p/'out','lz4hc')
+   with self.assertRaises(ValueError):rebuild(tree,p/'out','zstd')
  def test_output_inside_tree_rejected(self):
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d);tree=p/'tree';tree.mkdir()
@@ -24,6 +24,18 @@ class RebuildTests(unittest.TestCase):
    with patch('tools.erofs_rebuild.shutil.which',side_effect=lambda x:'/fake/'+x if x in ('mkfs.erofs','fsck.erofs') else None),patch('tools.erofs_rebuild.subprocess.run',side_effect=fake_run):
     r=rebuild(tree,out,'lz4')
    self.assertTrue(out.exists());self.assertTrue(out.with_suffix('.erofs.report.json').exists());self.assertEqual(r['fsck_erofs']['returncode'],0)
+ def test_lz4hc_build_uses_expected_compression_flag(self):
+  with tempfile.TemporaryDirectory() as d:
+   p=pathlib.Path(d);tree=p/'tree';tree.mkdir();out=p/'image.erofs';seen=[]
+   def fake_run(cmd,**kw):
+    seen.append(cmd)
+    if 'mkfs.erofs' in cmd[0]:pathlib.Path(cmd[-2]).write_bytes(b'fake erofs')
+    return type('R',(),{'returncode':0,'stdout':'ok','stderr':''})()
+   with patch('tools.erofs_rebuild.shutil.which',side_effect=lambda x:'/fake/'+x if x in ('mkfs.erofs','fsck.erofs') else None),patch('tools.erofs_rebuild.subprocess.run',side_effect=fake_run):
+    r=rebuild(tree,out,'lz4hc')
+   self.assertIn('-zlz4hc',seen[0])
+   self.assertEqual(r['compression'],'lz4hc')
+
  def test_fsck_failure_discards_stage(self):
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d);tree=p/'tree';tree.mkdir();out=p/'image.erofs';out.write_bytes(b'old image')
