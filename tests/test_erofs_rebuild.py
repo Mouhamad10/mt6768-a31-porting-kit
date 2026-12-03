@@ -11,6 +11,11 @@ class RebuildTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d);tree=p/'tree';tree.mkdir()
    with self.assertRaises(ValueError):rebuild(tree,p/'out','zstd')
+ def test_invalid_lz4hc_level_rejected(self):
+  with tempfile.TemporaryDirectory() as d:
+   p=pathlib.Path(d);tree=p/'tree';tree.mkdir()
+   with self.assertRaises(ValueError):rebuild(tree,p/'out','lz4hc',13)
+
  def test_output_inside_tree_rejected(self):
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d);tree=p/'tree';tree.mkdir()
@@ -33,7 +38,7 @@ class RebuildTests(unittest.TestCase):
     return type('R',(),{'returncode':0,'stdout':'ok','stderr':''})()
    with patch('tools.erofs_rebuild.shutil.which',side_effect=lambda x:'/fake/'+x if x in ('mkfs.erofs','fsck.erofs') else None),patch('tools.erofs_rebuild.subprocess.run',side_effect=fake_run):
     r=rebuild(tree,out,'lz4hc')
-   self.assertIn('-zlz4hc',seen[0])
+   self.assertIn('-zlz4hc,12',seen[0])
    self.assertEqual(r['compression'],'lz4hc')
 
  def test_fsck_failure_discards_stage(self):
