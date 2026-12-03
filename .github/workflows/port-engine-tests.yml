@@ -49,7 +49,7 @@ jobs:
           trap 'rm -rf "$TMP"' EXIT
           mkdir -p "$TMP/images"
           dd if=/dev/zero of="$TMP/images/system.img" bs=4096 count=1 status=none
-          printf '\\123\\357' | dd of="$TMP/images/system.img" bs=1 seek=1080 conv=notrunc status=none
+          printf '\123\357' | dd of="$TMP/images/system.img" bs=1 seek=1080 conv=notrunc status=none
           (cd "$TMP" && 7z a -t7z donor.7z images/system.img >/dev/null)
           python3 tools/gsi_archive_inventory.py "$TMP/donor.7z" --json "$TMP/inventory.json" >/dev/null
           grep -q 'images/system.img' "$TMP/inventory.json"
