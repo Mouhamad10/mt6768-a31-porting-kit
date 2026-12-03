@@ -257,14 +257,31 @@ def stage15():
 
 
 def stage16():
-    """Audit partition directory/layout and build.prop presence/size."""
+    """Audit partition layout only when the input is a multi-partition tree.
+
+    A system.img extraction is already rooted at /system. Treating absent
+    sibling partitions as missing would create false alarms because vendor,
+    product, odm and system_ext are not payloads of a system-only image.
+    """
     expected=("system","system_ext","product","vendor","odm")
-    details={}
-    for name in expected:
-        p=ROOT/name
-        details[name]={"present":p.exists(),"build_prop":(str(p/"build.prop") if (p/"build.prop").is_file() else None),"bytes":sum(x.stat().st_size for x in p.rglob("*") if x.is_file()) if p.exists() else 0}
-    absent=[k for k,v in details.items() if not v["present"]]
-    record("16-partition-layout","needs-review" if absent else "audit",{"partitions":details,"missing":absent})
+    # A super/root tree has a child directory named system. A standalone
+    # system.img tree normally has build.prop at its root instead.
+    if (ROOT/"system").is_dir():
+        details={}
+        for name in expected:
+            p=ROOT/name
+            details[name]={"present":p.exists(),"build_prop":(str(p/"build.prop") if (p/"build.prop").is_file() else None),"bytes":sum(x.stat().st_size for x in p.rglob("*") if x.is_file()) if p.exists() else 0}
+        absent=[k for k,v in details.items() if not v["present"]]
+        record("16-partition-layout","needs-review" if absent else "audit",
+               {"scope":"multi-partition-tree","partitions":details,"missing":absent})
+    elif (ROOT/"build.prop").is_file():
+        record("16-partition-layout","not-assessable",
+               {"scope":"system-image-root",
+                "system_build_prop":str(ROOT/"build.prop"),
+                "reason":"A system-only image does not contain sibling logical partitions; their presence cannot be inferred from this input."})
+    else:
+        record("16-partition-layout","needs-review",
+               {"scope":"unknown","reason":"Input root is neither a recognizable system-image root nor a multi-partition tree."})
 
 def stage17():
     """Inventory SELinux file-context rule files."""
