@@ -127,9 +127,9 @@ def _vintf_inventory(root, side):
     if not base.is_dir() or base.is_symlink():
         return results, errors
     for path in sorted(base.rglob("*.xml")):
-        if path.is_symlink() or not path.is_file():
-            continue
         rel = path.relative_to(root).as_posix()
+        if _path_has_symlink_ancestor(root, rel) or path.is_symlink() or not path.is_file():
+            continue
         try:
             tree = ET.parse(path)
         except (ET.ParseError, OSError) as exc:
