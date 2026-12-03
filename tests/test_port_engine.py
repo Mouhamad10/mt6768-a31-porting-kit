@@ -13,7 +13,7 @@ class EngineTests(unittest.TestCase):
    p=pathlib.Path(td);d=self.run_engine(p,self.log(p));self.assertIn('netbpf-load-fail',d['matched_signature_ids']);self.assertIn('bpfloader-reboot',d['matched_signature_ids']);self.assertTrue(d['correlations']);self.assertTrue(d["patch_knowledge"]["matched_candidates"]);self.assertTrue(all(not x["auto_apply"] for x in d["patch_knowledge"]["matched_candidates"]))
  def test_unrelated_log_has_no_patch_knowledge_candidates(self):
   with tempfile.TemporaryDirectory() as td:
-   p=pathlib.Path(td);log=p/'unrelated.log';log.write_text('ordinary boot completed\\n')
+   p=pathlib.Path(td);log=p/'unrelated.log';log.write_text('ordinary boot completed\n')
    d=self.run_engine(p,log)
    self.assertEqual([],d['patch_knowledge']['matched_candidates'])
    self.assertEqual('review-only; knowledge-base entries never become patch operations',d['patch_knowledge']['policy'])
@@ -42,14 +42,14 @@ class EngineTests(unittest.TestCase):
 
  def test_exact_replacement_proposal_and_apply_rollback(self):
   with tempfile.TemporaryDirectory() as td:
-   p=pathlib.Path(td);tree=p/'tree';tree.mkdir();f=tree/'init.rc';f.write_text('service demo /system/bin/demo\\n    disabled\\n');h=hashlib.sha256(f.read_bytes()).hexdigest()
-   rec=p/'rec.json';rec.write_text(json.dumps({'recipes':[{'id':'replace','type':'replace_exact','trigger_signatures':['netbpf-load-fail'],'path':'init.rc','before_text':'    disabled\\n','after_text':'    oneshot\\n','expected_sha256':h}]}))
-   log=self.log(p);d=self.run_engine(p,log,tree,rec);self.assertEqual(f.read_text(),'service demo /system/bin/demo\\n    disabled\\n');self.assertEqual(d['repair_candidates'][0]['op'],'replace_exact')
-   self.run_engine(p,log,tree,rec,True);self.assertEqual(f.read_text(),'service demo /system/bin/demo\\n    oneshot\\n')
+   p=pathlib.Path(td);tree=p/'tree';tree.mkdir();f=tree/'init.rc';f.write_text('service demo /system/bin/demo\n    disabled\n');h=hashlib.sha256(f.read_bytes()).hexdigest()
+   rec=p/'rec.json';rec.write_text(json.dumps({'recipes':[{'id':'replace','type':'replace_exact','trigger_signatures':['netbpf-load-fail'],'path':'init.rc','before_text':'    disabled\n','after_text':'    oneshot\n','expected_sha256':h}]}))
+   log=self.log(p);d=self.run_engine(p,log,tree,rec);self.assertEqual(f.read_text(),'service demo /system/bin/demo\n    disabled\n');self.assertEqual(d['repair_candidates'][0]['op'],'replace_exact')
+   self.run_engine(p,log,tree,rec,True);self.assertEqual(f.read_text(),'service demo /system/bin/demo\n    oneshot\n')
    subprocess.run(['python3',str(ROOT/'tools/system_patch.py'),'rollback',str(tree),str(p/'rb.json')],check=True);self.assertIn('disabled',f.read_text())
  def test_exact_replacement_ambiguous_rejected(self):
   with tempfile.TemporaryDirectory() as td:
-   p=pathlib.Path(td);tree=p/'tree';tree.mkdir();f=tree/'rc';f.write_text('x\\nx\\n');h=hashlib.sha256(f.read_bytes()).hexdigest();rec=p/'rec.json'
-   rec.write_text(json.dumps({'recipes':[{'id':'amb','type':'replace_exact','trigger_signatures':['netbpf-load-fail'],'path':'rc','before_text':'x\\n','after_text':'y\\n','expected_sha256':h}]}))
+   p=pathlib.Path(td);tree=p/'tree';tree.mkdir();f=tree/'rc';f.write_text('x\nx\n');h=hashlib.sha256(f.read_bytes()).hexdigest();rec=p/'rec.json'
+   rec.write_text(json.dumps({'recipes':[{'id':'amb','type':'replace_exact','trigger_signatures':['netbpf-load-fail'],'path':'rc','before_text':'x\n','after_text':'y\n','expected_sha256':h}]}))
    d=self.run_engine(p,self.log(p),tree,rec);self.assertFalse(d['repair_candidates']);self.assertTrue(d['rejected_recipes'])
 if __name__=='__main__':unittest.main()
