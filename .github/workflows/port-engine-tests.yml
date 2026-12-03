@@ -53,7 +53,7 @@ jobs:
             printf "A31-SUPER-SLOT-B-TEST" > /tmp/a31-super/system_b.img
             truncate -s 4096 /tmp/a31-super/system_a.img
             truncate -s 4096 /tmp/a31-super/system_b.img
-            lpmake --metadata-size=65536 --metadata-slots=2 --device-size=auto --alignment=4096 \
+            lpmake --metadata-size=65536 --metadata-slots=2 --device-size=16777216 --alignment=4096 \
               --group=main:8192 \
               --partition=system_a:readonly:4096:main \
               --partition=system_b:readonly:4096:main \
@@ -62,11 +62,8 @@ jobs:
               --sparse --output=/tmp/a31-super/super.img
             python3 tools/super_image_extract.py /tmp/a31-super/super.img /tmp/a31-super/out-a --partition system_a --slot 0
             python3 tools/super_image_extract.py /tmp/a31-super/super.img /tmp/a31-super/out-b --partition system_b --slot 1
-            python3 - <<PY
-          import json
-          assert json.load(open("/tmp/a31-super/out-a/super-extraction-report.json"))["extracted_partitions"][0]["name"] == "system_a"
-          assert json.load(open("/tmp/a31-super/out-b/super-extraction-report.json"))["extracted_partitions"][0]["name"] == "system_b"
-          PY
+            python3 -c "import json; assert json.load(open('/tmp/a31-super/out-a/super-extraction-report.json'))['extracted_partitions'][0]['name'] == 'system_a'"
+            python3 -c "import json; assert json.load(open('/tmp/a31-super/out-b/super-extraction-report.json'))['extracted_partitions'][0]['name'] == 'system_b'"
             cmp /tmp/a31-super/system_a.img /tmp/a31-super/out-a/system_a.img
             cmp /tmp/a31-super/system_b.img /tmp/a31-super/out-b/system_b.img
           '
