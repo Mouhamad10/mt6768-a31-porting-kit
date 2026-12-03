@@ -6,8 +6,31 @@ ROOT = pathlib.Path(os.environ.get("SYSROOT", "sysroot")).resolve()
 DENSITY = os.environ.get("LCD_DENSITY", "420")
 if not re.fullmatch(r"[1-9][0-9]{2,3}", DENSITY) or not 100 <= int(DENSITY) <= 1000:
     raise ValueError("LCD_DENSITY must be an integer between 100 and 1000")
+PROFILE_PATH = pathlib.Path(os.environ.get("A31_TARGET_PROFILES", pathlib.Path(__file__).with_name("target_profiles.json")))
+TARGET_MODEL = os.environ.get("A31_TARGET_MODEL", "SM-A315F")
+try:
+    PROFILES = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+    TARGET_PROFILE = PROFILES["profiles"][TARGET_MODEL]
+except (OSError, KeyError, ValueError, TypeError) as exc:
+    PROFILES = {"schema": "unavailable"}
+    TARGET_PROFILE = {}
 REPORT = pathlib.Path("compat-report.json")
-report = {"device": "Samsung A31 MT6768 / stock vendor Android 12 / kernel 4.14", "stages": [], "changed": [], "warnings": []}
+report = {
+    "device": "Samsung Galaxy A31 " + TARGET_MODEL + " / MT6768",
+    "target_profile": {
+        "model": TARGET_MODEL,
+        "soc": TARGET_PROFILE.get("soc"),
+        "vendor_base": TARGET_PROFILE.get("vendor_base"),
+        "kernel_baseline": TARGET_PROFILE.get("kernel_baseline"),
+        "system_ext_layout": TARGET_PROFILE.get("system_ext_layout"),
+        "system_partition_limit_bytes": TARGET_PROFILE.get("system_partition_limit_bytes"),
+        "capacity_verified": TARGET_PROFILE.get("capacity_verified", False),
+        "profile_schema": PROFILES.get("schema"),
+    },
+    "stages": [], "changed": [], "warnings": []
+}
+if not TARGET_PROFILE:
+    report["warnings"].append("Target device profile unavailable; partition layout conclusions are limited.")
 
 def record(stage, status, details):
     report["stages"].append({"stage": stage, "status": status, "details": details})
@@ -287,9 +310,10 @@ def stage16():
     sibling partitions as missing would create false alarms because vendor,
     product, odm and system_ext are not payloads of a system-only image.
     """
-    # The documented A31 layout has logical system/vendor/product/odm;
-    # system_ext content is merged beneath system, not required as a sibling.
-    expected=("system","vendor","product","odm")
+    # Partition expectations come from the selected device profile, not from
+    # assumptions about the donor GSI's logical-partition layout.
+    expected=tuple(TARGET_PROFILE.get("logical_partitions",("system","vendor","product","odm")))
+    system_ext_layout=TARGET_PROFILE.get("system_ext_layout","unknown")
     if (ROOT/"system").is_dir():
         details={}
         for name in expected:
@@ -298,11 +322,12 @@ def stage16():
         absent=[k for k,v in details.items() if not v["present"]]
         separate_system_ext=(ROOT/"system_ext").exists()
         merged_system_ext=(ROOT/"system"/"system_ext").exists()
-        record("16-partition-layout","needs-review" if absent or separate_system_ext else "audit",
+        unexpected_system_ext=separate_system_ext and system_ext_layout=="merged_under_system"
+        record("16-partition-layout","needs-review" if absent or unexpected_system_ext or system_ext_layout=="unknown" else "audit",
                {"scope":"multi-partition-tree","partitions":details,"missing":absent,
-                "system_ext":{"target_layout":"merged-under-system","merged_path_present":merged_system_ext,
+                "system_ext":{"target_layout":system_ext_layout,"merged_path_present":merged_system_ext,
                               "separate_partition_present":separate_system_ext,
-                              "note":"A separate system_ext directory is reported for review; it is not a required A31 sibling logical partition."}})
+                              "note":"A separate system_ext sibling is reviewed when the selected target profile declares system_ext merged beneath system."}})
     elif (ROOT/"build.prop").is_file():
         record("16-partition-layout","not-assessable",
                {"scope":"system-image-root",
