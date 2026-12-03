@@ -17,9 +17,8 @@ on:
   workflow_dispatch:
     inputs:
       gsi_url:
-        description: "Direct URL to the GSI (.img / .img.xz / .gz / .lz4 / .zip / .7z)"
+        description: "Direct URL to a GSI image/archive, OTA payload.bin, or super.img"
         required: true
-        default: "https://pixeldrain.com/api/file/k6mft1kM?download"
       label:
         description: "Short name for the output"
         default: "gsi"
@@ -52,7 +51,8 @@ jobs:
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
         run: |
           set -e
-          [ -n "${GSI_URL:-}" ] || { echo "::error::gsi_url is required"; exit 1; }\n          D="$DENSITY"
+          [ -n "${GSI_URL:-}" ] || { echo "::error::gsi_url is required"; exit 1; }\n          [ -n "${GSI_URL:-}" ] || { echo "::error::gsi_url is required"; exit 1; }
+          D="$DENSITY"
           F="$FORMAT"
           L="$LABEL"
           [[ "$D" =~ ^[0-9]+$ ]] && [ "$D" -ge 100 ] && [ "$D" -le 1000 ] || { echo "::error::density must be 100..1000"; exit 1; }
@@ -138,6 +138,8 @@ jobs:
             curl -fL --retry 8 --retry-all-errors --retry-delay 8 --connect-timeout 40 --max-time 1800 --max-filesize 8589934592 --progress-bar -o gsi.src "$URL"
           fi
           test -s gsi.src
+          SIZE="$(stat -c %s gsi.src)"
+          [ "$SIZE" -le 8589934592 ] || { echo "::error::Downloaded source exceeds 8 GiB intake limit"; exit 1; }
           ls -lh gsi.src; echo "type: $(file -b gsi.src)"
           if file gsi.src | grep -qiE 'HTML|ASCII text'; then
             echo "::error::URL returned HTML/text, not a payload."
