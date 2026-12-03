@@ -27,7 +27,7 @@
         ],
         "lz4hc_note": "LZ4HC is a mkfs-side encoder mode/level; the kernel uses its LZ4 decompressor for the resulting LZ4 stream.",
         "evidence_status": "source_and_defconfig_only",
-        "runtime_mount_test": false
+        "a31_kernel_runtime_mount_test": false
       },
       "system_ext_layout": "merged_under_system",
       "logical_partitions": [
