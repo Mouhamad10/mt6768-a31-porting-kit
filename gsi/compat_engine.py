@@ -2,7 +2,7 @@
 """Evidence-gated A31 system compatibility audit and safe property recipe."""
 import os, re, json, pathlib
 
-ROOT = pathlib.Path(os.environ.get("SYSROOT", "sysroot"))
+ROOT = pathlib.Path(os.environ.get("SYSROOT", "sysroot")).resolve()
 DENSITY = os.environ.get("LCD_DENSITY", "420")
 if not re.fullmatch(r"[1-9][0-9]{2,3}", DENSITY) or not 100 <= int(DENSITY) <= 1000:
     raise ValueError("LCD_DENSITY must be an integer between 100 and 1000")
@@ -20,13 +20,37 @@ def stage1():
     """
     changes = []
     candidates = [ROOT / "build.prop", ROOT / "system" / "build.prop"]
-    target = next((p for p in candidates if p.is_file()), None)
+    target = None
+    unsafe_reason = None
+    for candidate in candidates:
+        if not candidate.exists() and not candidate.is_symlink():
+            continue
+        try:
+            # GSI contents are untrusted. Reject symlinks in every path
+            # component so a crafted build.prop cannot redirect this write
+            # outside the extracted tree (the workflow invokes this as root).
+            cursor = ROOT
+            for component in candidate.relative_to(ROOT).parts:
+                cursor = cursor / component
+                if cursor.is_symlink():
+                    raise ValueError("symlink in system build.prop path: " + str(cursor))
+            resolved = candidate.resolve(strict=True)
+            if not resolved.is_relative_to(ROOT):
+                raise ValueError("system build.prop resolves outside extracted tree")
+            if not resolved.is_file():
+                raise ValueError("system build.prop is not a regular file")
+            target = resolved
+            break
+        except (OSError, ValueError) as exc:
+            unsafe_reason = str(exc)
+            break
     if target is None:
+        reason = unsafe_reason or "system build.prop not found"
         report["warnings"].append(
-            "No unambiguous system build.prop at image root; density was not modified."
+            "No safe system build.prop target; density was not modified: " + reason
         )
         record("1-base-properties", "needs-review",
-               {"density": DENSITY, "files": [], "reason": "system build.prop not found"})
+               {"density": DENSITY, "files": [], "reason": reason})
         return
     try:
         s = target.read_text(errors="replace")
