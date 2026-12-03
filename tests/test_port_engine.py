@@ -20,6 +20,13 @@ class EngineTests(unittest.TestCase):
    self.assertFalse(bpf["variant_match"])
    self.assertEqual("requires_target_variant_revalidation",bpf["status"])
 
+ def test_port_engine_surfaces_known_fstab_nofail_regression(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=pathlib.Path(td);d=self.run_engine(p,self.log(p))
+   failures=d["patch_knowledge"]["known_failure_notes"]
+   item=next(x for x in failures if x["id"]=="fstab.nofail_regression")
+   self.assertIn("nofail",item["symptom"])
+
  def test_port_engine_report_includes_a31_target_profile(self):
   with tempfile.TemporaryDirectory() as td:
    p=pathlib.Path(td);d=self.run_engine(p,self.log(p))
