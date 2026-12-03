@@ -171,6 +171,24 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
             with self.assertRaisesRegex(RuntimeError, "not marked dynamic"):
                 self._extract(self.root / "static-entry")
 
+    def test_missing_dynamic_marker_is_rejected(self):
+        fixture = json.dumps({
+            "block_devices": [{"name": "super", "size": "8192", "block_size": "4096"}],
+            "partitions": [{"name": "system", "group_name": "main", "size": "4096"}],
+        })
+        with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
+            with self.assertRaisesRegex(RuntimeError, "not marked dynamic"):
+                self._extract(self.root / "missing-dynamic-marker")
+
+    def test_missing_partition_group_is_rejected(self):
+        fixture = json.dumps({
+            "block_devices": [{"name": "super", "size": "8192", "block_size": "4096"}],
+            "partitions": [{"name": "system", "size": "4096", "is_dynamic": True}],
+        })
+        with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
+            with self.assertRaisesRegex(RuntimeError, "invalid group name"):
+                self._extract(self.root / "missing-group")
+
     def test_non_sector_aligned_metadata_size_is_rejected(self):
         fixture = json.dumps({"block_devices": [{"name": "super", "size": "8192", "block_size": "4096"}], "partitions": [
             {"name": "system", "group_name": "main", "size": "4097", "is_dynamic": True}
