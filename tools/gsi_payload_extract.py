@@ -29,7 +29,7 @@ def is_payload_source(path):
     if not zipfile.is_zipfile(path):
         return False
     with zipfile.ZipFile(path) as archive:
-        names = [p.name.lower().split("/")[-1] for p in archive.infolist() if not p.is_dir()]
+        names = [p.filename.lower().split("/")[-1] for p in archive.infolist() if not p.is_dir()]
     # Prefer a directly packaged system image if the same ZIP contains both.
     system_names = {"system.img", "system.raw", "system", "system.ext4", "system.erofs",
                     "system.img.xz", "system.img.gz", "system.img.lz4"}
