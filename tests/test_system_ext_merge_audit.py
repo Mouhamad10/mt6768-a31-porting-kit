@@ -111,6 +111,7 @@ class SystemExtMergeAuditTests(unittest.TestCase):
         (self.system / "system_ext").symlink_to("/system_ext")
         report = audit(self.system, self.system_ext, "system_ext")
         self.assertEqual(report["blocking_conflict_count"], 0)
+        self.assertEqual(report["merge_readiness"], "REVIEW_REQUIRED")
         actions = {item["action"] for item in report["plan"]}
         self.assertIn("replace_compat_symlink_review", actions)
         self.assertIn("copy_new_after_manual_symlink_replacement", actions)
@@ -134,6 +135,15 @@ class SystemExtMergeAuditTests(unittest.TestCase):
         item = next(item for item in report["plan"] if item["source"] == "bin/tool")
         self.assertEqual(item["action"], "symlink_review")
         self.assertTrue(item["escapes_source"])
+
+    def test_target_file_contexts_evidence_is_reported_and_requires_review(self):
+        contexts = self.system / "etc" / "selinux"
+        contexts.mkdir(parents=True)
+        (contexts / "plat_file_contexts").write_text("/system_ext(/.*)? u:object_r:system_file:s0\\n")
+        report = audit(self.system, self.system_ext, "system_ext")
+        self.assertTrue(report["target_file_contexts"][0]["mentions_system_ext"])
+        self.assertIn("file_contexts_mapping_requires_semantic_validation", report["merge_readiness_reasons"])
+        self.assertEqual(report["merge_readiness"], "REVIEW_REQUIRED")
 
     def test_profile_prefix_must_match_a31_evidence(self):
         profile = pathlib.Path(__file__).resolve().parents[1] / "gsi" / "target_profiles.json"
