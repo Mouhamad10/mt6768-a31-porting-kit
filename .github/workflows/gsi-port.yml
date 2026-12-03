@@ -2,7 +2,7 @@ name: Port GSI for A31 (SM-A315F)
 
 # Manual run: Actions -> "Port GSI for A31 (SM-A315F)" -> Run workflow, provide a direct system-image/archive URL.
 # Current scope: bounded intake, ext4/EROFS tree editing, A31 density/overlay pass, rebuild and metadata verification.
-# OTA payload.bin is extracted with a pinned payload-dumper-go adapter; separate system_ext is gated for review. Dynamic super.img remains intake-only.
+# OTA payload.bin uses pinned payload-dumper-go; raw/sparse super.img uses isolated AOSP LP tools. Separate system_ext remains gated for review.
 #
 # Honest scope: a GSI is the SYSTEM partition only, so this edits /system (density, props,
 # RRO overlays, size). Vendor-side problems (audio/RIL/sensor HALs) are NOT fixable from a GSI
@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       gsi_url:
-        description: "Direct URL to a system image/archive or OTA payload.bin; super.img is intake-diagnostic only"
+        description: "Direct URL to a system image/archive, OTA payload.bin, or raw/sparse super.img"
         required: true
       label:
         description: "Short name for the output"
@@ -48,6 +48,18 @@ on:
           - a
           - b
         default: auto
+      super_metadata_slot:
+        description: "LP metadata copy index (not Android active boot slot)"
+        required: true
+        type: choice
+        options:
+          - "0"
+          - "1"
+        default: "0"
+      super_partition:
+        description: "Exact LP partition name (system for non-A/B; system_a or system_b for A/B)"
+        required: true
+        default: "system"
       mirror:
         description: "Mirror final system image to GoFile"
         default: "true"
@@ -68,9 +80,15 @@ jobs:
           COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
           SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '' }}
+          SUPER_METADATA_SLOT: ${{ github.event.inputs.super_metadata_slot || '0' }}
+          SUPER_PARTITION: ${{ github.event.inputs.super_partition || 'system' }}
         run: |
           set -e
           [ -n "${GSI_URL:-}" ] || { echo "::error::gsi_url is required"; exit 1; }
+          case "$SUPER_METADATA_SLOT" in 0|1) ;; *) echo "::error::super_metadata_slot must be 0 or 1"; exit 1 ;; esac
+          if [ "${#SUPER_PARTITION}" -lt 1 ] || [ "${#SUPER_PARTITION}" -gt 36 ] || ! [[ "$SUPER_PARTITION" =~ ^[A-Za-z0-9_]+$ ]]; then
+            echo "::error::super_partition must be an exact 1-36 character LP name"; exit 1
+          fi
           D="$DENSITY"
           F="$FORMAT"
           L="$LABEL"
@@ -153,7 +171,7 @@ jobs:
           children=data["data"].get("children") or data["data"].get("contents") or {}
           files=[v for v in children.values() if v.get("type")=="file"]
           if not files and data["data"].get("type")=="file": files=[data["data"]]
-          max_bytes=8*1024**3
+          max_bytes=16*1024**3
           priority=("system.img","system.raw","system","system.ext4","system.erofs","payload.bin","super.img")
           item=next((v for name in priority for v in files if v.get("name","").lower().split("/")[-1]==name),None)
           if item is None:
@@ -181,11 +199,11 @@ jobs:
                   out.write(chunk)
           PY
           else
-            curl -fL --retry 8 --retry-all-errors --retry-delay 8 --connect-timeout 40 --max-time 1800 --max-filesize 8589934592 --progress-bar -o gsi.src "$URL"
+            curl -fL --retry 8 --retry-all-errors --retry-delay 8 --connect-timeout 40 --max-time 1800 --max-filesize 17179869184 --progress-bar -o gsi.src "$URL"
           fi
           test -s gsi.src
           SIZE="$(stat -c %s gsi.src)"
-          [ "$SIZE" -le 8589934592 ] || { echo "::error::Downloaded source exceeds 8 GiB intake limit"; exit 1; }
+          [ "$SIZE" -le 17179869184 ] || { echo "::error::Downloaded source exceeds 16 GiB intake limit"; exit 1; }
           ls -lh gsi.src; echo "type: $(file -b gsi.src)"
           if file gsi.src | grep -qiE 'HTML|ASCII text'; then
             echo "::error::URL returned HTML/text, not a payload."
@@ -202,7 +220,7 @@ jobs:
           mkdir -p normalized
           SYSTEM_SOURCE="gsi.src"
           if python3 ../kit/tools/gsi_payload_extract.py detect gsi.src >/dev/null 2>&1; then
-            if ! python3 ../kit/tools/gsi_payload_extract.py extract gsi.src payload-extracted --slot "$PAYLOAD_SLOT" --max-bytes 8589934592 >payload-extract.log 2>&1; then
+            if ! python3 ../kit/tools/gsi_payload_extract.py extract gsi.src payload-extracted --slot "$PAYLOAD_SLOT" --max-bytes 17179869184 >payload-extract.log 2>&1; then
               cat payload-extract.log > normalize-error.txt
               python3 - <<'PY'
           import hashlib,json,pathlib
