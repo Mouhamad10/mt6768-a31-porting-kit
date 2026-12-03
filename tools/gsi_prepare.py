@@ -30,7 +30,9 @@ def bounded_copy(src,dst,limit=MAX_OUTPUT):
    o.write(b)
 
 def normalize(src,dst,limit=MAX_OUTPUT):
- src=pathlib.Path(src).resolve();dst=pathlib.Path(dst).resolve()
+ src=pathlib.Path(src).resolve();dst_arg=pathlib.Path(dst)
+ if dst_arg.is_symlink():raise ValueError('destination must not be a symlink')
+ dst=dst_arg.resolve()
  if limit<=0:raise ValueError('limit must be positive')
  if not src.is_file():raise ValueError('input is not a file')
  if src==dst or src in dst.parents or dst in src.parents:raise ValueError('input/output paths must not overlap')
@@ -64,7 +66,8 @@ def normalize(src,dst,limit=MAX_OUTPUT):
     error_log.seek(0);stderr=error_log.read()
     if rc:raise RuntimeError(command[0]+' failed: '+stderr.decode(errors='replace')[-3000:])
    except Exception:
-    process.kill();process.wait()
+    if process.poll() is None:process.kill()
+    process.wait()
     pathlib.Path(target).unlink(missing_ok=True)
     raise
  try:
