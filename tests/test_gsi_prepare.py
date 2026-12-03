@@ -5,6 +5,11 @@ class PrepareTests(unittest.TestCase):
   with self.assertRaises(ValueError):select_image(['boot.img','vendor.img'])
  def test_select_image(self):
   self.assertEqual(select_image(['vendor.img','nested/system.img']), 'nested/system.img')
+ def test_select_additional_system_member_names(self):
+  self.assertEqual(select_image(['vendor.img','nested/system.raw']),'nested/system.raw')
+  self.assertEqual(select_image(['system.erofs','boot.img']),'system.erofs')
+  self.assertEqual(select_image(['system.ext4','vendor.img']),'system.ext4')
+
  def test_detect_ext4(self):
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d)/'img';b=bytearray(1200);b[1080:1082]=bytes.fromhex('53ef');p.write_bytes(b)
