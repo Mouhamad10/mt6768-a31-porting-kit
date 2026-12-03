@@ -45,7 +45,12 @@ def audit_tree(tree, out):
 def run_pipeline(src, out, limit, system_tree=None, extract_tree=False,
                  super_image=False, lp_slot=0, lp_partition="system"):
     src = pathlib.Path(src).resolve()
-    out = pathlib.Path(out).resolve()
+    out_arg = pathlib.Path(out)
+    if out_arg.is_symlink():
+        raise ValueError("output directory must not be a symlink")
+    out = out_arg.resolve()
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise ValueError("output directory must be absent or empty")
     if not src.is_file():
         raise ValueError("input file missing")
     if limit <= 0:
