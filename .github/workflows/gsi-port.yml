@@ -305,7 +305,7 @@ jobs:
           cd work
           if grep -qE "SRC=(mount|tree)$" src.txt; then
             # The mounted ext4 tree is root-owned; run the engine elevated so its safe edit can succeed.
-            sudo env SYSROOT=sysroot LCD_DENSITY="$LCD_DENSITY" python3 ../kit/gsi/compat_engine.py
+            sudo env SYSROOT=sysroot LCD_DENSITY="$LCD_DENSITY" A31_TARGET_MODEL="$A31_TARGET_MODEL" python3 ../kit/gsi/compat_engine.py
             sudo chown "$USER":"$USER" compat-report.json
             cp compat-report.json dist-compat-report.json
             # Keep the detailed report in the workspace, but do not print it into the Actions summary.
