@@ -118,4 +118,17 @@ python3 tools/system_ext_merge_plan.py system-ext-tree target-system-tree --mode
 
 AOSP placement reference: `https://source.android.com/docs/core/architecture/partitions/shared-system-image`.
 
+### system_ext merge audit (read-only)
+
+When a donor `super.img` contains a separate system_ext logical partition, extract it separately and extract the selected system partition tree. Then audit the proposed A31 merge prefix explicitly:
+
+```bash
+python3 tools/system_ext_merge_audit.py system-tree system-ext-tree \
+  --target-prefix system_ext \
+  --target-profile gsi/target_profiles.json --device SM-A315F \
+  --report system-ext-merge-audit.json
+```
+
+The tool is audit-only. It inventories file types, hashes, modes, ownership, timestamps, readable xattrs, symlinks and destination collisions; it also checks VINTF XML syntax and reports duplicate HAL identities. SELinux policy/file-contexts, init, VINTF, framework, ELF and privileged-app paths are explicitly flagged for subsystem validation. A path collision, metadata difference, unreadable xattr or duplicate HAL is not silently resolved. The target prefix is mandatory and is not inferred from a donor ROM. No file is copied or modified, and `automatic_apply_allowed` is always false until a separate apply stage has exact target fstab, SELinux and VINTF validation.
+
 The engine must prefer **inspect → prove applicability → generate a guarded plan → apply transactionally → verify → rollback on mismatch**. A patch name or a successful boot on another A31 variant is not sufficient evidence. Do not apply a donor offset to a different file build, do not remove services based only on their names, and do not alter vendor/boot/metadata partitions from a system-only workflow.
