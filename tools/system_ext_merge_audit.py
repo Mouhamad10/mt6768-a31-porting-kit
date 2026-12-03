@@ -386,7 +386,7 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
         "already_identical_entries": sum(x["action"] == "already_identical" for x in plan),
         "merge_directories": sum(x["action"] == "merge_directory" for x in plan),
         "metadata_review_count": len(metadata_review),
-        "blocking_conflict_count": len(conflicts) + len(source_external_hardlinks),
+        "blocking_conflict_count": len(conflicts),
         "xattr_audit_incomplete_count": len(incomplete),
         "source_hardlink_group_count": len(source_hardlink_groups),
         "source_external_hardlink_count": len(source_external_hardlinks),
@@ -432,7 +432,16 @@ def main():
     try:
         report = audit(args.system_tree, args.system_ext_tree, args.target_prefix,
                        args.target_profile, args.device)
-        pathlib.Path(args.report).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+        report_path = pathlib.Path(args.report)
+        if report_path.is_symlink():
+            raise ValueError("report path must not be a symlink")
+        report_resolved = report_path.resolve()
+        system_root = pathlib.Path(args.system_tree).resolve()
+        ext_root = pathlib.Path(args.system_ext_tree).resolve()
+        if any(report_resolved == root or root in report_resolved.parents for root in (system_root, ext_root)):
+            raise ValueError("report path must be outside both input trees")
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
         print(json.dumps(report, indent=2))
         return 0
     except Exception as exc:
