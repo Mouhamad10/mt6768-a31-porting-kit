@@ -46,7 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           TMP="$(mktemp -d)"
-          trap 'rm -rf "$TMP"' EXIT
+          trap 'sudo rm -rf "$TMP"' EXIT
           docker run --rm -v "$GITHUB_WORKSPACE:/workspace" -v "$TMP:/tmp/a31-super" -w /workspace alpine:3.24 sh -ec '
             apk add --no-cache android-tools-lpdump android-tools-lpunpack android-tools-lpmake android-tools-simg2img python3
             printf "A31-SUPER-SLOT-A-TEST" > /tmp/a31-super/system_a.img
