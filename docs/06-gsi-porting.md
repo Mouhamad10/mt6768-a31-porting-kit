@@ -99,4 +99,23 @@ The adapter validates the canonical AOSP `lpdump --json` schema, requires exactl
 
 Multi-device super layouts are deliberately rejected: the current adapter does not yet accept the additional backing super images required by AOSP `lpunpack`. The host tools should come from the same AOSP build/toolchain revision. The project does not download or silently substitute third-party `lpdump`/`lpunpack` binaries. Extraction is not a system_ext merge, filesystem rebuild, super repack, flash or device boot test.
 
+### Read-only system_ext merge planning
+
+A31's target profile records the merged-under-system layout and the relative destination prefix `system_ext/`. This follows AOSP's rule that devices without a separate system_ext partition install system_ext-specific modules beneath `./system_ext` in the system partition. It does **not** mean donor contents can be copied blindly.
+
+After extracting the donor system_ext image and the target system image into separate trees, generate a read-only collision and evidence plan:
+
+```bash
+sudo python3 tools/system_image_extract.py extracted-super/system_ext.img system-ext-tree
+sudo python3 tools/system_image_extract.py gsi-system.img target-system-tree
+python3 tools/system_ext_merge_plan.py system-ext-tree target-system-tree --model SM-A315F --report system-ext-merge-plan.json
+```
+
+- `REVIEW_REQUIRED`: no hard path/content conflict was found, but the report is not authorization to merge.
+- `BLOCKED`: a path/type/content conflict, external hardlink, or unsafe parent path needs resolution.
+- The report inventories candidate copies, identical files, metadata differences, symlinks, SELinux xattrs, file_contexts, VINTF XML and the AOSP `/system/system_ext -> /system_ext` compatibility symlink.
+- The planner never copies, removes, relabels or overwrites anything. Automatic apply is deliberately disabled until target SELinux relabeling, VINTF reconciliation, symlink relocation, ELF/linker and init-service checks are implemented and verified.
+
+AOSP placement reference: `https://source.android.com/docs/core/architecture/partitions/shared-system-image`.
+
 The engine must prefer **inspect → prove applicability → generate a guarded plan → apply transactionally → verify → rollback on mismatch**. A patch name or a successful boot on another A31 variant is not sufficient evidence. Do not apply a donor offset to a different file build, do not remove services based only on their names, and do not alter vendor/boot/metadata partitions from a system-only workflow.
