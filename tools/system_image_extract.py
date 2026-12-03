@@ -2,9 +2,13 @@
 """Read-only extraction of ext4/EROFS system image into a fresh destination tree."""
 import argparse, pathlib, subprocess, shutil, sys
 def detect(p):
- b=p.read_bytes()[:4096]
- if len(b)>=1082 and b[1080:1082]==b'\x53\xef':return 'ext4'
- if len(b)>=1028 and b[1024:1028]==b'\xe2\xe1\xf5\xe0':return 'erofs'
+ # System images can be several gigabytes; never read the whole image just
+ # to inspect two filesystem magic offsets.
+ with pathlib.Path(p).open('rb') as stream:
+  stream.seek(1080);ext=stream.read(2)
+  stream.seek(1024);magic=stream.read(4)
+ if ext==b'\x53\xef':return 'ext4'
+ if magic==b'\xe2\xe1\xf5\xe0':return 'erofs'
  return 'unknown'
 def main():
  a=argparse.ArgumentParser();a.add_argument('image');a.add_argument('destination');x=a.parse_args()
