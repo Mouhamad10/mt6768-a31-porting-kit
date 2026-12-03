@@ -42,6 +42,12 @@ jobs:
           python3 tools/super_image_extract.py --help >/dev/null
           python3 -m unittest discover -s tests -p 'test_super_image_extract.py' -v
 
+      - name: System_ext merge planner CLI and safety tests
+        run: |
+          python3 -m py_compile tools/system_ext_merge_plan.py
+          python3 tools/system_ext_merge_plan.py --help >/dev/null
+          python3 -m unittest discover -s tests -p 'test_system_ext_merge_plan.py' -v
+
       - name: Real AOSP dynamic super round-trip (sparse LP image, both slots)
         run: |
           set -euo pipefail
