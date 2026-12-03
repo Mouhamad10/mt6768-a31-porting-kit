@@ -167,7 +167,7 @@ class EngineTests(unittest.TestCase):
     def test_report_identifies_selected_a31_target_profile(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td)
-            (root/"build.prop").write_text("ro.build.version.sdk=36\\n")
+            (root/"build.prop").write_text("ro.build.version.sdk=36\n")
             data=self.run_engine(root,td)
             self.assertEqual("SM-A315F",data["target_profile"]["model"])
             self.assertEqual("MT6768",data["target_profile"]["soc"])
