@@ -45,6 +45,13 @@ class PatchKnowledgeTests(unittest.TestCase):
         self.assertGreater(len(self.db["rom_outcomes"]), 0)
         self.assertGreater(len(self.db["known_failures"]), 0)
 
+    def test_nofail_fstab_regression_is_preserved(self):
+        patch = next(x for x in self.db["patches"] if x["id"] == "fstab.product_delete_not_nofail")
+        self.assertFalse(patch["auto_apply"])
+        self.assertIn("nofail", patch["known_bad_alternative"])
+        failures = {x["id"] for x in self.db["known_failures"]}
+        self.assertIn("fstab.nofail_regression", failures)
+
     def test_knox_override_is_not_automatable(self):
         item = next(x for x in self.db["patches"] if x["id"] == "knox.integrity_bypass")
         self.assertEqual("security_sensitive_no_automation", item["automation_class"])
