@@ -68,6 +68,36 @@ class ExtractTests(unittest.TestCase):
    self.assertEqual(r['selected_member'],'gsi/system.img')
    self.assertEqual((root/'selected/system.img').read_bytes(),self.payload())
 
+ def test_output_directory_symlink_rejected_without_touching_target(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);src=root/'input';src.write_bytes(b'opaque')
+   target=root/'target';target.mkdir();(target/'keep').write_text('safe')
+   link=root/'out-link';link.symlink_to(target,target_is_directory=True)
+   with self.assertRaisesRegex(ValueError,'must not be a symlink'):normalize(src,link)
+   self.assertEqual((target/'keep').read_text(),'safe')
+ def test_existing_output_artifact_is_never_overwritten(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);src=root/'input';src.write_bytes(b'opaque')
+   out=root/'out';out.mkdir();(out/'system.img').write_bytes(b'keep')
+   with self.assertRaisesRegex(ValueError,'already exist'):normalize(src,out)
+   self.assertEqual((out/'system.img').read_bytes(),b'keep')
+ def test_sparse_output_size_must_match_declared_geometry(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);src=root/'sparse.img';header=bytearray(28)
+   header[:4]=bytes.fromhex('3aff26ed');header[4:6]=(1).to_bytes(2,'little')
+   header[8:10]=(28).to_bytes(2,'little');header[10:12]=(12).to_bytes(2,'little')
+   header[12:16]=(4096).to_bytes(4,'little');header[16:20]=(1).to_bytes(4,'little')
+   header[20:24]=(1).to_bytes(4,'little')
+   chunk=(0xCAC1).to_bytes(2,'little')+b'\\x00\\x00'+(1).to_bytes(4,'little')+(12+4096).to_bytes(4,'little')
+   src.write_bytes(header+chunk+b'\\x00'*4096)
+   def fake_run(command,**kwargs):
+    pathlib.Path(command[-1]).write_bytes(b'X'*4095)
+    return type('R',(),{'returncode':0})()
+   with patch('tools.gsi_extract.shutil.which',return_value='/fake/simg2img'),patch('tools.gsi_extract.subprocess.run',side_effect=fake_run):
+    with self.assertRaisesRegex(ValueError,'does not match sparse header geometry'):
+     normalize(src,root/'out',8192)
+   self.assertFalse((root/'out'/'system.img').exists())
+
  def test_duplicate_zip_member_rejected(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'dup.zip'
