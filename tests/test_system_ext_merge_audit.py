@@ -70,12 +70,12 @@ class SystemExtMergeAuditTests(unittest.TestCase):
         self.assertTrue(any("symlink" in x["reason"] for x in report["blocking_conflicts"]))
 
     def test_duplicate_vintf_hal_is_reported_for_review(self):
-        for root in (self.system, self.system_ext):
+        for root, version in ((self.system, "2.4"), (self.system_ext, "2.5")):
             vintf = root / "etc" / "vintf"
             vintf.mkdir(parents=True)
             (vintf / "manifest.xml").write_text(
-                '<manifest version="1.0"><hal format="hidl"><name>android.hardware.camera.provider</name>'
-                '<transport>hwbinder</transport><version>2.4</version><interface><name>ICameraProvider</name>'
+                f'<manifest version="1.0"><hal format="hidl"><name>android.hardware.camera.provider</name>'
+                f'<transport>hwbinder</transport><version>{version}</version><interface><name>ICameraProvider</name>'
                 '<instance>legacy/0</instance></interface></hal></manifest>'
             )
         report = audit(self.system, self.system_ext, "system_ext")
@@ -87,6 +87,39 @@ class SystemExtMergeAuditTests(unittest.TestCase):
         profile.write_text(json.dumps({"profiles": {"SM-A315F": {"system_ext_layout": "separate_partition"}}}))
         with self.assertRaisesRegex(ValueError, "does not declare system_ext merged under system"):
             audit(self.system, self.system_ext, "system_ext", profile, "SM-A315F")
+
+    def test_aosp_compatibility_symlink_is_manual_review_not_followed(self):
+        (self.system_ext / "etc").mkdir()
+        (self.system_ext / "etc" / "init.rc").write_text("on boot\\n")
+        (self.system / "system_ext").symlink_to("/system_ext")
+        report = audit(self.system, self.system_ext, "system_ext")
+        self.assertEqual(report["blocking_conflict_count"], 0)
+        actions = {item["action"] for item in report["plan"]}
+        self.assertIn("replace_compat_symlink_review", actions)
+        self.assertIn("copy_new_after_manual_symlink_replacement", actions)
+        self.assertFalse((self.system / "system_ext" / "etc").exists())
+
+    def test_external_hardlink_is_a_blocking_merge_condition(self):
+        outside = self.root / "outside"
+        outside.write_text("linked")
+        (self.system_ext / "linked").hardlink_to(outside)
+        report = audit(self.system, self.system_ext, "system_ext")
+        self.assertEqual(report["source_external_hardlink_count"], 1)
+        self.assertGreater(report["blocking_conflict_count"], 0)
+        self.assertTrue(any("hardlinks outside" in item["reason"] for item in report["blocking_conflicts"]))
+
+    def test_absolute_source_symlink_is_reviewed_not_copied(self):
+        (self.system_ext / "bin").mkdir()
+        (self.system_ext / "bin" / "tool").symlink_to("/system/bin/tool")
+        report = audit(self.system, self.system_ext, "system_ext")
+        item = next(item for item in report["plan"] if item["source"] == "bin/tool")
+        self.assertEqual(item["action"], "symlink_review")
+        self.assertTrue(item["escapes_source"])
+
+    def test_profile_prefix_must_match_a31_evidence(self):
+        profile = pathlib.Path(__file__).resolve().parents[1] / "gsi" / "target_profiles.json"
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            audit(self.system, self.system_ext, "wrong_prefix", profile, "SM-A315F")
 
     def test_unsafe_target_prefix_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "clean relative path"):
