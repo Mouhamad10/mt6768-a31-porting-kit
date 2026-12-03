@@ -355,6 +355,7 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 ## Dynamic super image extraction adapter (2026-12-03)
 
 - Added `tools/super_image_extract.py` for read-only LP metadata inspection and logical partition extraction using matching AOSP `lpdump`, `lpunpack` and (for sparse inputs) `simg2img` tools.
+- The intake workbench distinguishes ordinary Android-sparse filesystem images from sparse dynamic-super images using LP geometry magic at primary/backup offsets; this is only a format prefilter, with full LP metadata validation still performed by the extractor.
 - It accepts raw or Android-sparse `super.img`, selects the LP metadata slot explicitly, supports repeated exact-name partition selection or all partitions, applies byte and free-space limits, rejects unsafe metadata and multi-backing-device layouts, stages outputs privately, verifies output names/sizes and source immutability, and emits SHA-256 provenance.
 - Unit tests use controlled fake host-tool executables and canonical `lpdump --json` field names; CI additionally creates a sparse LP image with AOSP `lpmake`, then extracts both metadata slots with real AOSP `lpdump`/`lpunpack`/`simg2img`. Real A31 `super.img` extraction remains unverified, and multi-device LP support is explicitly rejected; it does not merge `system_ext`, repack or flash.
 - AOSP CLI contracts were checked against upstream `lpdump.cc` and `lpunpack.cc`; the adapter intentionally refuses to substitute third-party host tools.
