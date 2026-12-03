@@ -7,9 +7,12 @@ import argparse
 import hashlib
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
+
+SAFE_LP_PARTITION = re.compile(r"^[A-Za-z0-9_]{1,36}$")
 
 
 def digest(path):
@@ -66,16 +69,24 @@ def run_pipeline(src, out, limit, system_tree=None, extract_tree=False,
         raise ValueError("choose supplied system-tree OR extraction, not both")
     if isinstance(lp_slot, bool) or not isinstance(lp_slot, int) or not 0 <= lp_slot <= 0xFFFFFFFF:
         raise ValueError("LP metadata slot must be an unsigned 32-bit integer")
-    if not isinstance(lp_partition, str) or not lp_partition:
-        raise ValueError("LP partition name must be non-empty")
+    if not isinstance(lp_partition, str) or not SAFE_LP_PARTITION.fullmatch(lp_partition):
+        raise ValueError("LP partition name must be a safe exact metadata name")
+    if lp_extra_partitions is None:
+        extra_partitions = []
+    elif isinstance(lp_extra_partitions, (list, tuple)):
+        extra_partitions = list(lp_extra_partitions)
+    else:
+        raise ValueError("additional LP partitions must be supplied as a list")
+    if any(not isinstance(name, str) or not SAFE_LP_PARTITION.fullmatch(name) for name in extra_partitions):
+        raise ValueError("additional LP partition names must be safe exact metadata names")
+    requested_partitions = [lp_partition] + extra_partitions
+    if len(set(requested_partitions)) != len(requested_partitions):
+        raise ValueError("LP partition selectors must be unique")
 
     out.mkdir(parents=True, exist_ok=True)
     super_report = None
     if super_image:
         super_dir = out / "super-partitions"
-        requested_partitions = [lp_partition] + list(lp_extra_partitions or [])
-        if len(set(requested_partitions)) != len(requested_partitions):
-            raise ValueError("LP partition selectors must be unique")
         command = [
             sys.executable,
             str(pathlib.Path(__file__).with_name("super_image_extract.py")),
