@@ -13,34 +13,46 @@ def record(stage, status, details):
     report["stages"].append({"stage": stage, "status": status, "details": details})
 
 def stage1():
+    """Change density only in the system image's top-level build.prop.
+
+    Never recurse into product/system_ext/vendor/odm build.prop files: those
+    are separate property sources with partition-specific precedence.
+    """
     changes = []
-    for p in ROOT.rglob("build.prop"):
-        try:
-            s = p.read_text(errors="replace")
-        except OSError:
-            continue
-        # Normalize density declarations: keep exactly one active property.
+    candidates = [ROOT / "build.prop", ROOT / "system" / "build.prop"]
+    target = next((p for p in candidates if p.is_file()), None)
+    if target is None:
+        report["warnings"].append(
+            "No unambiguous system build.prop at image root; density was not modified."
+        )
+        record("1-base-properties", "needs-review",
+               {"density": DENSITY, "files": [], "reason": "system build.prop not found"})
+        return
+    try:
+        s = target.read_text(errors="replace")
         lines = s.splitlines()
-        seen = False
-        out = []
+        out, seen = [], False
         for line in lines:
             if line.startswith("ro.sf.lcd_density="):
-                if seen:
-                    continue
-                out.append(f"ro.sf.lcd_density={DENSITY}")
-                seen = True
+                if not seen:
+                    out.append(f"ro.sf.lcd_density={DENSITY}")
+                    seen = True
             else:
                 out.append(line)
         if not seen:
             out.append(f"ro.sf.lcd_density={DENSITY}")
         ns = "\n".join(out) + "\n"
         if ns != s:
-            try:
-                p.write_text(ns)
-                changes.append(str(p))
-            except OSError as exc:
-                report["warnings"].append(f"Unable to update density in {p}: {exc}")
-    record("1-base-properties", "applied" if changes else "no-change", {"density": DENSITY, "files": changes})
+            target.write_text(ns)
+            changes.append(str(target))
+    except OSError as exc:
+        report["warnings"].append(f"Unable to update density in {target}: {exc}")
+        record("1-base-properties", "needs-review",
+               {"density": DENSITY, "files": [], "error": str(exc)})
+        return
+    record("1-base-properties", "applied" if changes else "no-change",
+           {"density": DENSITY, "target": str(target), "files": changes,
+            "scope": "single system build.prop; other partition properties untouched"})
     report["changed"] += changes
 
 def stage2():
