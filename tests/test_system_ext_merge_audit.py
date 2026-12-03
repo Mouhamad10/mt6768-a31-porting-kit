@@ -133,7 +133,7 @@ class SystemExtMergeAuditTests(unittest.TestCase):
         (self.system_ext / "linked").hardlink_to(outside)
         report = audit(self.system, self.system_ext, "system_ext")
         self.assertEqual(report["source_external_hardlink_count"], 1)
-        self.assertGreater(report["blocking_conflict_count"], 0)
+        self.assertEqual(report["blocking_conflict_count"], 1)
         self.assertEqual(report["merge_readiness"], "BLOCKED")
         self.assertTrue(any("hardlinks outside" in item["reason"] for item in report["blocking_conflicts"]))
 
