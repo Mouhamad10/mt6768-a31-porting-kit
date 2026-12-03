@@ -522,6 +522,8 @@ jobs:
             work/gsi.src
             work/normalized/**
             work/payload-extracted/**
+            work/super-extracted/**
+            work/super-extract.log
             work/payload-extract.log
             work/intake-status.json
             work/normalize-error.txt
@@ -551,6 +553,7 @@ jobs:
           name: a31-filesystem-verification
           path: |
             work/intake-status.json
+            work/super-extracted/super-extraction-report.json
             work/compat-report.json
             work/erofs-source-metadata.json
             work/erofs-extraction-check.json
