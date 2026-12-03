@@ -221,7 +221,6 @@ jobs:
           cd work
           mkdir -p normalized
           SYSTEM_SOURCE="gsi.src"
-          SUPER_REPORT=""
           if python3 ../kit/tools/super_image_extract.py gsi.src --detect >/dev/null 2>&1; then
             if ! docker run --rm \
               -e SUPER_METADATA_SLOT="$SUPER_METADATA_SLOT" -e SUPER_PARTITION="$SUPER_PARTITION" \
@@ -243,7 +242,6 @@ jobs:
               echo "processable=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            SUPER_REPORT="super-extracted/super-extraction-report.json"
             SYSTEM_SOURCE="super-extracted/$(python3 -c 'import json; print(json.load(open("super-extracted/super-extraction-report.json"))["extracted_partitions"][0]["path"])')"
             if [ ! -f "$SYSTEM_SOURCE" ] || [ -L "$SYSTEM_SOURCE" ]; then
               echo "::error::Selected system partition output is missing or unsafe"
