@@ -80,6 +80,7 @@ class SystemExtMergeAuditTests(unittest.TestCase):
             )
         report = audit(self.system, self.system_ext, "system_ext")
         self.assertEqual(report["duplicate_vintf_count"], 1)
+        self.assertEqual(report["merge_readiness"], "REVIEW_REQUIRED")
         self.assertFalse(report["automatic_apply_allowed"])
 
     def test_existing_merged_system_ext_vintf_is_included_in_duplicate_scan(self):
@@ -123,6 +124,7 @@ class SystemExtMergeAuditTests(unittest.TestCase):
         report = audit(self.system, self.system_ext, "system_ext")
         self.assertEqual(report["source_external_hardlink_count"], 1)
         self.assertGreater(report["blocking_conflict_count"], 0)
+        self.assertEqual(report["merge_readiness"], "BLOCKED")
         self.assertTrue(any("hardlinks outside" in item["reason"] for item in report["blocking_conflicts"]))
 
     def test_absolute_source_symlink_is_reviewed_not_copied(self):
