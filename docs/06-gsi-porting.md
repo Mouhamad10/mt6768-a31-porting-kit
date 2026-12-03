@@ -33,7 +33,7 @@ A passing image-build workflow proves that the selected image could be normalize
 | F2FS or unknown filesystem | Intake diagnostic only; no supported editable/rebuild path yet |
 | Full Odin firmware / boot-vendor-odm package | Not a system-only GSI; requires a separate firmware workflow |
 
-OTA payload extraction uses the upstream payload-dumper-go project at a pinned release and verified SHA-256. The phrase “any GSI” is the target capability, not a claim about the current adapter coverage. Unsupported inputs should produce a useful inventory/diagnostic rather than being silently guessed or falsely reported as ported.
+OTA payload extraction uses the upstream payload-dumper-go project at a pinned release and verified SHA-256; provenance is recorded in gsi/external_tools.json. The phrase “any GSI” is the target capability, not a claim about the current adapter coverage. Unsupported inputs should produce a useful inventory/diagnostic rather than being silently guessed or falsely reported as ported.
 
 ## Compatibility analysis and patch knowledge
 
