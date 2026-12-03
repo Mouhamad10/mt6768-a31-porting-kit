@@ -294,6 +294,12 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
     for hardlink in source_external_hardlinks:
         conflicts.append({
             "path": ", ".join(hardlink["paths"]),
+            "reason": "source files have hardlinks outside the system_ext tree; a merge cannot preserve the complete hardlink group",
+            "unseen_link_count": hardlink["unseen_link_count"],
+        })
+    for hardlink in source_external_hardlinks:
+        conflicts.append({
+            "path": ", ".join(hardlink["paths"]),
             "reason": "source contains hardlinks outside the extracted system_ext tree; copying would break link identity",
         })
     for source in source_entries:
