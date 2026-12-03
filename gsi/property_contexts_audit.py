@@ -26,8 +26,13 @@ def parse_file(path, root):
                          "line": number, "raw": raw, "parse_error": "fewer than 2 fields"})
             continue
         key = cols[0]
-        mode = "prefix" if len(cols) > 2 and cols[1] == "prefix" else "exact"
-        context_index = 2 if mode == "prefix" else 1
+        if len(cols) > 2 and cols[1] in ("prefix", "exact"):
+            mode = cols[1]
+            context_index = 2
+        else:
+            # Legacy format: <property> <context> [optional type]
+            mode = "exact"
+            context_index = 1
         rows.append({
             "file": path.relative_to(root).as_posix(), "line": number,
             "key": key, "mode": mode, "context": cols[context_index],
