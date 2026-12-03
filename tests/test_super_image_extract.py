@@ -89,7 +89,7 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
     def test_generic_partition_selector_resolves_slot_suffix(self):
         fixture = json.dumps({"blockDevices": [{"name": "super"}], "partitions": [
             {"name": "system_a", "group_name": "main", "size": "8192", "is_dynamic": True},
-            {"name": "system_b", "group_name": "main", "size": "8192", "is_dynamic": True},
+            {"name": "system_b", "groupName": "main", "size": "8192", "isDynamic": True},
         ]})
         with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
             slot_a = self.root / "slot-a"
