@@ -244,12 +244,18 @@ jobs:
           p.write_text(json.dumps(r,indent=2)+"\n")
           payload_path=pathlib.Path("payload-extracted/payload-report.json")
           payload=json.loads(payload_path.read_text()) if payload_path.exists() else None
+          profiles=json.loads(pathlib.Path("../kit/gsi/target_profiles.json").read_text())
+          target=profiles["profiles"]["SM-A315F"]
           intake={"status":"processable","filesystem":r["filesystem_hint"],
                   "selected_member":r.get("selected_member"),"transformations":r.get("transformations",[]),
                   "source_sha256":payload["source_sha256"] if payload else r["source_sha256"],
                   "system_image_sha256":r["output_sha256"],
                   "payload_partitions":payload.get("selected_partitions",[]) if payload else [],
                   "system_ext_merge_status":"not_present" if not payload else payload.get("system_ext_merge_status","not_present"),
+                  "target_profile":{"model":"SM-A315F","soc":target["soc"],"vendor_base":target["vendor_base"],
+                                    "kernel_baseline":target["kernel_baseline"]},
+                  "erofs_kernel_evidence":target["erofs_support"],
+                  "erofs_runtime_mount_test":"not_performed",
                   "porting_status":"ready_for_a31_recipe"}
           pathlib.Path("intake-status.json").write_text(json.dumps(intake,indent=2)+"\n")
           PY
