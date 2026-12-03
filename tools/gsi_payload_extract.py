@@ -134,6 +134,10 @@ def extract(source, output_dir, binary="payload-dumper-go", slot="auto", max_byt
             ext_file = canonical_ext
         system_ext_file = ext_file
 
+    actual_total = system_file.stat().st_size + (system_ext_file.stat().st_size if system_ext_file else 0)
+    if actual_total > max_bytes:
+        raise ValueError("actual extracted partition images exceed size limit")
+
     report = {
         "schema": "a31-payload-extraction-v1",
         "source": str(source),
@@ -151,6 +155,7 @@ def extract(source, output_dir, binary="payload-dumper-go", slot="auto", max_byt
         "compatibility": "not_assessed",
         "boot_test": "not_performed",
         "size_limit_bytes": max_bytes,
+        "actual_selected_bytes": actual_total,
     }
     (output_dir / "payload-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report
