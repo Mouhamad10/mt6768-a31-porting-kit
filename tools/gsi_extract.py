@@ -131,7 +131,7 @@ def normalize(src,outdir,limit=MAX_BYTES,member=None):
     expected_size=sparse_size(current,limit)
     if not shutil.which('simg2img'):raise RuntimeError('simg2img unavailable')
     subprocess.run(['simg2img',str(current),str(nxt)],check=True)
-    if not nxt.is_file() or nxt.stat().st_size!=expected_size:
+    if nxt.is_symlink() or not nxt.is_file() or nxt.stat().st_size!=expected_size:
      raise ValueError('simg2img output size does not match sparse header geometry')
     label='sparse_to_raw'
    elif h[:4]==bytes.fromhex('04224d18'):
