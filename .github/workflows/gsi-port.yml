@@ -230,6 +230,7 @@ jobs:
         id: normalize
         env:
           PAYLOAD_SLOT: ${{ github.event.inputs.payload_slot || 'auto' }}
+          ARCHIVE_MEMBER: ${{ github.event.inputs.archive_member || '' }}
           SUPER_METADATA_SLOT: ${{ github.event.inputs.super_metadata_slot || '0' }}
           SUPER_PARTITION: ${{ github.event.inputs.super_partition || 'system' }}
         run: |
