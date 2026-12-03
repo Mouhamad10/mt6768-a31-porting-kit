@@ -1,0 +1,53 @@
+{
+  "schema": "a31-target-profiles-v1",
+  "updated": "2026-12-03",
+  "profiles": {
+    "SM-A315F": {
+      "status": "repository_target",
+      "soc": "MT6768",
+      "vendor_base": "Samsung Android 12 / A315FXXS5DXB1",
+      "kernel_baseline": "4.14.186",
+      "system_ext_layout": "merged_under_system",
+      "logical_partitions": [
+        "system",
+        "vendor",
+        "product",
+        "odm"
+      ],
+      "system_partition_limit_bytes": null,
+      "capacity_verified": false,
+      "capacity_source": "Not recorded in docs/01-device-facts.md; obtain from exact target firmware LP metadata or device block mapping before marking an output flash-ready.",
+      "required_runtime_evidence": [
+        "lpdump output for target super metadata or blockdev --getsize64 for the system logical partition"
+      ]
+    },
+    "SM-A315G": {
+      "status": "historical_patch_source_variant",
+      "soc": "MT6768",
+      "vendor_base": "Samsung Android 12 (historical Claude records)",
+      "kernel_baseline": "4.14.186",
+      "system_ext_layout": "merged_under_system",
+      "logical_partitions": [
+        "system",
+        "vendor",
+        "product",
+        "odm"
+      ],
+      "system_partition_limit_candidates_bytes": [
+        5988556800,
+        5995782144
+      ],
+      "capacity_verified": false,
+      "capacity_source": "Conflicting values in ColorOS17_PYB110_Patches_Log.txt and All_Systems_Patches_List.txt. Do not select one without matching firmware LP metadata.",
+      "required_runtime_evidence": [
+        "lpdump output from the exact donor/target super image"
+      ]
+    }
+  },
+  "policy": {
+    "never_infer_capacity_from_output_image_size": true,
+    "output_may_be_built_without_capacity_check": true,
+    "flash_ready_requires_verified_capacity": true,
+    "system_ext_is_not_a_required_separate_partition_for_these_documented_a31_profiles": true
+  }
+}
