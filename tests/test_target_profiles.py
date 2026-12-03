@@ -21,6 +21,9 @@ class TargetProfileTests(unittest.TestCase):
         self.assertEqual("CONFIG_EROFS_FS_XATTR=y", erofs["xattrs"])
         self.assertIn("legacy VLE compression inode layout", erofs["source_formats"])
         self.assertIn("flat compression inode layout", erofs["source_formats"])
+        evidence = profile["kernel_source_evidence"]
+        self.assertEqual("7094c6dc05cfe30576d0f01bf0109bcc1c369ed5", evidence["commit_sha"])
+        self.assertEqual("A315FXXS5DXB1", evidence["branch"])
         self.assertEqual("LZ4", erofs["decompressor"])
         self.assertFalse(erofs["runtime_mount_test"])
         self.assertEqual("source_and_defconfig_only", erofs["evidence_status"])
