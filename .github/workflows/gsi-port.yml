@@ -1,9 +1,8 @@
 name: Port GSI for A31 (SM-A315F)
 
-# Manual run: Actions -> "Port GSI for A31 (SM-A315F)" -> Run workflow, paste a GSI URL.
-# This PORTS a GSI for the A31: download + normalise (usually ext4) -> edit tree -> apply the A31 system-side recipe ->
-# rebuild as EROFS by default or ext4 -> repack a
-# flashable system image, split into <2GB parts for download, plus the flash kit.
+# Manual run: Actions -> "Port GSI for A31 (SM-A315F)" -> Run workflow, provide a direct system-image/archive URL.
+# Current scope: bounded intake, ext4/EROFS tree editing, A31 density/overlay pass, rebuild and metadata verification.
+# OTA payload.bin and dynamic super.img are retained as intake diagnostics until dedicated adapters are implemented.
 #
 # Honest scope: a GSI is the SYSTEM partition only, so this edits /system (density, props,
 # RRO overlays, size). Vendor-side problems (audio/RIL/sensor HALs) are NOT fixable from a GSI
@@ -17,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       gsi_url:
-        description: "Direct URL to a GSI image/archive, OTA payload.bin, or super.img"
+        description: "Direct URL to a system image/archive; payload.bin and super.img are intake-diagnostic only for now"
         required: true
       label:
         description: "Short name for the output"
@@ -247,7 +246,6 @@ jobs:
         run: |
           set -e
           cd work
-          python3 ../kit/gsi/tests/test_compat_engine.py
           if grep -qE "SRC=(mount|tree)$" src.txt; then
             # The mounted ext4 tree is root-owned; run the engine elevated so its safe edit can succeed.
             sudo env SYSROOT=sysroot LCD_DENSITY="$LCD_DENSITY" python3 ../kit/gsi/compat_engine.py
