@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Hash-guarded property edits on an extracted Android tree."""
-import argparse, hashlib, json, pathlib, re, tempfile, os
+import argparse, hashlib, json, pathlib, re, tempfile, os, stat
 def digest(b): return hashlib.sha256(b).hexdigest()
 def safe(root, rel):
  p=(root/rel).resolve()
@@ -24,8 +24,30 @@ def transform(old,key,value):
 def atomic_write(p,b):
  p.parent.mkdir(parents=True,exist_ok=True);fd,tmp=tempfile.mkstemp(prefix='.patchtmp-',dir=str(p.parent))
  try:
-  with os.fdopen(fd,'wb') as f:f.write(b);f.flush();os.fsync(f.fileno())
+  with os.fdopen(fd,'wb') as stream:
+   stream.write(b);stream.flush();os.fsync(stream.fileno())
+   # Replacing an inode must not silently turn Android files into mode 0600
+   # or discard ownership, ACLs, SELinux labels, capabilities and timestamps.
+   if p.exists() or p.is_symlink():
+    st=os.stat(p,follow_symlinks=False)
+    if not stat.S_ISREG(st.st_mode):raise ValueError("refusing to replace a non-regular file")
+    if st.st_nlink>1:raise ValueError("refusing to break hard-link relationships")
+    try:os.fchown(stream.fileno(),st.st_uid,st.st_gid)
+    except PermissionError:
+     current=os.fstat(stream.fileno())
+     if (current.st_uid,current.st_gid)!=(st.st_uid,st.st_gid):raise
+    os.fchmod(stream.fileno(),stat.S_IMODE(st.st_mode))
+    for name in os.listxattr(p,follow_symlinks=False):
+     value=os.getxattr(p,name,follow_symlinks=False)
+     os.setxattr(tmp,name,value,follow_symlinks=False)
+    os.utime(tmp,ns=(st.st_atime_ns,st.st_mtime_ns),follow_symlinks=False)
+   os.fsync(stream.fileno())
   os.replace(tmp,p)
+  try:
+   dfd=os.open(p.parent,os.O_RDONLY|os.O_DIRECTORY)
+   try:os.fsync(dfd)
+   finally:os.close(dfd)
+  except OSError:pass
  except Exception:
   try:os.unlink(tmp)
   except OSError:pass
