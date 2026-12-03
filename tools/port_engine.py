@@ -17,15 +17,19 @@ def scan(text,db):
 def knowledge_candidates(db,ids):
  if not isinstance(db,dict) or db.get("schema")!="a31-gsi-patch-knowledge-v1" or not isinstance(db.get("patches"),list):
   raise ValueError("unsupported or malformed A31 patch knowledge base")
+ target_model=db.get("target_context",{}).get("repository_target_model")
  found=[]
  for entry in db["patches"]:
   triggers=set(entry.get("trigger_signatures",[]))
   if not triggers:continue
   matched=triggers.issubset(ids) if entry.get("trigger_mode")=="all" else bool(triggers.intersection(ids))
   if not matched:continue
+  source_model=entry.get("source_device_model")
+  variant_match=(source_model is None or target_model is None or source_model==target_model)
   found.append({
    "id":entry.get("id"),"name":entry.get("name"),"subsystem":entry.get("subsystem"),
-   "scope":entry.get("scope"),"status":"requires_human_evidence",
+   "scope":entry.get("scope"),"status":"requires_human_evidence" if variant_match else "requires_target_variant_revalidation",
+   "source_device_model":source_model,"target_device_model":target_model,"variant_match":variant_match,
    "automation_class":entry.get("automation_class","manual_review_only"),
    "matched_signatures":sorted(triggers.intersection(ids)),
    "conditions":entry.get("conditions",[]),
