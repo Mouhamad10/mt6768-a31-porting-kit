@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from tools.super_image_extract import extract_super, sparse_expanded_size
+from tools.super_image_extract import detect_super_image, extract_super, sparse_expanded_size
 
 
 class SuperImageExtractTests(unittest.TestCase):
@@ -261,6 +261,40 @@ source.write_bytes(source.read_bytes()+b"changed")
             extract_super(self.super, dest, partitions=["system"],
                           lpdump_path=self.lpdump, lpunpack_path=mutating)
         self.assertFalse(dest.exists())
+
+
+    def _write_sparse_raw_chunk(self, path, raw):
+        self.assertEqual(len(raw) % 4096, 0)
+        header = bytearray(28)
+        header[:4] = bytes.fromhex("3aff26ed")
+        struct.pack_into("<H", header, 4, 1)
+        struct.pack_into("<H", header, 8, 28)
+        struct.pack_into("<H", header, 10, 12)
+        struct.pack_into("<I", header, 12, 4096)
+        struct.pack_into("<I", header, 16, len(raw) // 4096)
+        struct.pack_into("<I", header, 20, 1)
+        chunk_header = struct.pack("<HHII", 0xCAC1, 0, len(raw) // 4096, 12 + len(raw))
+        path.write_bytes(header + chunk_header + raw)
+
+    def test_raw_super_geometry_is_detected_without_lpdump(self):
+        image = self.root / "raw-super"
+        data = bytearray(12288)
+        data[4096:4100] = bytes.fromhex("67446c61")
+        image.write_bytes(data)
+        self.assertTrue(detect_super_image(image))
+
+    def test_sparse_super_geometry_is_detected_without_full_unsparse(self):
+        image = self.root / "sparse-super"
+        data = bytearray(12288)
+        data[4096:4100] = bytes.fromhex("67446c61")
+        data[8192:8196] = bytes.fromhex("67446c61")
+        self._write_sparse_raw_chunk(image, data)
+        self.assertTrue(detect_super_image(image))
+
+    def test_sparse_system_image_without_lp_geometry_is_not_super(self):
+        image = self.root / "sparse-system"
+        self._write_sparse_raw_chunk(image, bytearray(12288))
+        self.assertFalse(detect_super_image(image))
 
     def test_sparse_size_parser_rejects_bad_geometry(self):
         sparse = self.root / "bad.img"
