@@ -11,6 +11,15 @@ class EngineTests(unittest.TestCase):
  def test_diagnosis_correlation(self):
   with tempfile.TemporaryDirectory() as td:
    p=pathlib.Path(td);d=self.run_engine(p,self.log(p));self.assertIn('netbpf-load-fail',d['matched_signature_ids']);self.assertIn('bpfloader-reboot',d['matched_signature_ids']);self.assertTrue(d['correlations']);self.assertTrue(d["patch_knowledge"]["matched_candidates"]);self.assertTrue(all(not x["auto_apply"] for x in d["patch_knowledge"]["matched_candidates"]))
+ def test_historical_candidates_flag_a315g_to_a315f_variant_mismatch(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=pathlib.Path(td);d=self.run_engine(p,self.log(p))
+   bpf=next(x for x in d["patch_knowledge"]["matched_candidates"] if x["id"]=="bpf.netbpfload_android17")
+   self.assertEqual("SM-A315G",bpf["source_device_model"])
+   self.assertEqual("SM-A315F",bpf["target_device_model"])
+   self.assertFalse(bpf["variant_match"])
+   self.assertEqual("requires_target_variant_revalidation",bpf["status"])
+
  def test_unrelated_log_has_no_patch_knowledge_candidates(self):
   with tempfile.TemporaryDirectory() as td:
    p=pathlib.Path(td);log=p/'unrelated.log';log.write_text('ordinary boot completed\n')
