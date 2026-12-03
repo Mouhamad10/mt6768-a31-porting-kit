@@ -23,6 +23,10 @@ def detect(path):
   if ext==bytes.fromhex('53ef'):return 'ext4'
   f.seek(1024);f2=f.read(4)
   if f2==bytes.fromhex('1020f5f2'):return 'f2fs'
+  for offset in (4096,8192):
+   if size>=offset+4:
+    f.seek(offset)
+    if f.read(4)==bytes.fromhex('67446c61'):return 'android_super'
   if head[:6]==b'\xfd7zXZ\x00':return 'xz'
   if head[:6]==bytes.fromhex('377abcaf271c'):return '7z'
   if head[:2]==b'\x1f\x8b':return 'gzip'
