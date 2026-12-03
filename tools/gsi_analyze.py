@@ -10,7 +10,12 @@ def detect(path):
  p=pathlib.Path(path);size=p.stat().st_size
  with p.open('rb') as f:
   head=f.read(64)
-  if head[:4]==bytes.fromhex('3aff26ed'):return 'android_sparse'
+  if head[:4]==bytes.fromhex('3aff26ed'):
+   try:
+    from .super_image_extract import detect_super_image
+   except ImportError:
+    from super_image_extract import detect_super_image
+   return 'android_sparse_super' if detect_super_image(p) else 'android_sparse'
   f.seek(1024);er=f.read(4)
   if er==bytes.fromhex('e2e1f5e0'):return 'erofs'
   f.seek(1080);ext=f.read(2)
