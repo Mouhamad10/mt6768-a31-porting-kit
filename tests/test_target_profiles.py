@@ -13,6 +13,18 @@ class TargetProfileTests(unittest.TestCase):
         self.assertEqual("A315FXXS5DXB1", profile["vendor_base"].split(" / ")[-1])
         self.assertEqual("merged_under_system", profile["system_ext_layout"])
 
+    def test_a315f_erofs_support_is_evidence_backed_and_not_runtime_claimed(self):
+        profile = PROFILES["profiles"]["SM-A315F"]
+        erofs = profile["erofs_support"]
+        self.assertEqual("CONFIG_EROFS_FS=y", erofs["filesystem"])
+        self.assertEqual("CONFIG_EROFS_FS_ZIP=y", erofs["compressed_filesystem"])
+        self.assertEqual("CONFIG_EROFS_FS_XATTR=y", erofs["xattrs"])
+        self.assertIn("legacy VLE compression inode layout", erofs["source_formats"])
+        self.assertIn("flat compression inode layout", erofs["source_formats"])
+        self.assertEqual("LZ4", erofs["decompressor"])
+        self.assertFalse(erofs["runtime_mount_test"])
+        self.assertEqual("source_and_defconfig_only", erofs["evidence_status"])
+
     def test_a315f_capacity_is_not_fabricated(self):
         profile = PROFILES["profiles"]["SM-A315F"]
         self.assertIsNone(profile["system_partition_limit_bytes"])
