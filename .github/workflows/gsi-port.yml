@@ -270,7 +270,7 @@ jobs:
           names=[p["name"] for p in report["available_partitions"] if p["name"]=="system_ext" or p["name"].startswith("system_ext_")]
           pathlib.Path("intake-status.json").write_text(json.dumps({"status":"separate_system_ext_requires_merge_review","source_sha256":report["input"]["sha256"],"super_extraction":report,"available_system_ext_partitions":names,"porting_status":"blocked_until_system_ext_merge_and_file_contexts_are_verified"},indent=2)+"\n")
           PY
-              echo "::warning::super.img contains a separate system_ext partition. It is not merged automatically; inspect its file_contexts and VINTF mapping first."
+              echo "::warning::super.img contains a separate system_ext partition. Porting is blocked; use tools/system_ext_merge_audit.py on read-only extracted trees. The audit is planning-only and does not apply a merge."
               echo "processable=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -295,7 +295,7 @@ jobs:
           r["porting_status"]="blocked_until_system_ext_merge_and_file_contexts_are_verified"
           pathlib.Path("intake-status.json").write_text(json.dumps(r,indent=2)+"\n")
           PY
-              echo "::warning::OTA contains a separate system_ext partition. It was extracted but is not merged automatically because A31 file-context/VINTF compatibility must be verified."
+              echo "::warning::OTA contains a separate system_ext partition. Porting is blocked; run the read-only tools/system_ext_merge_audit.py after extracting both trees. No merge is applied automatically."
               echo "processable=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
