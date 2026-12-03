@@ -171,7 +171,7 @@ def build_plan(source_tree, target_system_tree, profile_data, model="SM-A315F"):
                 action = "conflict"
                 reason = f"target prefix is {target_item.get('type')}, not a directory"
             else:
-                fields = ("mode", "uid", "gid", "xattrs")
+                fields = ("mode", "uid", "gid", "mtime_ns", "xattrs")
                 changed = [field for field in fields if source_item.get(field) != target_item.get(field)]
                 action = "metadata_review" if changed else "directory_merge_candidate"
                 reason = "root directory metadata differs: " + ", ".join(changed) if changed else "both roots are directories"
