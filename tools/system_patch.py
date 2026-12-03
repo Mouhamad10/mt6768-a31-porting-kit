@@ -3,8 +3,17 @@
 import argparse, hashlib, json, pathlib, re, tempfile, os, stat
 def digest(b): return hashlib.sha256(b).hexdigest()
 def safe(root, rel):
- p=(root/rel).resolve()
- if not p.is_relative_to(root.resolve()): raise ValueError("path escapes tree")
+ root=pathlib.Path(root).resolve()
+ relative=pathlib.Path(rel)
+ if relative.is_absolute() or not relative.parts or any(part in ("", ".", "..") for part in relative.parts):
+  raise ValueError("patch path must be a clean relative path")
+ current=root
+ for part in relative.parts:
+  current=current/part
+  if current.is_symlink():
+   raise ValueError("patch path must not traverse symlinks")
+ p=current.resolve()
+ if not p.is_relative_to(root): raise ValueError("path escapes tree")
  return p
 def transform(old,key,value):
  text=old.decode('utf-8'); lines=text.splitlines(keepends=True); found=False; out=[]
