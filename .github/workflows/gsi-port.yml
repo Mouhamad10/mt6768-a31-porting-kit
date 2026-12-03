@@ -271,7 +271,7 @@ jobs:
                   "target_profile":{"model":"SM-A315F","soc":target["soc"],"vendor_base":target["vendor_base"],
                                     "kernel_baseline":target["kernel_baseline"]},
                   "erofs_kernel_evidence":target["erofs_support"],
-                  "erofs_runtime_mount_test":"not_performed",
+                  "a31_kernel_runtime_mount_test":"not_performed",
                   "porting_status":"ready_for_a31_recipe"}
           pathlib.Path("intake-status.json").write_text(json.dumps(intake,indent=2)+"\n")
           PY
