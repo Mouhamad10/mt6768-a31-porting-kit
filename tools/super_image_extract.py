@@ -40,7 +40,7 @@ def sparse_expanded_size(path, limit):
     total_chunks = int.from_bytes(header[20:24], "little")
     if major != 1 or file_header_size < 28 or chunk_header_size < 12:
         raise ValueError("unsupported or malformed Android sparse header")
-    if block_size < 4 or block_size % 4 or not total_blocks or not total_chunks:
+    if block_size < 512 or block_size % 4 or not total_blocks or not total_chunks:
         raise ValueError("invalid Android sparse geometry")
     expanded = block_size * total_blocks
     if expanded > limit:
@@ -58,11 +58,12 @@ def _tool(value, name):
     return str(path.resolve())
 
 
-def _run(command, timeout, label):
+def _run(command, timeout, label, *, capture_stdout=True):
     try:
         result = subprocess.run(
-            command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            timeout=timeout, check=False,
+            command, text=True,
+            stdout=subprocess.PIPE if capture_stdout else subprocess.DEVNULL,
+            stderr=subprocess.PIPE, timeout=timeout, check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"{label} timed out after {timeout} seconds") from exc
@@ -121,6 +122,8 @@ def extract_super(super_image, destination, slot=0, partitions=None,
     dest = dest_arg.resolve()
     if not source.is_file() or source.stat().st_size < 4096:
         raise ValueError("super image must be a regular file of at least 4096 bytes")
+    if source.stat().st_size > max_bytes:
+        raise ValueError("super image input exceeds configured byte limit")
     if source == dest or source in dest.parents or dest in source.parents:
         raise ValueError("input and destination paths must not overlap")
     if slot not in (0, 1):
@@ -137,13 +140,19 @@ def extract_super(super_image, destination, slot=0, partitions=None,
     sparse_size = sparse_expanded_size(source, max_bytes)
     simg2img = _tool(simg2img_path, "simg2img") if sparse_size is not None else None
 
+    source_stat = source.stat()
+    source_sha_before = sha256(source)
     dest.parent.mkdir(parents=True, exist_ok=True)
     stage = pathlib.Path(tempfile.mkdtemp(prefix=".super-extract-", dir=str(dest.parent)))
+    raw_dir = stage / "raw"
+    images_dir = stage / "images"
+    raw_dir.mkdir(mode=0o700)
+    images_dir.mkdir(mode=0o700)
     raw_image = source
     try:
         if sparse_size is not None:
-            raw_image = stage / "super.raw.img"
-            _run([simg2img, str(source), str(raw_image)], timeout, "simg2img")
+            raw_image = raw_dir / "super.raw.img"
+            _run([simg2img, str(source), str(raw_image)], timeout, "simg2img", capture_stdout=False)
             if not raw_image.is_file() or raw_image.stat().st_size != sparse_size:
                 raise RuntimeError("simg2img output size does not match sparse header geometry")
 
@@ -172,15 +181,22 @@ def extract_super(super_image, destination, slot=0, partitions=None,
         command = [lpunpack, f"--slot={slot}"]
         for item in selected:
             command.append(f"--partition={item['name']}")
-        command.extend([str(raw_image), str(stage)])
-        _run(command, timeout, "lpunpack extraction")
+        command.extend([str(raw_image), str(images_dir)])
+        _run(command, timeout, "lpunpack extraction", capture_stdout=False)
+
+        expected_outputs = {item["name"] + ".img" for item in selected}
+        actual_outputs = {entry.name for entry in images_dir.iterdir()}
+        if actual_outputs != expected_outputs:
+            raise RuntimeError(
+                f"lpunpack output set mismatch; expected {sorted(expected_outputs)}, got {sorted(actual_outputs)}"
+            )
         if sparse_size is not None:
             raw_image.unlink()
 
         outputs = []
         for item in selected:
             name = item["name"]
-            output = stage / f"{name}.img"
+            output = images_dir / f"{name}.img"
             if output.is_symlink() or not output.is_file():
                 raise RuntimeError(f"lpunpack did not produce a regular image for {name}")
             actual_size = output.stat().st_size
@@ -195,12 +211,18 @@ def extract_super(super_image, destination, slot=0, partitions=None,
                 "group_name": item["group_name"],
             })
 
+        source_stat_after = source.stat()
+        if (source_stat_after.st_size, source_stat_after.st_mtime_ns, source_stat_after.st_ino) != (
+            source_stat.st_size, source_stat.st_mtime_ns, source_stat.st_ino
+        ) or sha256(source) != source_sha_before:
+            raise RuntimeError("super image changed during extraction; refusing to publish outputs")
+
         report = {
             "schema": "a31-super-extraction-v1",
             "status": "PASS",
             "input": {
                 "name": source.name, "size_bytes": source.stat().st_size,
-                "sha256": sha256(source),
+                "sha256": source_sha_before,
                 "format": "android_sparse" if sparse_size is not None else "raw",
             },
             "metadata_slot": slot,
@@ -219,14 +241,14 @@ def extract_super(super_image, destination, slot=0, partitions=None,
                 "Successful host extraction does not establish target-device compatibility or bootability.",
             ],
         }
-        (stage / "super-extraction-report.json").write_text(
+        (images_dir / "super-extraction-report.json").write_text(
             json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
         if dest.exists():
             if dest.is_symlink() or any(dest.iterdir()):
                 raise RuntimeError("destination changed during extraction; refusing to publish")
             dest.rmdir()
-        os.replace(stage, dest)
+        os.replace(images_dir, dest)
         return report
     except Exception:
         shutil.rmtree(stage, ignore_errors=True)
