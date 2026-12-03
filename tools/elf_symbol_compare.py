@@ -22,7 +22,8 @@ def scan(root):
  root=pathlib.Path(root);items=[]
  for p in sorted(root.rglob("*")):
   if p.is_file() and not p.is_symlink():
-   try: data=p.open("rb").read(4)
+   try:
+    with p.open("rb") as stream:data=stream.read(4)
    except OSError:continue
    if data!=b"\x7fELF":continue
    r=read_symbols(p)
