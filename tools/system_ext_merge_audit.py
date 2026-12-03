@@ -232,6 +232,21 @@ def _file_context_inventory(root, target_prefix=None):
         found.append(record)
     return found
 
+
+def _vintf_identity_keys(item):
+    keys = set()
+    name = item.get("name", "")
+    transport = item.get("transport", "")
+    for interface, instance in item.get("interfaces", []):
+        keys.add((name, transport, interface, instance))
+    for fqname in item.get("fqnames", []):
+        canonical = fqname.split("::")[-1]
+        keys.add((name, transport, canonical, ""))
+    if not keys and name:
+        keys.add((name, transport, "*", ""))
+    return keys
+
+
 def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, device=None):
     system = pathlib.Path(system_tree)
     system_ext = pathlib.Path(system_ext_tree)
@@ -352,17 +367,18 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
     ext_vintf, ext_vintf_errors = _vintf_inventory(system_ext, "system_ext")
     existing_keys = {}
     for item in system_vintf:
-        key = (item["name"], item["transport"], tuple(item["versions"]),
-               tuple(item["interfaces"]), tuple(item["fqnames"]))
-        existing_keys.setdefault(key, []).append(item)
+        for key in _vintf_identity_keys(item):
+            existing_keys.setdefault(key, []).append(item)
     duplicate_vintf = []
     for item in ext_vintf:
-        key = (item["name"], item["transport"], tuple(item["versions"]),
-               tuple(item["interfaces"]), tuple(item["fqnames"]))
-        if key in existing_keys:
+        overlaps = []
+        for key in _vintf_identity_keys(item):
+            overlaps.extend(existing_keys.get(key, []))
+        unique = {entry["path"]: entry for entry in overlaps}
+        if unique:
             duplicate_vintf.append({
-                "system_ext": item, "system": existing_keys[key],
-                "reason": "same VINTF HAL identity exists in both trees; review before merge",
+                "system_ext": item, "system": list(unique.values()),
+                "reason": "same VINTF HAL name/transport/interface/instance exists in both trees; compare versions and ownership",
             })
 
     source_file_contexts = _file_context_inventory(system_ext)
