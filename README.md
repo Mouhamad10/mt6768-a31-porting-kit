@@ -13,7 +13,7 @@ tweaks are done with a Magisk overlay instead.** (One narrow exception: the
 [GSI vendor fstab patcher](tools/patch_vendor_fstab.sh) flips a `nofail` flag on a partition
 *you've already removed from the layout* — see [`crash-database.md#5`](bring-up/crash-database.md).
 That's fixing a self-inflicted boot-blocker from the GSI pairing itself, not a stock-vendor
-behavior change, so it doesn't fit the Magisk-overlay model the rest of this kit uses.)
+behavior change, so it doesn't fit the Magisk-overlay model the rest of this kit uses.) The GSI engine itself does not modify the stock vendor; vendor-side incompatibilities are reported for a separate, explicitly authorized workflow.
 
 > Maintained by [@Mouhamad10](https://github.com/Mouhamad10). If you are porting another MT6768
 > device, the bring-up method and crash database transfer almost directly; the device-specific
@@ -48,9 +48,9 @@ This kit holds the **patches and documentation**, not gigabytes of upstream sour
 
 1. [`docs/01-device-facts.md`](docs/01-device-facts.md) — SoC, partitions, boot image layout, encryption.
 2. [`docs/06-gsi-porting.md`](docs/06-gsi-porting.md) — current GSI intake, extraction, compatibility, rebuild and known limitations.
-2. [`bring-up/recovery-test-method.md`](bring-up/recovery-test-method.md) — **read this before flashing anything.**
+3. [`bring-up/recovery-test-method.md`](bring-up/recovery-test-method.md) — **read this before flashing anything.**
    You test a new kernel by writing it to the **recovery** partition, which never touches `/data`.
-3. [`bring-up/crash-database.md`](bring-up/crash-database.md) — every boot crash hit so far, its root cause, and the fix.
+4. [`bring-up/crash-database.md`](bring-up/crash-database.md) — every boot crash hit so far, its root cause, and the fix.
 
 ## License
 
