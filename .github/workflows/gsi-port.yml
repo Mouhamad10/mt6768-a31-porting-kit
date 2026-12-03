@@ -143,9 +143,10 @@ jobs:
           $candidates
           EOF
             if [ -z "$selected" ]; then
-              selected="$(printf '%s\n' "$candidates" | head -1 | cut -f2-)"
+              echo "::error::Archive has no explicitly named system image (system.img/system.raw/system/system.ext4/system.erofs). Refusing to guess by file size; candidates:"
+              printf '%s\n' "$candidates" | head -40
+              exit 1
             fi
-            [ -n "$selected" ] || { echo "::error::Archive contains no file candidates"; exit 1; }
             cp "$selected" cand.bin
           fi
           for i in 1 2 3 4 5; do
