@@ -40,7 +40,7 @@ OTA payload extraction uses the upstream payload-dumper-go project at a pinned r
 - gsi/compat_engine.py inventories properties, BPF/APEX, framework/HAL candidates, init services, filesystem metadata, overlays/APKs, VINTF, partition scope and related static evidence.
 - tools/port_pipeline.py correlates boot logs with target/donor inventories.
 - tools/port_engine.py diagnoses boot-log signatures and emits only explicit, hash-guarded recipe proposals.
-- gsi/patch_knowledge.json contains 58 historical patch records distilled from All_Systems_Patches_List.txt, ColorOS17_PYB110_Patches_Log.txt and RESUMEN_PROYECTO_A31.md. The Port Engine may surface entries when matching boot signatures occur. Knowledge matches are advisory only; none is auto-applied.
+- gsi/patch_knowledge.json contains 59 historical patch records distilled from All_Systems_Patches_List.txt, ColorOS17_PYB110_Patches_Log.txt and RESUMEN_PROYECTO_A31.md. The Port Engine may surface entries when matching boot signatures occur. Knowledge matches are advisory only; none is auto-applied.
 
 Binary offsets in the historical records do not include complete donor/target SHA-256 and ELF build-id identities. They are therefore manual-only references. Before any future binary patch can be proposed, the tool must verify the exact file hash, ELF build-id, architecture, file size, expected instruction bytes and surrounding control flow.
 
