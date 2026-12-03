@@ -165,7 +165,7 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
 
     def test_static_partition_entry_is_not_extracted_as_dynamic(self):
         fixture = json.dumps({"block_devices": [{"name": "super", "size": "8192", "block_size": "4096"}], "partitions": [
-            {"name": "system", "size": "4096", "is_dynamic": False}
+            {"name": "system", "group_name": "main", "size": "4096", "is_dynamic": False}
         ]})
         with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
             with self.assertRaisesRegex(RuntimeError, "not marked dynamic"):
@@ -173,7 +173,7 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
 
     def test_non_sector_aligned_metadata_size_is_rejected(self):
         fixture = json.dumps({"block_devices": [{"name": "super", "size": "8192", "block_size": "4096"}], "partitions": [
-            {"name": "system", "size": "4097"}
+            {"name": "system", "group_name": "main", "size": "4097", "is_dynamic": True}
         ]})
         with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
             with self.assertRaisesRegex(RuntimeError, "sector-aligned"):
