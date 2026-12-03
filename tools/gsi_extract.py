@@ -133,6 +133,10 @@ def normalize(src,outdir,limit=MAX_BYTES,member=None):
     if not shutil.which('lz4'):raise RuntimeError('lz4 unavailable')
     run_bounded(['lz4','-d','-c',str(current)],nxt,limit)
     label='lz4'
+   elif h[:4]==bytes.fromhex('28b52ffd'):
+    if not shutil.which('zstd'):raise RuntimeError('zstd unavailable')
+    run_bounded(['zstd','-d','-c',str(current)],nxt,limit)
+    label='zstd'
    else:break
    if nxt.stat().st_size>limit:raise ValueError('payload exceeds extraction size limit')
    steps.append(label);current=nxt
