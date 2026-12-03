@@ -25,7 +25,6 @@ class InventoryTests(unittest.TestCase):
   listing='Path = archive.7z\nType = 7z\n\n----------\nPath = system/system.img.zst\nSize = 123\nAttributes = A\n\n----------\nPath = notes.txt\nSize = 4\nAttributes = A\n'
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d)/'a.7z';p.write_bytes(bytes.fromhex('377abcaf271c')+bytes(20))
-   with patch('tools.gsi_archive_inventory.shutil.which',return_value='/fake/7z'), \\
-        patch('tools.gsi_archive_inventory.subprocess.run',return_value=type('R',(),{'returncode':0,'stdout':listing,'stderr':''})()):
+   with patch('tools.gsi_archive_inventory.shutil.which',return_value='/fake/7z'), patch('tools.gsi_archive_inventory.subprocess.run',return_value=type('R',(),{'returncode':0,'stdout':listing,'stderr':''})()):
     r=inventory(p)
    self.assertEqual(r['image_candidates'],[{'name':'system/system.img.zst','size':123,'kind':'7z'}])
