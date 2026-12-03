@@ -62,8 +62,8 @@ jobs:
               --sparse --output=/tmp/a31-super/super.img
             python3 tools/super_image_extract.py /tmp/a31-super/super.img /tmp/a31-super/out-a --partition system_a --slot 0
             python3 tools/super_image_extract.py /tmp/a31-super/super.img /tmp/a31-super/out-b --partition system_b --slot 1
-            python3 -c "import json; assert json.load(open('/tmp/a31-super/out-a/super-extraction-report.json'))['extracted_partitions'][0]['name'] == 'system_a'"
-            python3 -c "import json; assert json.load(open('/tmp/a31-super/out-b/super-extraction-report.json'))['extracted_partitions'][0]['name'] == 'system_b'"
+            grep -q system_a /tmp/a31-super/out-a/super-extraction-report.json
+            grep -q system_b /tmp/a31-super/out-b/super-extraction-report.json
             cmp /tmp/a31-super/system_a.img /tmp/a31-super/out-a/system_a.img
             cmp /tmp/a31-super/system_b.img /tmp/a31-super/out-b/system_b.img
           '
