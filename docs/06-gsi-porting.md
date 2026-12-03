@@ -6,9 +6,9 @@ The historical Claude patch records are valuable knowledge, but they primarily i
 
 ## Current workflow
 
-Run **Actions → Port GSI for A31 → Run workflow** and provide a direct URL. The workflow currently performs these operations:
+Run **Actions → Port GSI for A31 → Run workflow** and provide a direct URL. For dynamic super input, set the exact `super_partition` name (`system` on non-A/B layouts, `system_a` or `system_b` on A/B layouts) and the LP metadata-copy index separately. The workflow currently performs these operations:
 
-1. **Bounded download** — direct URL or GoFile share selection, with an 8 GiB intake limit.
+1. **Bounded download** — direct URL or GoFile share selection, with a 16 GiB intake limit.
 2. **Safe container normalization** — uses tools/gsi_extract.py rather than extracting an archive wholesale. Supported inputs include raw system images, ZIP/7z/TAR containers with a recognizable system image, XZ/GZIP/LZ4 wrappers and Android sparse images.
 3. **Filesystem classification** — ext4 and EROFS are currently editable/rebuildable. An unrecognized or unsupported payload is retained with an intake diagnostic artifact; it is not mislabeled as a successful port.
 4. **Tree preparation** — ext4 is mounted read/write. EROFS is mounted read-only and copied with metadata preservation; the source mount and copied tree are compared before editing.
@@ -29,7 +29,7 @@ A passing image-build workflow proves that the selected image could be normalize
 | Android sparse system image | Supported through sparse-to-raw conversion |
 | ZIP/7z with ambiguous or unrecognized member names | Preserved as diagnostic intake; explicit member-selection support is still needed |
 | OTA payload.bin or OTA ZIP containing payload.bin | Supported through pinned payload-dumper-go 2.1.0; system/system_a/system_b selection is explicit. If a separate system_ext partition exists, extraction succeeds but the port is gated until safe merge and file-context validation are implemented |
-| Raw or Android-sparse dynamic super.img | Supported for bounded LP metadata inspection and extraction through AOSP `lpdump`/`lpunpack`; sparse input additionally requires `simg2img`. Slot selection is explicit/defaulted to 0. Extraction does not merge system_ext or repack super |
+| Raw or Android-sparse dynamic super.img | Main GSI workflow detects LP geometry, extracts the explicitly selected logical system partition using pinned Alpine AOSP host-tool packages (`lpdump`, `lpunpack`, `simg2img`), then feeds that image into the normal ext4/EROFS pipeline. Separate system_ext is gated. LP metadata-copy index and exact partition name are separate inputs. No super repack |
 | F2FS or unknown filesystem | Intake diagnostic only; no supported editable/rebuild path yet |
 | Full Odin firmware / boot-vendor-odm package | Not a system-only GSI; requires a separate firmware workflow |
 
@@ -95,7 +95,7 @@ python3 tools/gsi_pipeline.py super.img report --super-image --lp-slot 0 --lp-pa
 
 It records the LP extraction report separately from filesystem inspection and marks the system_ext merge as `NOT_PERFORMED`; it does not copy files into system or alter SELinux/VINTF metadata. Replace the example names with the exact names returned by `lpdump`. The `--slot` value selects the LP metadata copy, not the Android active slot and not a partition suffix. The adapter passes the index to AOSP tools and does not infer slot names; the selected AOSP tool version must support the metadata format and slot semantics in the supplied image.
 
-The adapter validates the canonical AOSP `lpdump --json` schema, requires exactly one backing physical block device, rejects unsafe/duplicate names, static entries and invalid sizes, enforces input/expanded/output byte limits and a free-space preflight, extracts into a private staging directory, verifies the output set and every output length against LP metadata, checks the source image did not change, hashes the results, and publishes only after all checks pass. Sparse images are converted with `simg2img` first because AOSP `lpunpack` rejects Android-sparse input. It never writes to the input image. The report is `super-extraction-report.json`.
+The adapter validates the canonical AOSP `lpdump --json` schema, requires exactly one backing physical block device, rejects unsafe/duplicate names, static entries and invalid sizes, enforces input/expanded/output byte limits and a free-space preflight, extracts into a private staging directory, verifies the output set and every output length against LP metadata, checks the source image did not change, hashes the results, and publishes only after all checks pass. The main GSI workflow uses an isolated Alpine 3.24 container pinned by image digest and exact `android-tools-*` package versions; the host never executes the container's musl binaries directly. Sparse images are converted with `simg2img` first because AOSP `lpunpack` rejects Android-sparse input. It never writes to the input image. The report is `super-extraction-report.json`.
 
 Multi-device super layouts are deliberately rejected: the current adapter does not yet accept the additional backing super images required by AOSP `lpunpack`. The host tools should come from the same AOSP build/toolchain revision. The project does not download or silently substitute third-party `lpdump`/`lpunpack` binaries. Extraction is not a system_ext merge, filesystem rebuild, super repack, flash or device boot test.
 
