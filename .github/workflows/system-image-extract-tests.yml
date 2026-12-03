@@ -1,7 +1,7 @@
 name: System image extraction tests
 on:
   push:
-    branches: [main]
+    branches: [main, a31-erofs-forensic-audit]
     paths: [tools/system_image_extract.py, tests/test_system_image_extract.py, .github/workflows/system-image-extract-tests.yml]
   workflow_dispatch:
 jobs:
