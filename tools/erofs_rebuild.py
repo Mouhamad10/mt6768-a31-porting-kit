@@ -7,7 +7,9 @@ def sha(p):
   for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
  return h.hexdigest()
 def rebuild(tree,out,compression,compression_level=12):
- tree=pathlib.Path(tree).resolve();out=pathlib.Path(out).resolve()
+ tree=pathlib.Path(tree).resolve();out_arg=pathlib.Path(out)
+ if out_arg.is_symlink():raise ValueError('output must not be a symlink')
+ out=out_arg.resolve()
  if compression not in ('lz4','lz4hc','none'):raise ValueError('compression must be lz4, lz4hc or none')
  if not isinstance(compression_level,int) or not 1<=compression_level<=12:raise ValueError('compression level must be 1..12')
  if not tree.is_dir():raise ValueError('tree must be a directory')
