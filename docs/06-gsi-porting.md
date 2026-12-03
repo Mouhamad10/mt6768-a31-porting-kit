@@ -76,11 +76,16 @@ This statically supports generating EROFS images with LZ4 or LZ4HC encoding for 
 Use the separate read-only adapter after installing matching AOSP host tools (`lpdump`, `lpunpack`; and `simg2img` for Android-sparse input):
 
 ```bash
+# First inspect the exact LP partition names in the selected metadata slot:
+lpdump --slot=0 --json super.img
+# Then extract only the names actually reported by lpdump:
 python3 tools/super_image_extract.py super.img extracted-super --slot 0 --partition system --partition vendor --partition product --partition odm
 ```
 
-Omit repeated `--partition` arguments to extract all logical partitions from the selected metadata slot. The adapter validates LP JSON metadata, rejects unsafe/duplicate names and invalid sizes, enforces a total extraction limit and free-space check, extracts into a private staging directory, verifies every output length against LP metadata, hashes the results, and publishes the directory only after all checks pass. It never writes to the input image. The report is `super-extraction-report.json`. It does not infer the device's active slot: choose the metadata slot deliberately. For A/B images, inspect the slot you intend to use; a successful extraction is not proof that the slot is active or compatible.
+Omit repeated `--partition` arguments to extract all logical partitions from the selected metadata slot. Use the exact names from LP metadata; on A/B layouts these may include suffixes such as `system_a` or `system_b`. The `--slot` value selects the LP metadata copy, not the Android active slot and not a partition suffix.
 
-The host tools should come from the same AOSP build/toolchain revision. The project does not download or silently substitute third-party `lpdump`/`lpunpack` binaries. Extraction is not a system_ext merge, filesystem rebuild, super repack, flash or device boot test.
+The adapter validates the canonical AOSP `lpdump --json` schema, requires exactly one backing physical block device, rejects unsafe/duplicate names, static entries and invalid sizes, enforces input/expanded/output byte limits and a free-space preflight, extracts into a private staging directory, verifies the output set and every output length against LP metadata, checks the source image did not change, hashes the results, and publishes only after all checks pass. Sparse images are converted with `simg2img` first because AOSP `lpunpack` rejects Android-sparse input. It never writes to the input image. The report is `super-extraction-report.json`.
+
+Multi-device super layouts are deliberately rejected: the current adapter does not yet accept the additional backing super images required by AOSP `lpunpack`. The host tools should come from the same AOSP build/toolchain revision. The project does not download or silently substitute third-party `lpdump`/`lpunpack` binaries. Extraction is not a system_ext merge, filesystem rebuild, super repack, flash or device boot test.
 
 The engine must prefer **inspect → prove applicability → generate a guarded plan → apply transactionally → verify → rollback on mismatch**. A patch name or a successful boot on another A31 variant is not sufficient evidence. Do not apply a donor offset to a different file build, do not remove services based only on their names, and do not alter vendor/boot/metadata partitions from a system-only workflow.
