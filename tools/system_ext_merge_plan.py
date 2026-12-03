@@ -60,13 +60,21 @@ def _symlink_escapes(rel, target):
     return resolved == ".." or resolved.startswith("../")
 
 
-def _file_context_evidence(target_root):
+def _file_context_evidence(target_root, tree_items):
     found = []
     for relative in FILE_CONTEXT_CANDIDATES:
-        path = target_root / relative
-        if path.is_symlink() or not path.is_file():
+        item = tree_items.get(relative)
+        if not item or item.get("type") != "file":
             continue
-        record = {"path": relative, "bytes": path.stat().st_size, "mentions_system_ext": False}
+        parts = pathlib.PurePosixPath(relative).parts
+        blocked_parent = any(
+            tree_items.get(pathlib.PurePosixPath(*parts[:index]).as_posix(), {}).get("type") != "directory"
+            for index in range(1, len(parts))
+        )
+        if blocked_parent:
+            continue
+        path = target_root / relative
+        record = {"path": relative, "bytes": item.get("size"), "mentions_system_ext": False}
         if record["bytes"] <= 16 * 1024 * 1024:
             try:
                 content = path.read_text(encoding="utf-8", errors="ignore")
@@ -234,8 +242,8 @@ def build_plan(source_tree, target_system_tree, profile_data, model="SM-A315F"):
 
     source_vintf = _vintf_evidence(source_root, source_items, prefix + "/")
     target_vintf = _vintf_evidence(target_root, target_items)
-    source_file_contexts = _file_context_evidence(source_root)
-    file_contexts = _file_context_evidence(target_root)
+    source_file_contexts = _file_context_evidence(source_root, source_items)
+    file_contexts = _file_context_evidence(target_root, target_items)
     source_selinux_xattrs = sum(
         1 for item in source_items.values()
         if "security.selinux" in item.get("xattrs", {})
