@@ -4,7 +4,7 @@
 The manifest includes file hashes, file types, modes, numeric ownership,
 timestamps, symlink targets, hard-link groups, and every readable xattr
 (including security.selinux and security.capability). It is a verification
-tool, not a metadata repair tool.
+tool with a narrow root-directory metadata copy helper.
 """
 import argparse
 import base64
