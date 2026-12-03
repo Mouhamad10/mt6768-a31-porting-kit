@@ -76,7 +76,7 @@ for part in parts:(out/(part+".img")).write_bytes((part+"-image").encode())
 """)
             fake.chmod(0o755)
             output = root / "out"
-            report = extract(source, output, str(fake), "auto", 1024 * 1024)
+            report = extract(source, output, str(fake), "auto", 2 * 1024 * 1024)
             self.assertEqual(["system", "system_ext"], report["selected_partitions"])
             self.assertTrue(report["system_ext_merge_required"])
             self.assertEqual("not_implemented_requires_review", report["system_ext_merge_status"])
