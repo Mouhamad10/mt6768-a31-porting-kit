@@ -276,6 +276,7 @@ jobs:
             sudo python3 ../kit/tools/tree_metadata.py snapshot sysroot erofs-source-metadata.json
             mkdir -p extracted
             sudo cp -a sysroot/. extracted/
+            sudo python3 ../kit/tools/tree_metadata.py copy-root sysroot extracted
             sudo python3 ../kit/tools/tree_metadata.py compare erofs-source-metadata.json extracted --report erofs-extraction-check.json
             sudo umount sysroot
             sudo rm -rf sysroot
@@ -345,6 +346,7 @@ jobs:
               mkdir -p extroot
               sudo mount -o loop,rw "$OUT.img" extroot
               sudo cp -a sysroot/. extroot/
+              sudo python3 ../kit/tools/tree_metadata.py copy-root sysroot extroot
               sudo umount extroot
               sudo resize2fs -M "$OUT.img"
             fi
