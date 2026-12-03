@@ -1,10 +1,10 @@
-# MT6768 / Galaxy A31 (SM-A315F) Kernel Porting Kit
+# MT6768 / Galaxy A31 (SM-A315F) Porting Kit
 
-A field guide and toolbox for bringing up custom kernels on the **MediaTek MT6768 (Helio P65)**,
+A field guide and toolbox for **kernel and GSI porting** on the **MediaTek MT6768 (Helio P65)**,
 targeting the **Samsung Galaxy A31 (SM-A315F)**. It collects the parts that are hard to find and
 hard to re-derive: a **crash database** from real boots, a **data-safe test method**, the **A31
-patch stack**, build configs and tools, ready-to-use **Magisk modules**, and the roadmap from the
-working 4.14 kernel toward a **5.10 GKI** build.
+patch stack**, build configs, a growing **evidence-driven GSI porting engine**, and ready-to-use
+**Magisk modules**.
 
 Everything here was produced while bringing the device up on a One UI 8 (Android 16) port
 (UN1CA) running on the **stock Android 12 vendor** (`A315FXXS5DXB1`). The guiding rule throughout:
@@ -27,7 +27,8 @@ behavior change, so it doesn't fit the Magisk-overlay model the rest of this kit
 | [`bring-up/`](bring-up/) | **The crash database**, the recovery-safe test method, the 4G/modem investigation, the exFAT/sdfat fix |
 | [`patches/`](patches/) | The A31 patch stack (29 patches) on top of the 4.19 `fire` base |
 | [`configs/`](configs/) | `a31_defconfig` + the fragment |
-| [`tools/`](tools/) | Boot-image (un)packer, DT-table tools, build scripts, merge helpers, [vendor fstab patcher](tools/patch_vendor_fstab.sh) + [sepolicy mapping checker](tools/check_sepolicy_mapping.py) |
+| [`tools/`](tools/) | Boot-image/DT tools, GSI extraction, OTA payload extraction, tree metadata verification, Port Engine and vendor fstab/sepolicy helpers |
+| [`gsi/`](gsi/) | 20-stage compatibility inventory, A31 target profiles and historical patch knowledge base |
 | [`flashable/`](flashable/) | [TWRP-flashable zip](flashable/README.md) that disables a stale vendor fstab entry on an already-flashed `/vendor`, no re-flash needed |
 | [`magisk/`](magisk/) | Touch watchdog and LTE-guard modules (no kernel change needed) |
 | [`roadmap/`](roadmap/) | Feature targets: KernelSU, fast charge, NetHunter, EROFS, Windows-on-ARM drivers, 5.10 GKI |
@@ -46,6 +47,7 @@ This kit holds the **patches and documentation**, not gigabytes of upstream sour
 ## Start here
 
 1. [`docs/01-device-facts.md`](docs/01-device-facts.md) — SoC, partitions, boot image layout, encryption.
+2. [`docs/06-gsi-porting.md`](docs/06-gsi-porting.md) — current GSI intake, extraction, compatibility, rebuild and known limitations.
 2. [`bring-up/recovery-test-method.md`](bring-up/recovery-test-method.md) — **read this before flashing anything.**
    You test a new kernel by writing it to the **recovery** partition, which never touches `/data`.
 3. [`bring-up/crash-database.md`](bring-up/crash-database.md) — every boot crash hit so far, its root cause, and the fix.
@@ -335,3 +337,16 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 - Corrected compatibility Stage 16: when the input is a standalone system.img tree (root-level build.prop and no child system/ partition directory), it now reports the sibling-partition layout as **not assessable** instead of falsely reporting vendor, product, odm and system_ext as missing. Full multi-partition trees still receive the partition inventory.
 - Added a regression test for this system-image-only case. The existing workflow continues to expose both EROFS compression modes: lz4 and lz4hc, with lz4hc as the default; the selected mode is validated and the rebuilt image is checked with fsck.erofs --check.
 - Validation boundary: the latest previously observed CI runs for the branch compatibility-engine and ELF-audit workflows were successful, but the new Stage 16 regression test must pass in a fresh run. No One UI 9.5 image has been obtained from the failed download attempt, and no new image build or A31 boot test is claimed.
+
+
+### 2026-12-03 — GSI intake, OTA payload and metadata safety hardening
+
+- Replaced wholesale archive extraction in the main GSI workflow with bounded member extraction. ZIP/7z/TAR system-image containers, compression wrappers and Android sparse images use the shared extraction helper; ambiguous/unsupported inputs are retained as diagnostic intake rather than reported as successful ports.
+- Added a pinned payload-dumper-go 2.1.0 adapter with SHA-256 verification. Raw payload.bin and OTA ZIP payloads can list partitions and extract system/system_a/system_b; the workflow supports explicit A/B slot selection. If a separate system_ext image is present, it is extracted for diagnostics but the port is gated until its merge and A31 file-context/VINTF mapping are validated.
+- Added tree metadata snapshots and comparison for file content, file type, mode, uid/gid, mtime, symlinks, hard-link groups and readable xattrs (including SELinux labels and file capabilities). The main workflow compares EROFS source-to-copy and rebuilt output-to-source trees.
+- Hardened the guarded patch writer to preserve mode, ownership, xattrs and timestamps, and to refuse hard-link-breaking writes. Fixed large-image filesystem detection so it reads only magic offsets, not the whole image.
+- Added an explicit SM-A315F target profile. The profile does not invent a partition capacity; the workflow accepts an exact system logical-partition limit and rejects oversized output when supplied. If omitted, the report marks capacity NOT_ASSESSED.
+- Added a 45-entry historical patch knowledge base from the three supplied Claude records. It is advisory only; binary offsets require exact file SHA-256/build-id and all entries remain non-auto-applying. The database records the SM-A315G historical-source versus SM-A315F repository-target mismatch, conflicting system partition limits, and conflicting Android API-ceiling claims.
+- EROFS rebuild supports LZ4 and LZ4HC with configurable level 1–12 (default 12). Compatibility Stage 16 now reads the selected A31 target profile and models system_ext as merged beneath system.
+- Regression tests were added for payload extraction, metadata fidelity, target profiles, knowledge-base invariants, symlink safety, hard-link safety and compression selection. **Fresh CI confirmation is still pending for these latest commits.**
+- **Not claimed:** no payload containing separate system_ext has been fully merged; super.img LP extraction remains unsupported; no new GSI image has been built and booted on a physical SM-A315F. A successful static build is not a boot or hardware-compatibility result.
