@@ -22,7 +22,7 @@ on:
         default: "https://pixeldrain.com/api/file/k6mft1kM?download"
       label:
         description: "Short name for the output"
-        default: "FlymeOS16"
+        default: "gsi"
       lcd_density:
         description: "A31 display density to inject (A31 is 1080x2400; 420 is a good default)"
         default: "420"
@@ -52,7 +52,7 @@ jobs:
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
         run: |
           set -e
-          D="$DENSITY"
+          [ -n "${GSI_URL:-}" ] || { echo "::error::gsi_url is required"; exit 1; }\n          D="$DENSITY"
           F="$FORMAT"
           L="$LABEL"
           [[ "$D" =~ ^[0-9]+$ ]] && [ "$D" -ge 100 ] && [ "$D" -le 1000 ] || { echo "::error::density must be 100..1000"; exit 1; }
@@ -77,7 +77,7 @@ jobs:
 
       - name: Download GSI (GoFile resolver or direct URL)
         env:
-          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/k6mft1kM?download' }}
+          GSI_URL: ${{ github.event.inputs.gsi_url }}
         run: |
           set -e
           mkdir -p work && cd work
@@ -107,19 +107,35 @@ jobs:
           children=data["data"].get("children") or data["data"].get("contents") or {}
           files=[v for v in children.values() if v.get("type")=="file"]
           if not files and data["data"].get("type")=="file": files=[data["data"]]
-          if len(files)!=1: raise SystemExit(f"Expected exactly one file in share, found {len(files)}")
-          item=files[0]; link=item.get("link") or item.get("directLink")
+          max_bytes=8*1024**3
+          priority=("system.img","system.raw","system","system.ext4","system.erofs","payload.bin","super.img")
+          item=next((v for name in priority for v in files if v.get("name","").lower().split("/")[-1]==name),None)
+          if item is None:
+              archives=[v for v in files if v.get("name","").lower().endswith((".zip",".7z",".tar",".tar.xz",".tar.gz",".img",".img.xz",".img.gz",".img.lz4"))]
+              if len(archives)==1:item=archives[0]
+              elif len(files)==1:item=files[0]
+              else:raise SystemExit("Ambiguous GoFile share; candidates: "+", ".join(v.get("name","?") for v in files))
+          link=item.get("link") or item.get("directLink")
           if not link: raise SystemExit("API response has no download link")
+          try:
+              declared=int(item.get("size") or 0)
+              if declared>max_bytes: raise SystemExit(f"Source exceeds {max_bytes} byte intake limit")
+          except (TypeError,ValueError): pass
           print("Resolved:",item.get("name","payload"),"size:",item.get("size","unknown"))
           dreq=urllib.request.Request(link,headers={"User-Agent":ua,"Cookie":"accountToken="+token})
           with urllib.request.urlopen(dreq,timeout=60) as response, open("gsi.src","wb") as out:
+              declared=int(response.headers.get("Content-Length") or 0)
+              if declared>max_bytes: raise SystemExit(f"Source exceeds {max_bytes} byte intake limit")
+              total=0
               while True:
                   chunk=response.read(1024*1024)
                   if not chunk: break
+                  total+=len(chunk)
+                  if total>max_bytes: raise SystemExit(f"Source exceeds {max_bytes} byte intake limit")
                   out.write(chunk)
           PY
           else
-            curl -fL --retry 8 --retry-all-errors --retry-delay 8 --connect-timeout 40 --max-time 1800 --progress-bar -o gsi.src "$URL"
+            curl -fL --retry 8 --retry-all-errors --retry-delay 8 --connect-timeout 40 --max-time 1800 --max-filesize 8589934592 --progress-bar -o gsi.src "$URL"
           fi
           test -s gsi.src
           ls -lh gsi.src; echo "type: $(file -b gsi.src)"
