@@ -9,7 +9,7 @@ The Port Engine reads a boot log and the signature database, emits structured di
 
 By default, the engine also loads gsi/patch_knowledge.json. When boot signatures match a historical entry, the report includes an advisory candidate with its source, conditions, required evidence and validation steps. These matches are **review-only** and never become patch operations. Use --knowledge-base PATH to select another validated database.
 
-The current database contains 45 historical records from the supplied Claude patch notes. Most are conditional, ROM-specific or tied to the SM-A315G source variant. Binary offsets are manual-only because the notes do not provide complete file SHA-256 and ELF build-id identities. The database also records unresolved conflicts in partition capacity and Android API ceiling. It must not be treated as a universal recipe list.
+The current database contains 58 historical records from the supplied Claude patch notes. Most are conditional, ROM-specific or tied to the SM-A315G source variant. Binary offsets are manual-only because the notes do not provide complete file SHA-256 and ELF build-id identities. The database also records unresolved conflicts in partition capacity and Android API ceiling. It must not be treated as a universal recipe list.
 
 ## Guarded recipes
 
