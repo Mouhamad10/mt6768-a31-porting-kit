@@ -39,6 +39,15 @@ on:
         description: "Exact target system logical-partition capacity in bytes; blank means capacity is not verified"
         required: false
         default: ""
+      payload_slot:
+        description: "Slot to extract from A/B OTA payloads when both system slots exist"
+        required: true
+        type: choice
+        options:
+          - auto
+          - a
+          - b
+        default: auto
       mirror:
         description: "Mirror final system image to GoFile"
         default: "true"
@@ -86,6 +95,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             android-sdk-libsparse-utils xz-utils p7zip-full unzip wget \
             erofs-utils e2fsprogs zip file lz4 xxd
+          PAYLOAD_DUMPER_URL="https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz"
+          PAYLOAD_DUMPER_SHA256="bbbb53a71955c69272afdef7bc7e83a1bb1770f453d0c21dcaf61a3ba0463c11"
+          curl -fL --retry 4 --max-filesize 10485760 "$PAYLOAD_DUMPER_URL" -o /tmp/payload-dumper-go.tar.gz
+          echo "$PAYLOAD_DUMPER_SHA256  /tmp/payload-dumper-go.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/payload-dumper-go
+          tar -xzf /tmp/payload-dumper-go.tar.gz -C /tmp/payload-dumper-go
+          PAYLOAD_BIN="$(find /tmp/payload-dumper-go -type f -name payload-dumper-go -print -quit)"
+          test -n "$PAYLOAD_BIN" || { echo "::error::payload-dumper-go archive did not contain the expected binary"; exit 1; }
+          sudo install -m 0755 "$PAYLOAD_BIN" /usr/local/bin/payload-dumper-go
 
       - name: Download GSI (GoFile resolver or direct URL)
         env:
@@ -160,20 +178,47 @@ jobs:
 
       - name: Normalize GSI container safely
         id: normalize
+        env:
+          PAYLOAD_SLOT: ${{ github.event.inputs.payload_slot || 'auto' }}
         run: |
           set -euo pipefail
           cd work
           mkdir -p normalized
-          if ! python3 ../kit/tools/gsi_extract.py gsi.src normalized --max-bytes 8589934592 2>normalize-error.txt; then
+          SYSTEM_SOURCE="gsi.src"
+          if python3 ../kit/tools/gsi_payload_extract.py detect gsi.src >/dev/null 2>&1; then
+            if ! python3 ../kit/tools/gsi_payload_extract.py extract gsi.src payload-extracted --slot "$PAYLOAD_SLOT" --max-bytes 8589934592 >payload-extract.log 2>&1; then
+              cat payload-extract.log > normalize-error.txt
+              python3 - <<'PY'
+          import hashlib,json,pathlib
+          src=pathlib.Path("gsi.src");h=hashlib.sha256()
+          with src.open("rb") as stream:
+              for chunk in iter(lambda:stream.read(1024*1024),b""):h.update(chunk)
+          pathlib.Path("intake-status.json").write_text(json.dumps({"status":"payload_extraction_failed","source_sha256":h.hexdigest(),"error":pathlib.Path("normalize-error.txt").read_text(errors="replace")[-6000:],"porting_status":"not_attempted"},indent=2)+"\n")
+          PY
+              echo "processable=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ -f payload-extracted/system_ext.img ]; then
+              python3 - <<'PY'
+          import json,pathlib
+          r=json.load(open("payload-extracted/payload-report.json"))
+          r["status"]="separate_system_ext_requires_merge_review"
+          r["porting_status"]="blocked_until_system_ext_merge_and_file_contexts_are_verified"
+          pathlib.Path("intake-status.json").write_text(json.dumps(r,indent=2)+"\n")
+          PY
+              echo "::warning::OTA contains a separate system_ext partition. It was extracted but is not merged automatically because A31 file-context/VINTF compatibility must be verified."
+              echo "processable=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            SYSTEM_SOURCE="payload-extracted/system.img"
+          fi
+          if ! python3 ../kit/tools/gsi_extract.py "$SYSTEM_SOURCE" normalized --max-bytes 8589934592 2>normalize-error.txt; then
             python3 - <<'PY'
           import hashlib,json,pathlib
-          src=pathlib.Path("gsi.src")
-          error=pathlib.Path("normalize-error.txt").read_text(errors="replace")
-          digest=hashlib.sha256()
+          src=pathlib.Path("gsi.src");h=hashlib.sha256()
           with src.open("rb") as stream:
-              for chunk in iter(lambda:stream.read(1024*1024),b""): digest.update(chunk)
-          report={"status":"unsupported_or_ambiguous_container","source_sha256":digest.hexdigest(),"error":error[-6000:],"filesystem":"not_assessed","porting":"not_attempted"}
-          pathlib.Path("intake-status.json").write_text(json.dumps(report,indent=2)+"\n")
+              for chunk in iter(lambda:stream.read(1024*1024),b""):h.update(chunk)
+          pathlib.Path("intake-status.json").write_text(json.dumps({"status":"unsupported_or_ambiguous_container","source_sha256":h.hexdigest(),"error":pathlib.Path("normalize-error.txt").read_text(errors="replace")[-6000:],"filesystem":"not_assessed","porting_status":"not_attempted"},indent=2)+"\n")
           PY
             echo "processable=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -184,7 +229,7 @@ jobs:
             python3 - "$FS" <<'PY'
           import json,pathlib,sys
           p=pathlib.Path("intake-status.json")
-          report={"status":"payload_normalized_but_filesystem_unsupported","filesystem":sys.argv[1],"porting":"not_attempted","reason":"Only validated ext4 and EROFS trees are currently editable/rebuildable."}
+          report={"status":"payload_normalized_but_filesystem_unsupported","filesystem":sys.argv[1],"porting_status":"not_attempted","reason":"Only validated ext4 and EROFS trees are currently editable/rebuildable."}
           p.write_text(json.dumps(report,indent=2)+"\n")
           PY
             echo "::warning::Payload retained for diagnostics; unsupported filesystem: $FS"
@@ -197,14 +242,19 @@ jobs:
           p=pathlib.Path("normalized/extract-report.json")
           r=json.loads(p.read_text());r["output"]="system.raw"
           p.write_text(json.dumps(r,indent=2)+"\n")
+          payload_path=pathlib.Path("payload-extracted/payload-report.json")
+          payload=json.loads(payload_path.read_text()) if payload_path.exists() else None
+          intake={"status":"processable","filesystem":r["filesystem_hint"],
+                  "selected_member":r.get("selected_member"),"transformations":r.get("transformations",[]),
+                  "source_sha256":payload["source_sha256"] if payload else r["source_sha256"],
+                  "system_image_sha256":r["output_sha256"],
+                  "payload_partitions":payload.get("selected_partitions",[]) if payload else [],
+                  "system_ext_merge_status":"not_present" if not payload else payload.get("system_ext_merge_status","not_present"),
+                  "porting_status":"ready_for_a31_recipe"}
+          pathlib.Path("intake-status.json").write_text(json.dumps(intake,indent=2)+"\n")
           PY
           echo "normalized: $(du -h system.raw | cut -f1)  type: $(file -b system.raw)"
           echo "processable=true" >> "$GITHUB_OUTPUT"
-          python3 - <<'PY'
-          import json,pathlib
-          r=json.load(open("normalized/extract-report.json"))
-          pathlib.Path("intake-status.json").write_text(json.dumps({"status":"processable","filesystem":r["filesystem_hint"],"selected_member":r.get("selected_member"),"transformations":r.get("transformations",[]),"source_sha256":r["source_sha256"],"normalized_sha256":r["output_sha256"],"porting":"ready_for_a31_recipe"},indent=2)+"\n")
-          PY
 
       - name: Apply A31 system recipe
         if: steps.normalize.outputs.processable == 'true'
@@ -367,6 +417,8 @@ jobs:
           path: |
             work/gsi.src
             work/normalized/**
+            work/payload-extracted/**
+            work/payload-extract.log
             work/intake-status.json
             work/normalize-error.txt
           if-no-files-found: warn
