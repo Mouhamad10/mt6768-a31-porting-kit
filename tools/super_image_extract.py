@@ -187,13 +187,26 @@ def extract_super(super_image, destination, slot=0, partitions=None,
         metadata, available = _metadata(lpdump, raw_image, slot, timeout)
         requested = list(dict.fromkeys(partitions or []))
         if requested:
-            invalid = [name for name in requested if not isinstance(name, str) or not SAFE_PARTITION.fullmatch(name)]
-            if invalid:
-                raise ValueError(f"invalid partition selector: {invalid[0]!r}")
-            missing = [name for name in requested if name not in available]
-            if missing:
-                raise ValueError("requested partition is absent from selected LP metadata: " + ", ".join(missing))
-            selected = [available[name] for name in requested]
+            selected_names = []
+            suffix = "_a" if slot == 0 else "_b"
+            for name in requested:
+                if not isinstance(name, str) or not SAFE_PARTITION.fullmatch(name) or len(name) > 36:
+                    raise ValueError(f"invalid partition selector: {name!r}")
+                candidates = [name] if name.endswith(("_a", "_b")) else [name, name + suffix]
+                matches = [candidate for candidate in candidates if candidate in available]
+                if len(matches) != 1:
+                    if not matches:
+                        raise ValueError(
+                            f"requested partition {name!r} is absent from selected metadata slot {slot}"
+                        )
+                    raise ValueError(
+                        f"requested partition {name!r} is ambiguous for metadata slot {slot}: {matches}"
+                    )
+                selected_name = matches[0]
+                if selected_name in selected_names:
+                    raise ValueError(f"partition requested more than once: {selected_name}")
+                selected_names.append(selected_name)
+            selected = [available[name] for name in selected_names]
         else:
             selected = list(available.values())
         total = sum(item["size_bytes"] for item in selected)
