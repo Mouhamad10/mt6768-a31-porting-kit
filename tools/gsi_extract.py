@@ -80,20 +80,23 @@ def archive_member(src,dst,limit=MAX_BYTES,member=None):
    return name
  raise ValueError('unsupported archive')
 def run_bounded(cmd,dst,limit=MAX_BYTES):
- p=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
- try:
-  with open(dst,'wb') as out:
-   total=0
-   while True:
-    b=p.stdout.read(1024*1024)
-    if not b:break
-    total+=len(b)
-    if total>limit:raise ValueError('payload exceeds extraction size limit')
-    out.write(b)
-  rc=p.wait()
-  if rc:raise RuntimeError(cmd[0]+' failed: '+str(rc))
- except Exception:
-  p.kill();p.wait();pathlib.Path(dst).unlink(missing_ok=True);raise
+ with tempfile.TemporaryFile() as error_log:
+  p=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=error_log)
+  try:
+   with open(dst,'wb') as out:
+    total=0
+    while True:
+     b=p.stdout.read(1024*1024)
+     if not b:break
+     total+=len(b)
+     if total>limit:raise ValueError('payload exceeds extraction size limit')
+     out.write(b)
+   rc=p.wait()
+   error_log.seek(0);stderr=error_log.read()
+   if rc:raise RuntimeError(cmd[0]+' failed: '+stderr.decode(errors='replace')[-3000:])
+  except Exception:
+   if p.poll() is None:p.kill()
+   p.wait();pathlib.Path(dst).unlink(missing_ok=True);raise
 def sparse_size(p,limit=MAX_BYTES):
  with open(p,'rb') as f:h=f.read(28)
  if len(h)<28 or h[:4]!=bytes.fromhex('3aff26ed'):return None
