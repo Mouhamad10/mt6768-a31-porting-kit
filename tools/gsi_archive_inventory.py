@@ -44,6 +44,8 @@ def _seven_zip_inventory(path):
 
 def inventory(p):
     p = pathlib.Path(p)
+    with p.open("rb") as stream:
+        magic = stream.read(6)
     items = []
     if zipfile.is_zipfile(p):
         with zipfile.ZipFile(p) as archive:
@@ -60,7 +62,7 @@ def inventory(p):
                 for info in archive.getmembers()
                 if info.isfile() and _candidate(info.name)
             ]
-    elif p.read_bytes()[:6] == bytes.fromhex("377abcaf271c"):
+    elif magic == bytes.fromhex("377abcaf271c"):
         items = _seven_zip_inventory(p)
     else:
         raise ValueError("supported inventory containers: ZIP, TAR and 7z")
