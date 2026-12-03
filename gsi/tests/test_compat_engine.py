@@ -164,6 +164,19 @@ class EngineTests(unittest.TestCase):
             self.assertEqual("system-image-root",stage["details"]["scope"])
             self.assertNotIn("missing",stage["details"])
 
+    def test_stage16_accepts_a31_merged_system_ext_layout(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td)
+            for part in ("system","vendor","product","odm"):
+                (root/part).mkdir()
+            (root/"system"/"build.prop").write_text("ro.build.version.sdk=36\\n")
+            data=self.run_engine(root,td)
+            stage={x["stage"]:x for x in data["stages"]}["16-partition-layout"]
+            self.assertEqual("audit",stage["status"])
+            self.assertEqual([],stage["details"]["missing"])
+            self.assertEqual("merged-under-system",stage["details"]["system_ext"]["target_layout"])
+            self.assertFalse(stage["details"]["system_ext"]["separate_partition_present"])
+
     def test_stages_16_to_20_individual_inventory_and_nonmutation(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); system=root/"system"; system.mkdir()
