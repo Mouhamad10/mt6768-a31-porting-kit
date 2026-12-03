@@ -51,4 +51,12 @@ class PrepareTests(unittest.TestCase):
    self.assertEqual(dst.read_bytes(),b'previous-good-output')
    self.assertEqual(list(pathlib.Path(d).glob('.gsi-normalize-*')),[])
 
+
+ def test_symlink_destination_is_rejected_without_touching_target(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);src=root/'unknown';target=root/'protected.img';dst=root/'out.img'
+   src.write_bytes(b'unknown');target.write_bytes(b'keep-me');dst.symlink_to(target)
+   with self.assertRaisesRegex(ValueError,'must not be a symlink'):normalize(src,dst)
+   self.assertEqual(target.read_bytes(),b'keep-me')
+
 if __name__=='__main__':unittest.main()
