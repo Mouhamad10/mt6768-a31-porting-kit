@@ -1,0 +1,41 @@
+import importlib.util
+import pathlib
+import tempfile
+import unittest
+
+SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "property_contexts_audit.py"
+SPEC = importlib.util.spec_from_file_location("property_contexts_audit", SCRIPT)
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+
+
+class PropertyContextsAuditTests(unittest.TestCase):
+    def test_conflicting_exact_and_prefix_candidate(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            p = root / "vendor_property_contexts"
+            p.write_text(
+                "vendor.demo exact u:object_r:vendor_demo_prop:s0\n"
+                "vendor.demo exact u:object_r:other_prop:s0\n"
+                "vendor.demo. prefix u:object_r:vendor_demo_prefix:s0\n"
+                "vendor.demo.feature exact u:object_r:feature_prop:s0\n"
+            )
+            report = MODULE.audit(root)
+            self.assertIn("vendor.demo", report["conflicting_exact_contexts"])
+            self.assertEqual(1, len(report["explicit_prefix_exact_overlap_candidates"]))
+            self.assertEqual([], report["parse_errors"])
+            self.assertTrue(report["safety"]["read_only"])
+
+    def test_comments_and_malformed_lines(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "system_property_contexts").write_text(
+                "# comment\n\nnot-enough-fields\nfoo u:object_r:foo_prop:s0 # note\n"
+            )
+            report = MODULE.audit(root)
+            self.assertEqual(1, len(report["parse_errors"]))
+            self.assertEqual(1, report["rule_count"])
+
+
+if __name__ == "__main__":
+    unittest.main()
