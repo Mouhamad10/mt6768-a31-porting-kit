@@ -291,6 +291,11 @@ def audit(system_tree, system_ext_tree, target_prefix, target_profile=None, devi
                 "destination": None,
             })
     source_hardlink_groups, source_external_hardlinks = _hardlink_audit(system_ext)
+    for hardlink in source_external_hardlinks:
+        conflicts.append({
+            "path": ", ".join(hardlink["paths"]),
+            "reason": "source contains hardlinks outside the extracted system_ext tree; copying would break link identity",
+        })
     for source in source_entries:
         rel = source["path"]
         destination_rel = (prefix / pathlib.PurePosixPath(rel)).as_posix()
