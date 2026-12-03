@@ -42,6 +42,30 @@ jobs:
           python3 tools/super_image_extract.py --help >/dev/null
           python3 -m unittest discover -s tests -p 'test_super_image_extract.py' -v
 
+      - name: Real AOSP dynamic super round-trip (sparse LP image, both slots)
+        run: |
+          set -euo pipefail
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          docker run --rm -v "$GITHUB_WORKSPACE:/workspace" -v "$TMP:/tmp/a31-super" -w /workspace alpine:edge sh -ec '
+            apk add --no-cache android-tools-lpdump android-tools-lpunpack android-tools-lpmake android-tools-simg2img python3
+            printf "A31-SUPER-SLOT-A-TEST" > /tmp/a31-super/system_a.img
+            printf "A31-SUPER-SLOT-B-TEST" > /tmp/a31-super/system_b.img
+            lpmake --metadata-size=65536 --metadata-slots=2 --device-size=auto --alignment=4096 \
+              --group=main:16777216 \
+              --partition=system_a:readonly:1048576:main \
+              --partition=system_b:readonly:1048576:main \
+              --image=system_a=/tmp/a31-super/system_a.img \
+              --image=system_b=/tmp/a31-super/system_b.img \
+              --sparse --output=/tmp/a31-super/super.img
+            python3 tools/super_image_extract.py /tmp/a31-super/super.img /tmp/a31-super/out-a --partition system --slot 0
+            python3 tools/super_image_extract.py /tmp/a31-super/super.img /tmp/a31-super/out-b --partition system --slot 1
+            test "$(python3 -c "import json;print(json.load(open('/tmp/a31-super/out-a/super-extraction-report.json'))['extracted_partitions'][0]['name'])")" = system_a
+            test "$(python3 -c "import json;print(json.load(open('/tmp/a31-super/out-b/super-extraction-report.json'))['extracted_partitions'][0]['name'])")" = system_b
+            cmp /tmp/a31-super/system_a.img /tmp/a31-super/out-a/system_a.img
+            cmp /tmp/a31-super/system_b.img /tmp/a31-super/out-b/system_b.img
+          '
+
       - name: EROFS LZ4 and LZ4HC build/extract smoke test
         run: |
           set -euo pipefail
