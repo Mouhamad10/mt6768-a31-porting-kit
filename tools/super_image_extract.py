@@ -140,8 +140,8 @@ def extract_super(super_image, destination, slot=0, partitions=None,
     dest = dest_arg.resolve()
     if not source.is_file():
         raise ValueError("super image must be a regular file")
-    if slot not in (0, 1):
-        raise ValueError("slot must be 0 or 1")
+    if isinstance(slot, bool) or not isinstance(slot, int) or not 0 <= slot <= 0xFFFFFFFF:
+        raise ValueError("LP metadata slot must be an unsigned 32-bit integer")
     if max_bytes <= 0:
         raise ValueError("max_bytes must be positive")
     if timeout <= 0:
