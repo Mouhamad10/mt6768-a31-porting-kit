@@ -1,4 +1,4 @@
-import gzip,lzma,pathlib,tempfile,unittest,zipfile
+import gzip,lzma,pathlib,tempfile,unittest,zipfile,shutil,subprocess
 from tools.gsi_prepare import normalize,fs_type,select_image
 class PrepareTests(unittest.TestCase):
  def test_archive_requires_system_img(self):
@@ -32,6 +32,16 @@ class PrepareTests(unittest.TestCase):
     src.write_bytes(wrapped)
     self.assertEqual(normalize(src,dst),'ext4')
     self.assertEqual(dst.read_bytes(),bytes(image))
+
+ def test_zstd_wrapped_system_image(self):
+  if not shutil.which('zstd'):self.skipTest('zstd CLI unavailable')
+  image=bytearray(1200);image[1080:1082]=bytes.fromhex('53ef')
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);raw=root/'system.img';src=root/'system.img.zst';dst=root/'out.img'
+   raw.write_bytes(bytes(image))
+   subprocess.run(['zstd','-q','-f','-o',str(src),str(raw)],check=True)
+   self.assertEqual(normalize(src,dst),'ext4')
+   self.assertEqual(dst.read_bytes(),bytes(image))
 
  def test_sparse_declared_expansion_limit_is_checked_before_conversion(self):
   with tempfile.TemporaryDirectory() as d:
