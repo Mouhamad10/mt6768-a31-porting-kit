@@ -36,11 +36,13 @@ jobs:
           "$BIN" -h >/dev/null 2>&1
       - name: Unit tests
         run: python3 -m unittest discover -s tests -v
-      - name: System-ext merge audit CLI smoke test
+      - name: System-ext merge audit and plan CLI smoke tests
         run: |
-          python3 -m py_compile tools/system_ext_merge_audit.py
+          python3 -m py_compile tools/system_ext_merge_audit.py tools/system_ext_merge_plan.py
           python3 tools/system_ext_merge_audit.py --help >/dev/null
+          python3 tools/system_ext_merge_plan.py --help >/dev/null
           python3 -m unittest discover -s tests -p 'test_system_ext_merge_audit.py' -v
+          python3 -m unittest discover -s tests -p 'test_system_ext_merge_plan.py' -v
 
       - name: Dynamic super extraction adapter CLI smoke test
         run: |
