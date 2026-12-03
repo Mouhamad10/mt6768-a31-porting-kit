@@ -62,6 +62,20 @@ for name in [x.split('=',1)[1] for x in args if x.startswith('--partition=')]:
    self.assertTrue((out/'super-partitions'/'system.img').is_file())
    self.assertFalse((out/'super-partitions'/'vendor.img').exists())
 
+ def test_output_symlink_is_rejected_without_touching_target(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);src=root/'source';src.write_bytes(b'x')
+   target=root/'target';target.mkdir();(target/'keep').write_text('safe')
+   out=root/'link';out.symlink_to(target,target_is_directory=True)
+   with self.assertRaisesRegex(ValueError,'must not be a symlink'):run_pipeline(src,out,100)
+   self.assertEqual((target/'keep').read_text(),'safe')
+ def test_nonempty_output_directory_is_not_reused(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);src=root/'source';src.write_bytes(b'x')
+   out=root/'out';out.mkdir();(out/'keep').write_text('safe')
+   with self.assertRaisesRegex(ValueError,'absent or empty'):run_pipeline(src,out,100)
+   self.assertEqual((out/'keep').read_text(),'safe')
+
  def test_overlap_rejected(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);src=root/'source';src.write_bytes(b'x')
