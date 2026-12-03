@@ -97,7 +97,8 @@ class SystemExtMergeAuditTests(unittest.TestCase):
         actions = {item["action"] for item in report["plan"]}
         self.assertIn("replace_compat_symlink_review", actions)
         self.assertIn("copy_new_after_manual_symlink_replacement", actions)
-        self.assertFalse((self.system / "system_ext" / "etc").exists())
+        self.assertTrue((self.system / "system_ext").is_symlink())
+        self.assertEqual(os.readlink(self.system / "system_ext"), "/system_ext")
 
     def test_external_hardlink_is_a_blocking_merge_condition(self):
         outside = self.root / "outside"
