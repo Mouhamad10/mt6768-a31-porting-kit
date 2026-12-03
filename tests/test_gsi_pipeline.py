@@ -34,7 +34,7 @@ class PipelineTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);src=root/'super.img';b=bytearray(8192);b[4096:4100]=bytes.fromhex('67446c61');src.write_bytes(b)
    bindir=root/'bin';bindir.mkdir()
-   metadata={'blockDevices':[{'name':'super','size':'16777216'}],'partitions':[{'name':'system_a','groupName':'main','size':'8192','isDynamic':True},{'name':'system_b','groupName':'main','size':'8192','isDynamic':True},{'name':'vendor_a','groupName':'main','size':'4096','isDynamic':True},{'name':'vendor_b','groupName':'main','size':'4096','isDynamic':True},{'name':'system_ext_a','groupName':'main','size':'4096','isDynamic':True},{'name':'system_ext_b','groupName':'main','size':'4096','isDynamic':True}]}
+   metadata={'block_devices':[{'name':'super','size':'8192','block_size':'4096'}],'partitions':[{'name':'system_a','group_name':'main','size':'8192','is_dynamic':True},{'name':'system_b','group_name':'main','size':'8192','is_dynamic':True},{'name':'vendor_a','group_name':'main','size':'4096','is_dynamic':True},{'name':'vendor_b','group_name':'main','size':'4096','is_dynamic':True},{'name':'system_ext_a','group_name':'main','size':'4096','is_dynamic':True},{'name':'system_ext_b','group_name':'main','size':'4096','is_dynamic':True}]}
    (bindir/'lpdump').write_text("""#!/usr/bin/env python3
 import os
 print(os.environ['LP_FIXTURE'])
