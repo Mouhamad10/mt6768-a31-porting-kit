@@ -355,13 +355,8 @@ jobs:
             # Snapshot final post-recipe content and Android filesystem metadata before image construction.
             sudo python3 ../kit/tools/tree_metadata.py snapshot sysroot source-metadata.json
             if [ "$FMT" = "erofs" ]; then
-              case "$COMPRESSION" in
-                lz4) sudo mkfs.erofs -zlz4 "$OUT.img" sysroot ;;
-                lz4hc) sudo mkfs.erofs "-zlz4hc,$COMPRESSION_LEVEL" "$OUT.img" sysroot ;;
-                *) echo "::error::Unsupported EROFS compression: $COMPRESSION"; exit 1 ;;
-              esac
-              # Validate the completed filesystem before any artifact is published.
-              sudo fsck.erofs --check "$OUT.img"
+              sudo python3 ../kit/tools/erofs_rebuild.py sysroot "$OUT.img" --compression "$COMPRESSION" --compression-level "$COMPRESSION_LEVEL"
+              sudo mv "$OUT.img.report.json" erofs-rebuild-report.json
             else
               sudo truncate -s 7G "$OUT.img"
               sudo mkfs.ext4 -F "$OUT.img"
@@ -490,6 +485,7 @@ jobs:
             work/compat-report.json
             work/erofs-source-metadata.json
             work/erofs-extraction-check.json
+            work/erofs-rebuild-report.json
             work/source-metadata.json
             work/output-metadata-check.json
           if-no-files-found: warn
