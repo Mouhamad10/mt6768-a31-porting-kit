@@ -1,0 +1,51 @@
+import json
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DATABASE = ROOT / "gsi" / "patch_knowledge.json"
+
+
+class PatchKnowledgeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.db = json.loads(DATABASE.read_text(encoding="utf-8"))
+
+    def test_schema_and_unique_ids(self):
+        self.assertEqual("a31-gsi-patch-knowledge-v1", self.db["schema"])
+        ids = [item["id"] for item in self.db["patches"]]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_every_entry_is_review_only(self):
+        required = {
+            "id", "name", "subsystem", "scope", "source_file",
+            "source_section", "conditions", "required_evidence",
+            "validation", "automation_class", "auto_apply"
+        }
+        for item in self.db["patches"]:
+            with self.subTest(patch=item.get("id")):
+                self.assertTrue(required.issubset(item))
+                self.assertFalse(item["auto_apply"])
+
+    def test_binary_offsets_require_exact_artifact_identity(self):
+        for item in self.db["patches"]:
+            if item.get("offsets"):
+                with self.subTest(patch=item["id"]):
+                    self.assertTrue(item.get("requires_exact_file_sha256"))
+                    self.assertTrue(item.get("requires_elf_build_id"))
+                    self.assertFalse(item["auto_apply"])
+
+    def test_known_evidence_conflicts_are_explicit(self):
+        ids = {item["id"] for item in self.db["unresolved_facts"]}
+        self.assertIn("partition_limit_conflict", ids)
+        self.assertIn("model_variant_mismatch", ids)
+        self.assertIn("android_api_ceiling_conflict", ids)
+
+    def test_knox_override_is_not_automatable(self):
+        item = next(x for x in self.db["patches"] if x["id"] == "knox.integrity_bypass")
+        self.assertEqual("security_sensitive_no_automation", item["automation_class"])
+        self.assertFalse(item["auto_apply"])
+
+
+if __name__ == "__main__":
+    unittest.main()
