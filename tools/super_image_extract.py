@@ -188,24 +188,17 @@ def extract_super(super_image, destination, slot=0, partitions=None,
         requested = list(dict.fromkeys(partitions or []))
         if requested:
             selected_names = []
-            suffix = "_a" if slot == 0 else "_b"
             for name in requested:
                 if not isinstance(name, str) or not SAFE_PARTITION.fullmatch(name) or len(name) > 36:
                     raise ValueError(f"invalid partition selector: {name!r}")
-                candidates = [name] if name.endswith(("_a", "_b")) else [name, name + suffix]
-                matches = [candidate for candidate in candidates if candidate in available]
-                if len(matches) != 1:
-                    if not matches:
-                        raise ValueError(
-                            f"requested partition {name!r} is absent from selected metadata slot {slot}"
-                        )
+                if name not in available:
                     raise ValueError(
-                        f"requested partition {name!r} is ambiguous for metadata slot {slot}: {matches}"
+                        f"requested partition {name!r} is absent from selected metadata slot {slot}; "
+                        "use the exact name reported by lpdump"
                     )
-                selected_name = matches[0]
-                if selected_name in selected_names:
-                    raise ValueError(f"partition requested more than once: {selected_name}")
-                selected_names.append(selected_name)
+                if name in selected_names:
+                    raise ValueError(f"partition requested more than once: {name}")
+                selected_names.append(name)
             selected = [available[name] for name in selected_names]
         else:
             selected = list(available.values())
@@ -301,7 +294,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("super_image")
     parser.add_argument("destination")
-    parser.add_argument("--slot", type=int, choices=(0, 1), default=0)
+    parser.add_argument("--slot", type=int, default=0)
     parser.add_argument("--partition", action="append", dest="partitions",
                         help="extract only this logical partition (repeatable; default: all)")
     parser.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES)
