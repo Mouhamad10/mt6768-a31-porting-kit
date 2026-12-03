@@ -179,6 +179,42 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
                           lpdump_path=self.lpdump, lpunpack_path=self.lpunpack,
                           simg2img_path=self.simg2img)
 
+
+    def test_raw_super_input_limit_is_enforced_before_metadata_tools(self):
+        dest = self.root / "too-large"
+        with self.assertRaisesRegex(ValueError, "input exceeds configured byte limit"):
+            self._extract(dest, max_bytes=1024)
+        self.assertFalse(dest.exists())
+        self.assertFalse((self.root / "calls.jsonl").exists())
+
+    def test_unexpected_lpunpack_output_is_rejected(self):
+        noisy = self._tool("lpunpack-noisy", """#!/usr/bin/env python3
+import pathlib, sys
+args=sys.argv[1:]
+out=pathlib.Path(args[-1]); out.mkdir(parents=True, exist_ok=True)
+(out/"unexpected.img").write_bytes(b"x")
+""")
+        dest = self.root / "unexpected"
+        with self.assertRaisesRegex(RuntimeError, "output set mismatch"):
+            extract_super(self.super, dest, partitions=["system"],
+                          lpdump_path=self.lpdump, lpunpack_path=noisy)
+        self.assertFalse(dest.exists())
+
+    def test_source_mutation_during_extraction_is_not_published(self):
+        mutating = self._tool("lpunpack-mutating", """#!/usr/bin/env python3
+import pathlib, sys
+args=sys.argv[1:]
+source=pathlib.Path(args[-2])
+out=pathlib.Path(args[-1]); out.mkdir(parents=True, exist_ok=True)
+(out/"system.img").write_bytes(b"P"*8192)
+source.write_bytes(source.read_bytes()+b"changed")
+""")
+        dest = self.root / "mutated"
+        with self.assertRaisesRegex(RuntimeError, "changed during extraction"):
+            extract_super(self.super, dest, partitions=["system"],
+                          lpdump_path=self.lpdump, lpunpack_path=mutating)
+        self.assertFalse(dest.exists())
+
     def test_sparse_size_parser_rejects_bad_geometry(self):
         sparse = self.root / "bad.img"
         sparse.write_bytes(bytes.fromhex("3aff26ed") + b"\0" * 24)
