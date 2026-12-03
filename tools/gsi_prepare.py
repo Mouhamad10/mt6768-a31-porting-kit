@@ -29,7 +29,8 @@ def choose(names, requested=None):
    raise ValueError('requested archive member is missing or duplicated')
   return requested
  candidates=[n for n in safe if pathlib.PurePosixPath(n).name.lower() in IMAGE_NAMES]
- if candidates:return sorted(candidates,key=lambda n:(pathlib.PurePosixPath(n).name.lower()!='system.img',len(n)))[0]
+ if len(candidates)==1:return candidates[0]
+ if len(candidates)>1:raise ValueError('archive contains multiple plausible system images; specify an exact member path')
  raise ValueError('archive does not contain a recognized system image')
 select_image=choose
 
