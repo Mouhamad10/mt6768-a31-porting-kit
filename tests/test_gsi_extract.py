@@ -1,4 +1,4 @@
-import gzip, pathlib, tempfile, zipfile, unittest, lzma, io
+import gzip, pathlib, tempfile, zipfile, unittest, lzma, io, shutil, subprocess
 from unittest.mock import patch
 from tools.gsi_extract import normalize, sparse_size
 class ExtractTests(unittest.TestCase):
@@ -20,6 +20,15 @@ class ExtractTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'payload.gz';s.write_bytes(gzip.compress(self.payload()));r=normalize(s,root/'out')
    self.assertEqual(r['transformations'],['gzip']);self.assertEqual((root/'out/system.img').read_bytes(),self.payload())
+ def test_zstd_normalized(self):
+  if not shutil.which('zstd'):self.skipTest('zstd CLI unavailable')
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);raw=root/'system.img';src=root/'system.img.zst'
+   raw.write_bytes(self.payload())
+   subprocess.run(['zstd','-q','-f','-o',str(src),str(raw)],check=True)
+   r=normalize(src,root/'out')
+   self.assertEqual(r['transformations'],['zstd'])
+   self.assertEqual((root/'out/system.img').read_bytes(),self.payload())
  def test_xz_normalized(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'payload.xz';s.write_bytes(lzma.compress(self.payload()));r=normalize(s,root/'out')
