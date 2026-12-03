@@ -64,8 +64,8 @@ def run_pipeline(src, out, limit, system_tree=None, extract_tree=False,
         raise ValueError("system-tree must be a directory")
     if extract_tree and tree:
         raise ValueError("choose supplied system-tree OR extraction, not both")
-    if isinstance(lp_slot, bool) or not isinstance(lp_slot, int) or not 0 <= lp_slot <= 0xFFFFFFFF:
-        raise ValueError("LP metadata slot must be an unsigned 32-bit integer")
+    if isinstance(lp_slot, bool) or not isinstance(lp_slot, int) or lp_slot not in (0, 1):
+        raise ValueError("LP metadata slot must be 0 (A/default) or 1 (B)")
     if not isinstance(lp_partition, str) or not lp_partition:
         raise ValueError("LP partition name must be non-empty")
 
@@ -86,13 +86,20 @@ def run_pipeline(src, out, limit, system_tree=None, extract_tree=False,
             )
         super_report_path = super_dir / "super-extraction-report.json"
         super_report = json.loads(super_report_path.read_text())
-        normalized = super_dir / f"{lp_partition}.img"
-        if not normalized.is_file():
-            raise RuntimeError(f"selected logical partition image is missing: {lp_partition}")
+        extracted = super_report.get("extracted_partitions")
+        if not isinstance(extracted, list) or len(extracted) != 1:
+            raise RuntimeError("super extraction report must contain exactly one selected partition")
+        extracted_path = extracted[0].get("path")
+        if not isinstance(extracted_path, str) or pathlib.PurePosixPath(extracted_path).name != extracted_path:
+            raise RuntimeError("super extraction report contains an unsafe output path")
+        normalized = super_dir / extracted_path
+        if normalized.is_symlink() or not normalized.is_file():
+            raise RuntimeError(f"selected logical partition image is missing or unsafe: {extracted_path}")
         normalization = {
             "status": "BYPASSED",
             "reason": "input is a dynamic super container; the selected logical partition was extracted directly",
-            "selected_partition": lp_partition,
+            "requested_partition": lp_partition,
+            "selected_partition": extracted[0].get("name"),
             "metadata_slot": lp_slot,
             "image": str(normalized),
         }
@@ -179,7 +186,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input")
     parser.add_argument("output")
-    parser.add_argument("--max-bytes", type=int, default=8 * 1024**3)
+    parser.add_argument("--max-bytes", type=int, default=16 * 1024**3)
     parser.add_argument("--system-tree", help="Optional separately extracted system-side directory to audit")
     parser.add_argument("--extract-tree", action="store_true",
                         help="Explicitly extract the selected filesystem to output/extracted-tree, then audit")
