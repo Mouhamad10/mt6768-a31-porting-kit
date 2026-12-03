@@ -1,7 +1,7 @@
 name: Port GSI for A31 (SM-A315F)
 
-# Manual run: Actions -> "Port GSI for A31 (SM-A315F)" -> Run workflow, provide a direct system-image/archive URL.
-# Current scope: bounded intake, ext4/EROFS tree editing, A31 density/overlay pass, rebuild and metadata verification.
+# Manual run: Actions -> "Port GSI for A31 (SM-A315F)" -> Run workflow, provide a direct system image/archive, OTA payload, or raw/sparse super URL.
+# Current scope: bounded intake, OTA/super logical-partition extraction, ext4/EROFS tree editing, A31 density/overlay pass, rebuild and metadata verification.
 # OTA payload.bin uses pinned payload-dumper-go; raw/sparse super.img uses isolated AOSP LP tools. Separate system_ext remains gated for review.
 #
 # Honest scope: a GSI is the SYSTEM partition only, so this edits /system (density, props,
