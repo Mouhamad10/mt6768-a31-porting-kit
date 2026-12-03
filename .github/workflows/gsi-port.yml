@@ -325,13 +325,17 @@ jobs:
           p.write_text(json.dumps(r,indent=2)+"\n")
           payload_path=pathlib.Path("payload-extracted/payload-report.json")
           payload=json.loads(payload_path.read_text()) if payload_path.exists() else None
+          super_path=pathlib.Path("super-extracted/super-extraction-report.json")
+          super_report=json.loads(super_path.read_text()) if super_path.exists() else None
           profiles=json.loads(pathlib.Path("../kit/gsi/target_profiles.json").read_text())
           target=profiles["profiles"]["SM-A315F"]
           intake={"status":"processable","filesystem":r["filesystem_hint"],
                   "selected_member":r.get("selected_member"),"transformations":r.get("transformations",[]),
-                  "source_sha256":payload["source_sha256"] if payload else r["source_sha256"],
+                  "source_sha256":super_report["input"]["sha256"] if super_report else (payload["source_sha256"] if payload else r["source_sha256"]),
                   "system_image_sha256":r["output_sha256"],
                   "payload_partitions":payload.get("selected_partitions",[]) if payload else [],
+                  "super_extraction":super_report,
+                  "super_partition":super_report["extracted_partitions"][0]["name"] if super_report else None,
                   "system_ext_merge_status":"not_present" if not payload else payload.get("system_ext_merge_status","not_present"),
                   "target_profile":{"model":"SM-A315F","soc":target["soc"],"vendor_base":target["vendor_base"],
                                     "kernel_baseline":target["kernel_baseline"]},
