@@ -67,6 +67,13 @@ for name in [x.split('=',1)[1] for x in args if x.startswith('--partition=')]:
    self.assertEqual(report['system_ext']['merge_status'],'NOT_PERFORMED')
    self.assertTrue((out/'super-partitions'/'system_ext_b.img').is_file())
 
+ def test_primary_lp_partition_must_be_system(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);src=root/'super.img';src.write_bytes(b'x'*8192);out=root/'out'
+   with self.assertRaisesRegex(ValueError,'primary LP partition must be system'):
+    run_pipeline(src,out,1024,super_image=True,lp_partition='vendor_a')
+   self.assertFalse(out.exists())
+
  def test_unsafe_lp_extra_partition_is_rejected_before_output_creation(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);src=root/'super.img';src.write_bytes(b'x'*8192);out=root/'out'
