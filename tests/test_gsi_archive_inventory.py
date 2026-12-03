@@ -22,7 +22,7 @@ class InventoryTests(unittest.TestCase):
    r=inventory(p);self.assertEqual(r['image_candidates'][0]['name'],'images/system.img')
 
  def test_7z_inventory_uses_listing_without_extracting(self):
-  listing='Path = archive.7z\\nType = 7z\\n\\n----------\\nPath = system/system.img.zst\\nSize = 123\\nAttributes = A\\n\\n----------\\nPath = notes.txt\\nSize = 4\\nAttributes = A\\n'
+  listing='Path = archive.7z\nType = 7z\n\n----------\nPath = system/system.img.zst\nSize = 123\nAttributes = A\n\n----------\nPath = notes.txt\nSize = 4\nAttributes = A\n'
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d)/'a.7z';p.write_bytes(bytes.fromhex('377abcaf271c')+bytes(20))
    with patch('tools.gsi_archive_inventory.shutil.which',return_value='/fake/7z'), \\
