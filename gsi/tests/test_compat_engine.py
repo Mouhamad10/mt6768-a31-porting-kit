@@ -142,6 +142,16 @@ class EngineTests(unittest.TestCase):
             self.assertIn("dup.so",stages["14-library-duplicates"]["details"]["duplicate_basenames"])
             self.assertTrue(stages["15-config-surface"]["details"]["partition_extension_counts"])
 
+    def test_stage16_does_not_report_sibling_partitions_missing_for_system_image(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td)
+            (root/"build.prop").write_text("ro.build.version.sdk=36\\n")
+            data=self.run_engine(root,td)
+            stage={x["stage"]:x for x in data["stages"]}["16-partition-layout"]
+            self.assertEqual("not-assessable",stage["status"])
+            self.assertEqual("system-image-root",stage["details"]["scope"])
+            self.assertNotIn("missing",stage["details"])
+
     def test_stages_16_to_20_individual_inventory_and_nonmutation(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); system=root/"system"; system.mkdir()
