@@ -8,7 +8,8 @@ def sha(p):
  return h.hexdigest()
 def rebuild(tree,out,compression,compression_level=12):
  tree=pathlib.Path(tree).resolve();out=pathlib.Path(out).resolve()
- if compression not in ('lz4','lz4hc','none'):raise ValueError('compression must be lz4, lz4hc or none')\n if not isinstance(compression_level,int) or not 1<=compression_level<=12:raise ValueError('compression level must be 1..12')
+ if compression not in ('lz4','lz4hc','none'):raise ValueError('compression must be lz4, lz4hc or none')
+ if not isinstance(compression_level,int) or not 1<=compression_level<=12:raise ValueError('compression level must be 1..12')
  if not tree.is_dir():raise ValueError('tree must be a directory')
  if out==tree or tree in out.parents:raise ValueError('output must be outside the source tree')
  tool=shutil.which('mkfs.erofs')
@@ -17,7 +18,8 @@ def rebuild(tree,out,compression,compression_level=12):
  fd,tmp=tempfile.mkstemp(prefix='.erofs-build-',suffix='.img',dir=out.parent);os.close(fd);pathlib.Path(tmp).unlink();tmp=pathlib.Path(tmp)
  try:
   cmd=[tool]
-  if compression=='lz4':cmd+=['-zlz4']\n  elif compression=='lz4hc':cmd+=['-zlz4hc,'+str(compression_level)]
+  if compression=='lz4':cmd+=['-zlz4']
+  elif compression=='lz4hc':cmd+=['-zlz4hc,'+str(compression_level)]
   cmd+=[str(tmp),str(tree)]
   subprocess.run(cmd,check=True)
   if not tmp.is_file() or tmp.stat().st_size==0:raise RuntimeError('mkfs.erofs produced no image')
