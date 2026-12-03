@@ -6,7 +6,7 @@ class PipelineTests(unittest.TestCase):
    root=pathlib.Path(d);src=root/'input.bin';src.write_bytes(b'unknown payload')
    out=root/'report'
    r=run_pipeline(src,out,1024)
-   self.assertEqual(r['schema'],'a31-gsi-pipeline-report-v4')
+   self.assertEqual(r['schema'],'a31-gsi-pipeline-report-v5')
    self.assertEqual(r['normalization']['filesystem_hint'],'unknown')
    self.assertEqual(r['readiness']['compatibility_assessment'],'insufficient_evidence')
    self.assertEqual(r['readiness']['boot_test'],'not_performed')
@@ -34,7 +34,7 @@ class PipelineTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);src=root/'super.img';b=bytearray(8192);b[4096:4100]=bytes.fromhex('67446c61');src.write_bytes(b)
    bindir=root/'bin';bindir.mkdir()
-   metadata={'blockDevices':[{'name':'super','size':'16777216'}],'partitions':[{'name':'system_a','groupName':'main','size':'8192','isDynamic':True},{'name':'system_b','groupName':'main','size':'8192','isDynamic':True},{'name':'vendor_a','groupName':'main','size':'4096','isDynamic':True},{'name':'vendor_b','groupName':'main','size':'4096','isDynamic':True}]}
+   metadata={'blockDevices':[{'name':'super','size':'16777216'}],'partitions':[{'name':'system_a','groupName':'main','size':'8192','isDynamic':True},{'name':'system_b','groupName':'main','size':'8192','isDynamic':True},{'name':'vendor_a','groupName':'main','size':'4096','isDynamic':True},{'name':'vendor_b','groupName':'main','size':'4096','isDynamic':True}],{'name':'system_ext_a','groupName':'main','size':'4096','isDynamic':True},{'name':'system_ext_b','groupName':'main','size':'4096','isDynamic':True}]}
    (bindir/'lpdump').write_text("""#!/usr/bin/env python3
 import os
 print(os.environ['LP_FIXTURE'])
@@ -52,7 +52,7 @@ for name in [x.split('=',1)[1] for x in args if x.startswith('--partition=')]:
    env={'PATH':str(bindir)+os.pathsep+os.environ['PATH'],'LP_FIXTURE':json.dumps(metadata)}
    out=root/'out'
    with patch.dict(os.environ,env):
-    report=run_pipeline(src,out,16*1024**3,super_image=True,lp_slot=1,lp_partition='system')
+    report=run_pipeline(src,out,16*1024**3,super_image=True,lp_slot=1,lp_partition='system',lp_extra_partitions=['system_ext'])
    self.assertEqual(report['input_container'],'android_dynamic_super')
    self.assertEqual(report['super_extraction']['status'],'PASS')
    self.assertEqual(report['normalization']['status'],'BYPASSED')
@@ -62,6 +62,10 @@ for name in [x.split('=',1)[1] for x in args if x.startswith('--partition=')]:
    self.assertEqual(report['filesystem_inspection']['filesystem'],'ext4')
    self.assertTrue((out/'super-partitions'/'system_b.img').is_file())
    self.assertFalse((out/'super-partitions'/'vendor_b.img').exists())
+   self.assertTrue(report['readiness']['system_ext_partition_extracted'])
+   self.assertFalse(report['readiness']['system_ext_merge_performed'])
+   self.assertEqual(report['system_ext']['merge_status'],'NOT_PERFORMED')
+   self.assertTrue((out/'super-partitions'/'system_ext_b.img').is_file())
 
  def test_output_symlink_is_rejected_without_touching_target(self):
   with tempfile.TemporaryDirectory() as d:
