@@ -32,6 +32,10 @@ on:
         description: "EROFS compression: lz4 or lz4hc"
         required: true
         default: "lz4hc"
+      erofs_compression_level:
+        description: "LZ4HC level (1-12; used only when lz4hc is selected)"
+        required: true
+        default: "12"
       mirror:
         description: "Mirror final system image to GoFile"
         default: "true"
@@ -48,6 +52,7 @@ jobs:
           DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
           FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
           COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
+          COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
         run: |
           set -e
@@ -58,6 +63,7 @@ jobs:
           [[ "$D" =~ ^[0-9]+$ ]] && [ "$D" -ge 100 ] && [ "$D" -le 1000 ] || { echo "::error::density must be 100..1000"; exit 1; }
           [ "$F" = "erofs" ] || [ "$F" = "ext4" ] || { echo "::error::output_format must be erofs or ext4"; exit 1; }
           [ "$COMPRESSION" = "lz4" ] || [ "$COMPRESSION" = "lz4hc" ] || { echo "::error::erofs_compression must be lz4 or lz4hc"; exit 1; }
+          [[ "$COMPRESSION_LEVEL" =~ ^[0-9]+$ ]] && [ "$COMPRESSION_LEVEL" -ge 1 ] && [ "$COMPRESSION_LEVEL" -le 12 ] || { echo "::error::erofs_compression_level must be 1..12"; exit 1; }
           [ "${#L}" -ge 1 ] && [ "${#L}" -le 60 ] || { echo "::error::label must be 1-60 characters"; exit 1; }
           [[ "$L" =~ ^[A-Za-z0-9._-]+([[:space:]][A-Za-z0-9._-]+)*$ ]] || { echo "::error::label may contain letters, numbers, dots, underscores, hyphens, and single spaces between words"; exit 1; }
 
@@ -254,6 +260,7 @@ jobs:
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
           FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
           COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
+          COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
         run: |
           set -e
@@ -281,7 +288,7 @@ jobs:
             if [ "$FMT" = "erofs" ]; then
               case "$COMPRESSION" in
                 lz4) sudo mkfs.erofs -zlz4 "$OUT.img" sysroot ;;
-                lz4hc) sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot ;;
+                lz4hc) sudo mkfs.erofs -zlz4hc,$COMPRESSION_LEVEL "$OUT.img" sysroot ;;
                 *) echo "::error::Unsupported EROFS compression: $COMPRESSION"; exit 1 ;;
               esac
               # Validate the completed filesystem before any artifact is published.
