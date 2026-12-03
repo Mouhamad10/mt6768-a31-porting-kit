@@ -105,11 +105,13 @@ def sparse_size(p,limit=MAX_BYTES):
  return size
 def normalize(src,outdir,limit=MAX_BYTES,member=None):
  src_arg=pathlib.Path(src);outdir_arg=pathlib.Path(outdir)
+ if src_arg.is_symlink():raise ValueError('input must not be a symlink')
  if outdir_arg.is_symlink():raise ValueError('output directory must not be a symlink')
  src=src_arg.resolve();outdir=outdir_arg.resolve()
  if limit<=0:raise ValueError('limit must be positive')
  if not src.is_file():raise ValueError('input is not a file')
  if outdir==src or src in outdir.parents or outdir in src.parents:raise ValueError('input and output directory must not overlap')
+ if outdir.exists() and (not outdir.is_dir() or any(outdir.iterdir())):raise ValueError('output directory must be absent or empty')
  outdir.mkdir(parents=True,exist_ok=True);final=outdir/'system.img';report_path=outdir/'extract-report.json'
  if final.is_symlink() or report_path.is_symlink():raise ValueError('output artifacts must not be symlinks')
  if final.exists() or report_path.exists():raise ValueError('output artifacts already exist; use a fresh output directory')
