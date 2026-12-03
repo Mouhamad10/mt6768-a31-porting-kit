@@ -48,6 +48,17 @@ class ExtractTests(unittest.TestCase):
    self.assertEqual(r['selected_member'],'system.img')
    self.assertEqual((root/'out/system.img').read_bytes(),b'abc')
 
+ def test_exact_member_selects_from_ambiguous_archive(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'ambiguous.zip'
+   with zipfile.ZipFile(s,'w') as z:
+    z.writestr('system/system.img',b'first')
+    z.writestr('gsi/system.img',self.payload())
+   with self.assertRaises(ValueError):normalize(s,root/'ambiguous')
+   r=normalize(s,root/'selected',member='gsi/system.img')
+   self.assertEqual(r['selected_member'],'gsi/system.img')
+   self.assertEqual((root/'selected/system.img').read_bytes(),self.payload())
+
  def test_duplicate_zip_member_rejected(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'dup.zip'
