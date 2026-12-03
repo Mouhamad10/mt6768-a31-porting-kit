@@ -20,6 +20,13 @@ class RebuildTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d);tree=p/'tree';tree.mkdir()
    with self.assertRaises(ValueError):rebuild(tree,tree/'image.erofs','none')
+ def test_symlink_output_is_rejected_without_overwriting_target(self):
+  with tempfile.TemporaryDirectory() as d:
+   p=pathlib.Path(d);tree=p/'tree';tree.mkdir();target=p/'protected.img';target.write_bytes(b'keep')
+   out=p/'link.img';out.symlink_to(target.name)
+   with self.assertRaisesRegex(ValueError,'must not be a symlink'):rebuild(tree,out,'lz4')
+   self.assertEqual(target.read_bytes(),b'keep')
+
  def test_staged_build_and_report(self):
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d);tree=p/'tree';tree.mkdir();out=p/'image.erofs'
