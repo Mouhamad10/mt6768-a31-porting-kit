@@ -21,9 +21,9 @@ class SuperImageExtractTests(unittest.TestCase):
         self.super.write_bytes(b"RAW-SUPER" + b"\0" * 8192)
         self.metadata = {
             "partitions": [
-                {"name": "system", "group_name": "main", "size": "8192", "is_dynamic": True},
-                {"name": "vendor", "group_name": "main", "size": "4096", "is_dynamic": True},
-                {"name": "product", "group_name": "main", "size": "4096", "is_dynamic": True},
+                {"name": "system", "groupName": "main", "size": "8192", "isDynamic": True},
+                {"name": "vendor", "groupName": "main", "size": "4096", "isDynamic": True},
+                {"name": "product", "groupName": "main", "size": "4096", "isDynamic": True},
             ]
         }
         self.env_patcher = patch.dict(os.environ, {
@@ -74,6 +74,7 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
         report = self._extract(dest, slot=1, partitions=["system"])
         self.assertEqual(report["status"], "PASS")
         self.assertEqual(report["metadata_slot"], 1)
+        self.assertEqual(report["extracted_partitions"][0]["group_name"], "main")
         self.assertEqual([x["name"] for x in report["extracted_partitions"]], ["system"])
         self.assertEqual((dest / "system.img").stat().st_size, 8192)
         self.assertFalse((dest / "vendor.img").exists())
@@ -110,6 +111,14 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
         with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
             with self.assertRaisesRegex(RuntimeError, "unsafe partition name"):
                 self._extract(self.root / "unsafe")
+
+    def test_static_partition_entry_is_not_extracted_as_dynamic(self):
+        fixture = json.dumps({"partitions": [
+            {"name": "system", "size": "4096", "isDynamic": False}
+        ]})
+        with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
+            with self.assertRaisesRegex(RuntimeError, "not marked dynamic"):
+                self._extract(self.root / "static-entry")
 
     def test_non_sector_aligned_metadata_size_is_rejected(self):
         fixture = json.dumps({"partitions": [
