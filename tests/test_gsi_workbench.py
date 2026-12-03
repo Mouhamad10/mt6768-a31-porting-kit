@@ -10,6 +10,12 @@ class WorkbenchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p=pathlib.Path(d)/"fake.img"; b=bytearray(1200); b[1080:1082]=bytes.fromhex("53ef"); p.write_bytes(b)
             self.assertEqual(detect(p),"ext4")
+    def test_raw_dynamic_super_geometry_magic(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=pathlib.Path(d)/"super.img"; b=bytearray(8192)
+            b[4096:4100]=bytes.fromhex("67446c61"); p.write_bytes(b)
+            self.assertEqual(detect(p),"android_super")
+            self.assertEqual(analyze(p)["type"],"android_super")
     def test_empty_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             p=pathlib.Path(d)/"empty"; p.touch()
