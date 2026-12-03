@@ -98,7 +98,7 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
     def test_declared_output_limit_fails_before_lpunpack(self):
         dest = self.root / "limited"
         with self.assertRaisesRegex(ValueError, "exceed configured output byte limit"):
-            self._extract(dest, partitions=["system", "vendor"], max_bytes=8192)
+            self._extract(dest, partitions=["system", "vendor"], max_bytes=10000)
         self.assertFalse(dest.exists())
         calls = [json.loads(x) for x in (self.root / "calls.jsonl").read_text().splitlines()]
         self.assertEqual([x[0] for x in calls], ["lpdump"])
@@ -154,7 +154,7 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
         struct.pack_into("<I", header, 12, 4096)
         struct.pack_into("<I", header, 16, 2)
         struct.pack_into("<I", header, 20, 1)
-        sparse.write_bytes(header + b"fake-chunk")
+        sparse.write_bytes(header + b"fake-chunk" + b"\\0" * (4096 - len(header) - len(b"fake-chunk")) )
         raw_fixture = self.root / "raw-fixture"
         raw_fixture.write_bytes(b"R" * 8192)
         self._tool("simg2img", "#!/usr/bin/env python3\nimport shutil,sys\nshutil.copyfile("+repr(str(raw_fixture))+",sys.argv[2])\n")
@@ -173,7 +173,7 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
         struct.pack_into("<I", header, 12, 4096)
         struct.pack_into("<I", header, 16, 4)
         struct.pack_into("<I", header, 20, 1)
-        sparse.write_bytes(header + b"fake")
+        sparse.write_bytes(header + b"fake" + b"\\0" * (4096 - len(header) - len(b"fake")) )
         with self.assertRaisesRegex(ValueError, "expanded super image exceeds"):
             extract_super(sparse, self.root / "sparse-limited", max_bytes=8192,
                           lpdump_path=self.lpdump, lpunpack_path=self.lpunpack,
