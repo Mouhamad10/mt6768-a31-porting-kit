@@ -78,6 +78,8 @@ def _metadata(lpdump, image, slot, timeout):
         [lpdump, f"--slot={slot}", "--json", str(image)],
         timeout, "lpdump metadata inspection",
     )
+    if len(result.stdout.encode("utf-8")) > 4 * 1024 * 1024:
+        raise RuntimeError("lpdump metadata JSON exceeds the 4 MiB safety limit")
     try:
         data = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
@@ -91,8 +93,11 @@ def _metadata(lpdump, image, slot, timeout):
             raise RuntimeError("LP metadata contains a malformed partition entry")
         name = entry.get("name")
         size = entry.get("size")
-        if not isinstance(name, str) or not SAFE_PARTITION.fullmatch(name):
+        if (not isinstance(name, str) or len(name.encode("utf-8")) > 36
+                or not SAFE_PARTITION.fullmatch(name)):
             raise RuntimeError(f"LP metadata contains an unsafe partition name: {name!r}")
+        if entry.get("is_dynamic", True) is not True:
+            raise RuntimeError(f"LP metadata entry is not marked dynamic: {name}")
         if isinstance(size, bool):
             raise RuntimeError(f"LP metadata has an invalid size for {name}")
         try:
