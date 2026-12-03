@@ -249,6 +249,7 @@ jobs:
         if: steps.normalize.outputs.processable == 'true'
         env:
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
+          A31_TARGET_MODEL: SM-A315F
         run: |
           set -e
           cd work
