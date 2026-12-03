@@ -48,6 +48,10 @@ on:
           - a
           - b
         default: auto
+      archive_member:
+        description: "Exact system image path inside ZIP/7z/TAR when archive selection is ambiguous"
+        required: false
+        default: ""
       super_metadata_slot:
         description: "LP metadata copy index (not Android active boot slot)"
         required: true
@@ -85,11 +89,20 @@ jobs:
           COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
           SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '' }}
+          ARCHIVE_MEMBER: ${{ github.event.inputs.archive_member || '' }}
           SUPER_METADATA_SLOT: ${{ github.event.inputs.super_metadata_slot || '0' }}
           SUPER_PARTITION: ${{ github.event.inputs.super_partition || 'system' }}
         run: |
           set -e
           [ -n "${GSI_URL:-}" ] || { echo "::error::gsi_url is required"; exit 1; }
+          if [ -n "$ARCHIVE_MEMBER" ]; then
+            python3 - "$ARCHIVE_MEMBER" <<'PY'
+          import sys
+          value=sys.argv[1]
+          if value.startswith("/") or "\\" in value or "\x00" in value or any(part in ("", ".", "..") for part in value.split("/")):
+              raise SystemExit("archive_member must be a safe relative archive path")
+          PY
+          fi
           case "$SUPER_METADATA_SLOT" in 0|1) ;; *) echo "::error::super_metadata_slot must be 0 or 1"; exit 1 ;; esac
           case "$SUPER_PARTITION" in system|system_a|system_b) ;; *) echo "::error::only system, system_a or system_b may be ported from super.img"; exit 1 ;; esac
           D="$DENSITY"
@@ -225,6 +238,7 @@ jobs:
           mkdir -p normalized
           SYSTEM_SOURCE="gsi.src"
           if python3 ../kit/tools/super_image_extract.py gsi.src --detect >/dev/null 2>&1; then
+            if [ -n "$ARCHIVE_MEMBER" ]; then echo "::error::archive_member cannot be combined with super.img"; exit 1; fi
             mkdir -p super-tool-work
             if ! docker run --rm \
               -e SUPER_METADATA_SLOT="$SUPER_METADATA_SLOT" -e SUPER_PARTITION="$SUPER_PARTITION" -e PYTHONDONTWRITEBYTECODE=1 \
@@ -275,6 +289,7 @@ jobs:
               exit 0
             fi
           elif python3 ../kit/tools/gsi_payload_extract.py detect gsi.src >/dev/null 2>&1; then
+            if [ -n "$ARCHIVE_MEMBER" ]; then echo "::error::archive_member applies only to ordinary ZIP/7z/TAR image archives, not OTA payload.bin"; exit 1; fi
             if ! python3 ../kit/tools/gsi_payload_extract.py extract gsi.src payload-extracted --slot "$PAYLOAD_SLOT" --max-bytes 17179869184 >payload-extract.log 2>&1; then
               cat payload-extract.log > normalize-error.txt
               python3 - <<'PY'
@@ -301,7 +316,12 @@ jobs:
             fi
             SYSTEM_SOURCE="payload-extracted/system.img"
           fi
-          if ! python3 ../kit/tools/gsi_extract.py "$SYSTEM_SOURCE" normalized --max-bytes 17179869184 2>normalize-error.txt; then
+          EXTRACT_ARGS=(../kit/tools/gsi_extract.py "$SYSTEM_SOURCE" normalized --max-bytes 17179869184)
+          if [ -n "$ARCHIVE_MEMBER" ]; then
+            if [ "$SYSTEM_SOURCE" != "gsi.src" ]; then echo "::error::archive_member cannot be combined with an extracted partition"; exit 1; fi
+            EXTRACT_ARGS+=(--member "$ARCHIVE_MEMBER")
+          fi
+          if ! python3 "${EXTRACT_ARGS[@]}" 2>normalize-error.txt; then
             python3 - <<'PY'
           import hashlib,json,pathlib
           src=pathlib.Path("gsi.src");h=hashlib.sha256()
