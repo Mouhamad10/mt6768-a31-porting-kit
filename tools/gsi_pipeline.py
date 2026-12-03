@@ -59,8 +59,8 @@ def run_pipeline(src, out, limit, system_tree=None, extract_tree=False,
         raise ValueError("system-tree must be a directory")
     if extract_tree and tree:
         raise ValueError("choose supplied system-tree OR extraction, not both")
-    if lp_slot not in (0, 1):
-        raise ValueError("LP metadata slot must be 0 or 1")
+    if isinstance(lp_slot, bool) or not isinstance(lp_slot, int) or not 0 <= lp_slot <= 0xFFFFFFFF:
+        raise ValueError("LP metadata slot must be an unsigned 32-bit integer")
     if not isinstance(lp_partition, str) or not lp_partition:
         raise ValueError("LP partition name must be non-empty")
 
@@ -180,7 +180,7 @@ def main():
                         help="Explicitly extract the selected filesystem to output/extracted-tree, then audit")
     parser.add_argument("--super-image", action="store_true",
                         help="Treat input as raw or Android-sparse dynamic super.img")
-    parser.add_argument("--lp-slot", type=int, choices=(0, 1), default=0,
+    parser.add_argument("--lp-slot", type=int, default=0,
                         help="LP metadata slot (default: 0; not inferred from the device)")
     parser.add_argument("--lp-partition", default="system",
                         help="Logical partition to inspect from super.img (default: system)")
