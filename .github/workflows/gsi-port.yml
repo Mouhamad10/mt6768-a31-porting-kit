@@ -128,51 +128,47 @@ jobs:
             head -c 400 gsi.src; exit 1
           fi
 
-      - name: Normalise to a raw ext4 image
+      - name: Normalize GSI container safely
+        id: normalize
         run: |
-          set -e
+          set -euo pipefail
           cd work
-          t="$(file -b gsi.src)"
-          case "$t" in
-            *Zip*) mkdir -p ex && (cd ex && unzip -o ../gsi.src >/dev/null) ;;
-            *7-zip*) mkdir -p ex && (cd ex && 7z x -y ../gsi.src >/dev/null) ;;
-            *) cp gsi.src cand.bin ;;
-          esac
-          if [ -d ex ]; then
-            # Prefer explicit system image names, rather than blindly selecting the largest member.
-            candidates="$(find ex -type f -printf '%s\t%p\n' | sort -rn)"
-            selected=""
-            while IFS="$(printf '\t')" read -r size path; do
-              name="$(basename "$path" | tr '[:upper:]' '[:lower:]')"
-              case "$name" in system.img|system.raw|system|system.ext4|system.erofs) selected="$path"; break;; esac
-            done <<EOF
-          $candidates
-          EOF
-            if [ -z "$selected" ]; then
-              echo "::error::Archive has no explicitly named system image (system.img/system.raw/system/system.ext4/system.erofs). Refusing to guess by file size; candidates:"
-              printf '%s\n' "$candidates" | head -40
-              exit 1
-            fi
-            cp "$selected" cand.bin
+          mkdir -p normalized
+          if ! python3 ../kit/tools/gsi_extract.py gsi.src normalized --max-bytes 8589934592 2>normalize-error.txt; then
+            python3 - <<'PY'
+          import hashlib,json,pathlib
+          src=pathlib.Path("gsi.src")
+          error=pathlib.Path("normalize-error.txt").read_text(errors="replace")
+          report={"status":"unsupported_or_ambiguous_container","source_sha256":hashlib.sha256(src.read_bytes()).hexdigest(),"error":error[-6000:],"filesystem":"not_assessed","porting":"not_attempted"}
+          pathlib.Path("intake-status.json").write_text(json.dumps(report,indent=2)+"\\n")
+          PY
+            echo "processable=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          for i in 1 2 3 4 5; do
-            m="$(file -b cand.bin)"; magic="$(head -c4 cand.bin | xxd -p)"
-            if echo "$m" | grep -qi 'XZ'; then xz -dc cand.bin > n && mv n cand.bin; continue; fi
-            if echo "$m" | grep -qi 'gzip'; then gzip -dc cand.bin > n && mv n cand.bin; continue; fi
-            if echo "$m" | grep -qi 'LZ4'; then lz4 -dc cand.bin > n && mv n cand.bin; continue; fi
-            if [ "$magic" = "3aff26ed" ]; then simg2img cand.bin n && mv n cand.bin; continue; fi
-            break
-          done
-          mv cand.bin system.raw
-          rm -rf gsi.src ex
-          echo "normalised: $(du -h system.raw | cut -f1)  type: $(file -b system.raw)"
-          ext4="$(dd if=system.raw bs=1 skip=1080 count=2 2>/dev/null | xxd -p)"
-          erofs="$(dd if=system.raw bs=1 skip=1024 count=4 2>/dev/null | xxd -p)"
-          if [ "$ext4" = "53ef" ]; then echo "FS=ext4" | tee fs.txt
-          elif [ "$erofs" = "e2e1f5e0" ]; then echo "FS=erofs" | tee fs.txt
-          else echo "FS=unknown" | tee fs.txt; echo "::error::candidate is not recognized as ext4/erofs"; exit 1; fi
+          FS="$(python3 -c 'import json; print(json.load(open("normalized/extract-report.json"))["filesystem_hint"])')"
+          echo "FS=$FS" > fs.txt
+          if [ "$FS" != "ext4" ] && [ "$FS" != "erofs" ]; then
+            python3 - "$FS" <<'PY'
+          import json,pathlib,sys
+          p=pathlib.Path("intake-status.json")
+          report={"status":"payload_normalized_but_filesystem_unsupported","filesystem":sys.argv[1],"porting":"not_attempted","reason":"Only validated ext4 and EROFS trees are currently editable/rebuildable."}
+          p.write_text(json.dumps(report,indent=2)+"\\n")
+          PY
+            echo "::warning::Payload retained for diagnostics; unsupported filesystem: $FS"
+            echo "processable=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mv normalized/system.img system.raw
+          echo "normalized: $(du -h system.raw | cut -f1)  type: $(file -b system.raw)"
+          echo "processable=true" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          import json,pathlib
+          r=json.load(open("normalized/extract-report.json"))
+          pathlib.Path("intake-status.json").write_text(json.dumps({"status":"processable","filesystem":r["filesystem_hint"],"selected_member":r.get("selected_member"),"transformations":r.get("transformations",[]),"source_sha256":r["source_sha256"],"normalized_sha256":r["output_sha256"],"porting":"ready_for_a31_recipe"},indent=2)+"\\n")
+          PY
 
       - name: Apply A31 system recipe
+        if: steps.normalize.outputs.processable == 'true'
         env:
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
         run: |
@@ -207,6 +203,7 @@ jobs:
           fi
 
       - name: Run conditional A31 compatibility engine (20-stage audit engine)
+        if: steps.normalize.outputs.processable == 'true'
         env:
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
         run: |
@@ -225,6 +222,7 @@ jobs:
           fi
 
       - name: Repack image-only output
+        if: steps.normalize.outputs.processable == 'true'
         env:
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
           FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
@@ -323,14 +321,27 @@ jobs:
           echo "- Compression: **EROFS $COMPRESSION** when EROFS output is selected and a tree is available." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload image only
+        if: steps.normalize.outputs.processable == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: a31-system-image
           path: work/dist/*.img
           if-no-files-found: error
 
+      - name: Upload intake-only diagnostics
+        if: steps.normalize.outputs.processable != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: a31-gsi-intake-diagnostics
+          path: |
+            work/gsi.src
+            work/normalized/**
+            work/intake-status.json
+            work/normalize-error.txt
+          if-no-files-found: warn
+
       - name: Mirror a direct link (GoFile)
-        if: ${{ github.event.inputs.mirror == 'true' || github.event_name == 'push' }}
+        if: ${{ steps.normalize.outputs.processable == 'true' && (github.event.inputs.mirror == 'true' || github.event_name == 'push') }}
         run: |
           set +e
           cd work
