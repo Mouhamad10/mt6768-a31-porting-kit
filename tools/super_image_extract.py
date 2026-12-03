@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Safely inspect and extract Android dynamic partitions from a super.img.
+
+Requires matching AOSP host tools: lpdump and lpunpack. Sparse super images
+also require simg2img. This adapter only extracts; it never repacks or flashes.
+"""
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import tempfile
+
+DEFAULT_MAX_BYTES = 16 * 1024**3
+SPARSE_MAGIC = bytes.fromhex("3aff26ed")
+SAFE_PARTITION = re.compile(r"^[A-Za-z0-9_]+$")
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with pathlib.Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def sparse_expanded_size(path, limit):
+    with pathlib.Path(path).open("rb") as stream:
+        header = stream.read(28)
+    if len(header) < 28 or header[:4] != SPARSE_MAGIC:
+        return None
+    major = int.from_bytes(header[4:6], "little")
+    file_header_size = int.from_bytes(header[8:10], "little")
+    chunk_header_size = int.from_bytes(header[10:12], "little")
+    block_size = int.from_bytes(header[12:16], "little")
+    total_blocks = int.from_bytes(header[16:20], "little")
+    total_chunks = int.from_bytes(header[20:24], "little")
+    if major != 1 or file_header_size < 28 or chunk_header_size < 12:
+        raise ValueError("unsupported or malformed Android sparse header")
+    if block_size < 4 or block_size % 4 or not total_blocks or not total_chunks:
+        raise ValueError("invalid Android sparse geometry")
+    expanded = block_size * total_blocks
+    if expanded > limit:
+        raise ValueError("expanded super image exceeds configured byte limit")
+    return expanded
+
+
+def _tool(value, name):
+    candidate = value or shutil.which(name)
+    if not candidate:
+        raise RuntimeError(f"{name} is required; install the matching AOSP dynamic-partition host tools")
+    path = pathlib.Path(candidate)
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise RuntimeError(f"{name} is not an executable file: {candidate}")
+    return str(path.resolve())
+
+
+def _run(command, timeout, label):
+    try:
+        result = subprocess.run(
+            command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=timeout, check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"{label} timed out after {timeout} seconds") from exc
+    if result.returncode:
+        detail = (result.stderr or result.stdout or "")[-4000:]
+        raise RuntimeError(f"{label} failed (exit {result.returncode}): {detail}")
+    return result
+
+
+def _metadata(lpdump, image, slot, timeout):
+    result = _run(
+        [lpdump, f"--slot={slot}", "--json", str(image)],
+        timeout, "lpdump metadata inspection",
+    )
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("lpdump did not return valid JSON metadata") from exc
+    entries = data.get("partitions") if isinstance(data, dict) else None
+    if not isinstance(entries, list) or not entries:
+        raise RuntimeError("LP metadata contains no dynamic partitions")
+    partitions = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise RuntimeError("LP metadata contains a malformed partition entry")
+        name = entry.get("name")
+        size = entry.get("size")
+        if not isinstance(name, str) or not SAFE_PARTITION.fullmatch(name):
+            raise RuntimeError(f"LP metadata contains an unsafe partition name: {name!r}")
+        if isinstance(size, bool):
+            raise RuntimeError(f"LP metadata has an invalid size for {name}")
+        try:
+            size = int(size)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(f"LP metadata has an invalid size for {name}") from exc
+        if size <= 0 or size % 512:
+            raise RuntimeError(f"LP metadata has an invalid/non-sector-aligned size for {name}")
+        if name in partitions:
+            raise RuntimeError(f"LP metadata contains duplicate partition name: {name}")
+        partitions[name] = {
+            "name": name, "size_bytes": size,
+            "group_name": entry.get("group_name"),
+            "is_dynamic": entry.get("is_dynamic", True),
+        }
+    return data, partitions
+
+
+def extract_super(super_image, destination, slot=0, partitions=None,
+                  max_bytes=DEFAULT_MAX_BYTES, timeout=900,
+                  lpdump_path=None, lpunpack_path=None, simg2img_path=None):
+    source_arg = pathlib.Path(super_image)
+    dest_arg = pathlib.Path(destination)
+    if source_arg.is_symlink() or dest_arg.is_symlink():
+        raise ValueError("input and destination must not be symlinks")
+    source = source_arg.resolve()
+    dest = dest_arg.resolve()
+    if not source.is_file() or source.stat().st_size < 4096:
+        raise ValueError("super image must be a regular file of at least 4096 bytes")
+    if source == dest or source in dest.parents or dest in source.parents:
+        raise ValueError("input and destination paths must not overlap")
+    if slot not in (0, 1):
+        raise ValueError("slot must be 0 or 1")
+    if max_bytes <= 0:
+        raise ValueError("max_bytes must be positive")
+    if timeout <= 0:
+        raise ValueError("timeout must be positive")
+    if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
+        raise ValueError("destination must be absent or an empty directory")
+
+    lpdump = _tool(lpdump_path, "lpdump")
+    lpunpack = _tool(lpunpack_path, "lpunpack")
+    sparse_size = sparse_expanded_size(source, max_bytes)
+    simg2img = _tool(simg2img_path, "simg2img") if sparse_size is not None else None
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    stage = pathlib.Path(tempfile.mkdtemp(prefix=".super-extract-", dir=str(dest.parent)))
+    raw_image = source
+    try:
+        if sparse_size is not None:
+            raw_image = stage / "super.raw.img"
+            _run([simg2img, str(source), str(raw_image)], timeout, "simg2img")
+            if not raw_image.is_file() or raw_image.stat().st_size != sparse_size:
+                raise RuntimeError("simg2img output size does not match sparse header geometry")
+
+        metadata, available = _metadata(lpdump, raw_image, slot, timeout)
+        requested = list(dict.fromkeys(partitions or []))
+        if requested:
+            invalid = [name for name in requested if not isinstance(name, str) or not SAFE_PARTITION.fullmatch(name)]
+            if invalid:
+                raise ValueError(f"invalid partition selector: {invalid[0]!r}")
+            missing = [name for name in requested if name not in available]
+            if missing:
+                raise ValueError("requested partition is absent from selected LP metadata: " + ", ".join(missing))
+            selected = [available[name] for name in requested]
+        else:
+            selected = list(available.values())
+        total = sum(item["size_bytes"] for item in selected)
+        if total > max_bytes:
+            raise ValueError("selected logical partitions exceed configured output byte limit")
+        required_space = total + (raw_image.stat().st_size if sparse_size is not None else 0)
+        free_space = shutil.disk_usage(dest.parent).free
+        if free_space < required_space:
+            raise RuntimeError(
+                f"insufficient free space: need at least {required_space} bytes, have {free_space}"
+            )
+
+        command = [lpunpack, f"--slot={slot}"]
+        for item in selected:
+            command.append(f"--partition={item['name']}")
+        command.extend([str(raw_image), str(stage)])
+        _run(command, timeout, "lpunpack extraction")
+
+        outputs = []
+        for item in selected:
+            name = item["name"]
+            output = stage / f"{name}.img"
+            if output.is_symlink() or not output.is_file():
+                raise RuntimeError(f"lpunpack did not produce a regular image for {name}")
+            actual_size = output.stat().st_size
+            if actual_size != item["size_bytes"]:
+                raise RuntimeError(
+                    f"extracted {name}.img size mismatch: expected {item['size_bytes']}, got {actual_size}"
+                )
+            outputs.append({
+                "name": name, "path": f"{name}.img",
+                "declared_size_bytes": item["size_bytes"],
+                "actual_size_bytes": actual_size, "sha256": sha256(output),
+                "group_name": item["group_name"],
+            })
+
+        report = {
+            "schema": "a31-super-extraction-v1",
+            "status": "PASS",
+            "input": {
+                "name": source.name, "size_bytes": source.stat().st_size,
+                "sha256": sha256(source),
+                "format": "android_sparse" if sparse_size is not None else "raw",
+            },
+            "metadata_slot": slot,
+            "metadata_partition_count": len(available),
+            "selected_partition_count": len(selected),
+            "selected_total_bytes": total,
+            "available_partitions": list(available.values()),
+            "extracted_partitions": outputs,
+            "tools": {
+                "lpdump": lpdump, "lpunpack": lpunpack,
+                "simg2img": simg2img,
+            },
+            "limitations": [
+                "Extraction only; no system_ext merge, filesystem modification, repack or flash.",
+                "Partition metadata slot is explicit/defaulted to slot 0; it is not inferred as the device's active slot.",
+                "Successful host extraction does not establish target-device compatibility or bootability.",
+            ],
+        }
+        (stage / "super-extraction-report.json").write_text(
+            json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        if dest.exists():
+            if dest.is_symlink() or any(dest.iterdir()):
+                raise RuntimeError("destination changed during extraction; refusing to publish")
+            dest.rmdir()
+        os.replace(stage, dest)
+        return report
+    except Exception:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("super_image")
+    parser.add_argument("destination")
+    parser.add_argument("--slot", type=int, choices=(0, 1), default=0)
+    parser.add_argument("--partition", action="append", dest="partitions",
+                        help="extract only this logical partition (repeatable; default: all)")
+    parser.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES)
+    parser.add_argument("--timeout", type=int, default=900)
+    parser.add_argument("--lpdump")
+    parser.add_argument("--lpunpack")
+    parser.add_argument("--simg2img")
+    args = parser.parse_args()
+    report = extract_super(
+        args.super_image, args.destination, slot=args.slot,
+        partitions=args.partitions, max_bytes=args.max_bytes,
+        timeout=args.timeout, lpdump_path=args.lpdump,
+        lpunpack_path=args.lpunpack, simg2img_path=args.simg2img,
+    )
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()
