@@ -84,7 +84,17 @@ def _metadata(lpdump, image, slot, timeout):
         data = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
         raise RuntimeError("lpdump did not return valid JSON metadata") from exc
-    entries = data.get("partitions") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise RuntimeError("lpdump JSON root must be an object")
+    block_devices = data.get("blockDevices", data.get("block_devices"))
+    if not isinstance(block_devices, list) or not block_devices:
+        raise RuntimeError("LP metadata does not describe its backing block devices")
+    if len(block_devices) != 1:
+        raise RuntimeError(
+            "multi-device super layouts are not supported by this adapter; "
+            "supply a single-device super image or use a multi-image LP workflow"
+        )
+    entries = data.get("partitions")
     if not isinstance(entries, list) or not entries:
         raise RuntimeError("LP metadata contains no dynamic partitions")
     partitions = {}
