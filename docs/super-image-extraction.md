@@ -1,0 +1,62 @@
+# Dynamic super.img extraction
+
+`tools/super_image_extract.py` is a read-only intake adapter for Android dynamic-partition images. It extracts logical partition image files from raw or Android-sparse `super.img` files; it does not modify, repack, flash, or merge partitions.
+
+## Dependencies
+
+The adapter uses matching AOSP host utilities:
+
+- `lpdump` with `--slot=N --json` support.
+- `lpunpack` with `--slot=N --partition=NAME` support.
+- `simg2img` only for Android sparse super images.
+
+Use AOSP `system/extras/partition_tools` tools built for the host platform. Do not substitute third-party Python LP parsers or tools that do not implement the AOSP LP metadata format. The adapter accepts explicit executable paths through `--lpdump`, `--lpunpack`, and `--simg2img`, or resolves those names from `PATH`.
+
+## Usage
+
+Extract the system partition from metadata slot A:
+
+```sh
+python3 tools/super_image_extract.py super.img extracted-super --partition system --slot 0
+```
+
+Extract the system partition from metadata slot B:
+
+```sh
+python3 tools/super_image_extract.py super.img extracted-super-b --partition system --slot 1
+```
+
+Extract additional partitions by repeating `--partition`:
+
+```sh
+python3 tools/super_image_extract.py super.img extracted --partition system --partition vendor --partition product --slot 0
+```
+
+Generic selectors such as `system` resolve to `system_a` for slot 0 and `system_b` for slot 1 when those names are present. Non-A/B images with an unsuffixed `system` partition are supported. Explicit suffixed names are also accepted. If a selector is ambiguous or absent, extraction stops.
+
+By default, omitting all `--partition` arguments extracts every partition listed by the selected LP metadata copy. For A/B images this can include both `_a` and `_b` partition names; use explicit selectors for a single partition set.
+
+## Safety and verification
+
+Before invoking `lpunpack`, the adapter:
+
+1. Rejects symlink inputs/outputs, non-regular inputs, invalid slots, and overlapping paths.
+2. Enforces a 16 GiB input/expanded-super limit and a 16 GiB selected-output limit by default.
+3. Validates Android sparse header geometry before invoking `simg2img`, then checks the exact expanded byte count.
+4. Reads LP metadata using `lpdump`, requires a valid partitions array, and rejects unsafe names, duplicate names, invalid sizes, non-sector-aligned sizes, and non-dynamic entries.
+5. Uses a private staging directory and only publishes after extraction succeeds.
+6. Checks the exact set of output filenames and each extracted image's size against LP metadata.
+7. Records SHA-256 for the input and every extracted partition image, along with slot, group, and tool paths.
+
+An existing non-empty output directory is never overwritten. A failed extraction removes its staging directory and does not publish partial output. The sparse-to-raw intermediate is deleted before publishing.
+
+## Scope limitations
+
+- The slot number selects the LP metadata copy; it is not inferred from a connected phone's active slot.
+- A/B partition suffix selection is explicit and does not imply that the chosen slot is currently bootable.
+- Extraction does not merge a separate `system_ext` partition into the A31 system tree.
+- It does not repack `super.img`, change partition groups/capacities, or create flashable firmware.
+- Host extraction and filesystem inspection do not prove compatibility with the SM-A315F vendor/kernel or successful boot.
+- The caller must independently confirm exact target partition capacity before treating any rebuilt image as flash-ready.
+
+See `docs/06-gsi-porting.md` for the overall GSI workflow and remaining integration limits.
