@@ -34,10 +34,10 @@ def is_7z(src):
  if not shutil.which('7z'):return False
  r=subprocess.run(['7z','l','-slt',str(src)],capture_output=True,text=True)
  return r.returncode==0 and 'Type = 7z' in r.stdout
-def archive_member(src,dst,limit=MAX_BYTES):
+def archive_member(src,dst,limit=MAX_BYTES,member=None):
  if zipfile.is_zipfile(src):
   with zipfile.ZipFile(src) as z:
-   infos=[x for x in z.infolist() if not x.is_dir()];name=choose([x.filename for x in infos])
+   infos=[x for x in z.infolist() if not x.is_dir()];name=choose([x.filename for x in infos],member)
    matches=[x for x in infos if x.filename==name]
    if len(matches)!=1:raise ValueError('ambiguous or duplicate archive member')
    info=matches[0]
@@ -46,7 +46,7 @@ def archive_member(src,dst,limit=MAX_BYTES):
    return name
  if is_tar_payload(src):
   with tarfile.open(src,'r:*') as t:
-   infos=[m for m in t.getmembers() if m.isfile()];name=choose([m.name for m in infos])
+   infos=[m for m in t.getmembers() if m.isfile()];name=choose([m.name for m in infos],member)
    matches=[m for m in infos if m.name==name]
    if len(matches)!=1:raise ValueError('ambiguous or duplicate archive member')
    m=matches[0]
@@ -66,7 +66,7 @@ def archive_member(src,dst,limit=MAX_BYTES):
      k,v=line.split(' = ',1);record[k]=v
    if record:records.append(record)
    files=[r for r in records if r.get('Folder')!='+' and r.get('Path') and r.get('Size','').isdigit() and r.get('Path')!=str(src)]
-   name=choose([r['Path'] for r in files])
+   name=choose([r['Path'] for r in files],member)
    matches=[r for r in files if r.get('Path')==name]
    if len(matches)!=1:raise ValueError('ambiguous or duplicate 7z member')
    if int(matches[0]['Size'])>limit:raise ValueError('archive member exceeds size limit')
@@ -100,7 +100,7 @@ def sparse_size(p,limit=MAX_BYTES):
  size=int.from_bytes(h[12:16],'little')*int.from_bytes(h[16:20],'little')
  if size>limit:raise ValueError('sparse image declared expanded size exceeds limit')
  return size
-def normalize(src,outdir,limit=MAX_BYTES):
+def normalize(src,outdir,limit=MAX_BYTES,member=None):
  src=pathlib.Path(src).resolve();outdir=pathlib.Path(outdir).resolve()
  if limit<=0:raise ValueError('limit must be positive')
  if not src.is_file():raise ValueError('input is not a file')
@@ -108,10 +108,10 @@ def normalize(src,outdir,limit=MAX_BYTES):
  outdir.mkdir(parents=True,exist_ok=True);final=outdir/'system.img';report_path=outdir/'extract-report.json'
  work=pathlib.Path(tempfile.mkdtemp(prefix='.gsi-extract-',dir=outdir));current=work/'payload';member=None;steps=[]
  try:
-  if zipfile.is_zipfile(src) or is_tar_payload(src):
-   member=archive_member(src,current,limit)
-  elif is_7z(src):
-   member=archive_member(src,current,limit)
+  if zipfile.is_zipfile(src) or is_tar_payload(src) or is_7z(src):
+   member=archive_member(src,current,limit,member)
+  elif member is not None:
+   raise ValueError('--member requires a ZIP, 7z or TAR archive')
   else:bounded_copy(src,current,limit)
   for idx in range(MAX_STEPS):
    with current.open('rb') as f:h=f.read(8)
@@ -142,6 +142,6 @@ def normalize(src,outdir,limit=MAX_BYTES):
   return report
  finally:shutil.rmtree(work,ignore_errors=True)
 if __name__=='__main__':
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('input');p.add_argument('output_dir');p.add_argument('--max-bytes',type=int,default=MAX_BYTES);a=p.parse_args()
- try:print(json.dumps(normalize(a.input,a.output_dir,a.max_bytes),indent=2))
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('input');p.add_argument('output_dir');p.add_argument('--max-bytes',type=int,default=MAX_BYTES);p.add_argument('--member',help='exact relative path of the system image inside an archive');a=p.parse_args()
+ try:print(json.dumps(normalize(a.input,a.output_dir,a.max_bytes,a.member),indent=2))
  except Exception as e:print('ERROR:',e,file=sys.stderr);sys.exit(1)
