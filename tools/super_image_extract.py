@@ -120,24 +120,26 @@ def extract_super(super_image, destination, slot=0, partitions=None,
         raise ValueError("input and destination must not be symlinks")
     source = source_arg.resolve()
     dest = dest_arg.resolve()
-    if not source.is_file() or source.stat().st_size < 4096:
-        raise ValueError("super image must be a regular file of at least 4096 bytes")
-    if source.stat().st_size > max_bytes:
-        raise ValueError("super image input exceeds configured byte limit")
-    if source == dest or source in dest.parents or dest in source.parents:
-        raise ValueError("input and destination paths must not overlap")
+    if not source.is_file():
+        raise ValueError("super image must be a regular file")
     if slot not in (0, 1):
         raise ValueError("slot must be 0 or 1")
     if max_bytes <= 0:
         raise ValueError("max_bytes must be positive")
     if timeout <= 0:
         raise ValueError("timeout must be positive")
+    if source.stat().st_size > max_bytes:
+        raise ValueError("super image input exceeds configured byte limit")
+    sparse_size = sparse_expanded_size(source, max_bytes)
+    if sparse_size is None and source.stat().st_size < 4096:
+        raise ValueError("raw super image must be at least 4096 bytes")
+    if source == dest or source in dest.parents or dest in source.parents:
+        raise ValueError("input and destination paths must not overlap")
     if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
         raise ValueError("destination must be absent or an empty directory")
 
     lpdump = _tool(lpdump_path, "lpdump")
     lpunpack = _tool(lpunpack_path, "lpunpack")
-    sparse_size = sparse_expanded_size(source, max_bytes)
     simg2img = _tool(simg2img_path, "simg2img") if sparse_size is not None else None
 
     source_stat = source.stat()
