@@ -29,7 +29,7 @@ A passing image-build workflow proves that the selected image could be normalize
 | Android sparse system image | Supported through sparse-to-raw conversion |
 | ZIP/7z with ambiguous or unrecognized member names | Preserved as diagnostic intake; explicit member-selection support is still needed |
 | OTA payload.bin or OTA ZIP containing payload.bin | Supported through pinned payload-dumper-go 2.1.0; system/system_a/system_b selection is explicit. If a separate system_ext partition exists, extraction succeeds but the port is gated until safe merge and file-context validation are implemented |
-| Dynamic super.img | Intake can be retained, but LP metadata parsing and lpunpack integration are not implemented yet |
+| Raw or Android-sparse dynamic super.img | Supported for bounded LP metadata inspection and extraction through AOSP `lpdump`/`lpunpack`; sparse input additionally requires `simg2img`. Slot selection is explicit/defaulted to 0. Extraction does not merge system_ext or repack super |
 | F2FS or unknown filesystem | Intake diagnostic only; no supported editable/rebuild path yet |
 | Full Odin firmware / boot-vendor-odm package | Not a system-only GSI; requires a separate firmware workflow |
 
@@ -62,7 +62,7 @@ This statically supports generating EROFS images with LZ4 or LZ4HC encoding for 
 
 - Safely merging a separately extracted system_ext partition into the A31 system tree with file-context/VINTF validation.
 - Applying incremental OTA payloads that require base images.
-- Parsing dynamic-partition metadata from super.img, selecting the target system partition and reconciling system_ext placement.
+- Reconciling extracted system_ext placement with the A31 merged-system layout; LP metadata extraction is available, but the tool does not automatically merge system_ext.
 - Resolving ambiguous archive members through a user-selectable member list.
 - A fully verified device/firmware profile with exact partition capacity, super layout, vendor API, VNDK and SELinux mapping.
 - Turning static BPF, ELF, VINTF, linker, APEX, SELinux, init and DEX findings into validated patch plans.
@@ -70,5 +70,17 @@ This statically supports generating EROFS images with LZ4 or LZ4HC encoding for 
 - Runtime validation on an actual SM-A315F. GitHub Actions cannot establish boot success.
 
 ## Safe operating rule
+
+### Dynamic super extraction
+
+Use the separate read-only adapter after installing matching AOSP host tools (`lpdump`, `lpunpack`; and `simg2img` for Android-sparse input):
+
+```bash
+python3 tools/super_image_extract.py super.img extracted-super --slot 0 --partition system --partition vendor --partition product --partition odm
+```
+
+Omit repeated `--partition` arguments to extract all logical partitions from the selected metadata slot. The adapter validates LP JSON metadata, rejects unsafe/duplicate names and invalid sizes, enforces a total extraction limit and free-space check, extracts into a private staging directory, verifies every output length against LP metadata, hashes the results, and publishes the directory only after all checks pass. It never writes to the input image. The report is `super-extraction-report.json`. It does not infer the device's active slot: choose the metadata slot deliberately. For A/B images, inspect the slot you intend to use; a successful extraction is not proof that the slot is active or compatible.
+
+The host tools should come from the same AOSP build/toolchain revision. The project does not download or silently substitute third-party `lpdump`/`lpunpack` binaries. Extraction is not a system_ext merge, filesystem rebuild, super repack, flash or device boot test.
 
 The engine must prefer **inspect → prove applicability → generate a guarded plan → apply transactionally → verify → rollback on mismatch**. A patch name or a successful boot on another A31 variant is not sufficient evidence. Do not apply a donor offset to a different file build, do not remove services based only on their names, and do not alter vendor/boot/metadata partitions from a system-only workflow.
