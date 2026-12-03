@@ -85,6 +85,22 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
         self.assertIn("--slot=1", calls[1])
         self.assertIn("--partition=system", calls[1])
 
+
+    def test_generic_partition_selector_resolves_slot_suffix(self):
+        fixture = json.dumps({"partitions": [
+            {"name": "system_a", "group_name": "main", "size": "8192", "is_dynamic": True},
+            {"name": "system_b", "group_name": "main", "size": "8192", "is_dynamic": True},
+        ]})
+        with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
+            slot_a = self.root / "slot-a"
+            report_a = self._extract(slot_a, slot=0, partitions=["system"])
+            self.assertEqual(report_a["extracted_partitions"][0]["name"], "system_a")
+            self.assertTrue((slot_a / "system_a.img").is_file())
+            slot_b = self.root / "slot-b"
+            report_b = self._extract(slot_b, slot=1, partitions=["system"])
+            self.assertEqual(report_b["extracted_partitions"][0]["name"], "system_b")
+            self.assertTrue((slot_b / "system_b.img").is_file())
+
     def test_default_extracts_all_partitions(self):
         dest = self.root / "all"
         report = self._extract(dest)
