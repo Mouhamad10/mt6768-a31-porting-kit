@@ -74,13 +74,29 @@ jobs:
           D="$DENSITY"
           F="$FORMAT"
           L="$LABEL"
-          [[ "$D" =~ ^[0-9]+$ ]] && [ "$D" -ge 100 ] && [ "$D" -le 1000 ] || { echo "::error::density must be 100..1000"; exit 1; }
-          [ "$F" = "erofs" ] || [ "$F" = "ext4" ] || { echo "::error::output_format must be erofs or ext4"; exit 1; }
-          [ "$COMPRESSION" = "lz4" ] || [ "$COMPRESSION" = "lz4hc" ] || { echo "::error::erofs_compression must be lz4 or lz4hc"; exit 1; }
-          [[ "$COMPRESSION_LEVEL" =~ ^[0-9]+$ ]] && [ "$COMPRESSION_LEVEL" -ge 1 ] && [ "$COMPRESSION_LEVEL" -le 12 ] || { echo "::error::erofs_compression_level must be 1..12"; exit 1; }
-          [ "${#L}" -ge 1 ] && [ "${#L}" -le 60 ] || { echo "::error::label must be 1-60 characters"; exit 1; }
-          [[ "$L" =~ ^[A-Za-z0-9._-]+([[:space:]][A-Za-z0-9._-]+)*$ ]] || { echo "::error::label may contain letters, numbers, dots, underscores, hyphens, and single spaces between words"; exit 1; }
-          if [ -n "$SYSTEM_LIMIT" ]; then [[ "$SYSTEM_LIMIT" =~ ^[0-9]+$ ]] && [ "$SYSTEM_LIMIT" -gt 0 ] || { echo "::error::system_partition_limit_bytes must be a positive integer"; exit 1; }; fi
+          if ! [[ "$D" =~ ^[0-9]+$ ]] || [ "$D" -lt 100 ] || [ "$D" -gt 1000 ]; then
+            echo "::error::density must be 100..1000"; exit 1
+          fi
+          if [ "$F" != "erofs" ] && [ "$F" != "ext4" ]; then
+            echo "::error::output_format must be erofs or ext4"; exit 1
+          fi
+          if [ "$COMPRESSION" != "lz4" ] && [ "$COMPRESSION" != "lz4hc" ]; then
+            echo "::error::erofs_compression must be lz4 or lz4hc"; exit 1
+          fi
+          if ! [[ "$COMPRESSION_LEVEL" =~ ^[0-9]+$ ]] || [ "$COMPRESSION_LEVEL" -lt 1 ] || [ "$COMPRESSION_LEVEL" -gt 12 ]; then
+            echo "::error::erofs_compression_level must be 1..12"; exit 1
+          fi
+          if [ "${#L}" -lt 1 ] || [ "${#L}" -gt 60 ]; then
+            echo "::error::label must be 1-60 characters"; exit 1
+          fi
+          if ! [[ "$L" =~ ^[A-Za-z0-9._-]+([[:space:]][A-Za-z0-9._-]+)*$ ]]; then
+            echo "::error::label may contain letters, numbers, dots, underscores, hyphens, and single spaces between words"; exit 1
+          fi
+          if [ -n "$SYSTEM_LIMIT" ]; then
+            if ! [[ "$SYSTEM_LIMIT" =~ ^[0-9]+$ ]] || [ "$SYSTEM_LIMIT" -le 0 ]; then
+              echo "::error::system_partition_limit_bytes must be a positive integer"; exit 1
+            fi
+          fi
 
       - name: Free disk space
         run: |
@@ -341,7 +357,7 @@ jobs:
             if [ "$FMT" = "erofs" ]; then
               case "$COMPRESSION" in
                 lz4) sudo mkfs.erofs -zlz4 "$OUT.img" sysroot ;;
-                lz4hc) sudo mkfs.erofs -zlz4hc,$COMPRESSION_LEVEL "$OUT.img" sysroot ;;
+                lz4hc) sudo mkfs.erofs "-zlz4hc,$COMPRESSION_LEVEL" "$OUT.img" sysroot ;;
                 *) echo "::error::Unsupported EROFS compression: $COMPRESSION"; exit 1 ;;
               esac
               # Validate the completed filesystem before any artifact is published.
@@ -386,7 +402,8 @@ jobs:
             exit 1
           fi
           OUTTYPE="$(file -b "$OUT.img")"
-          echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $OUTTYPE"
+          OUT_SIZE_HUMAN="$(numfmt --to=iec --suffix=B "$OUT_BYTES")"
+          echo "FINAL $OUT_SIZE_HUMAN  type: $OUTTYPE"
           # Content-level verification: mount the rebuilt image read-only and confirm the requested density survived.
           sudo mkdir -p verify-root
           if [ "$FMT" = "erofs" ]; then
@@ -416,11 +433,13 @@ jobs:
           data["porting_status"]="image_built_and_metadata_verified_capacity_pass" if status=="PASS" else "image_built_and_metadata_verified_capacity_not_assessed"
           p.write_text(json.dumps(data,indent=2)+"\n")
           PY
-          echo "## A31 image-only result" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Output: **$OUT.img**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Filesystem: **$(cat fs.txt)**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Format: **$FMT**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Compression: **EROFS $COMPRESSION** when EROFS output is selected and a tree is available." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## A31 image-only result"
+            echo "- Output: **$OUT.img**"
+            echo "- Filesystem: **$(cat fs.txt)**"
+            echo "- Format: **$FMT**"
+            echo "- Compression: **EROFS $COMPRESSION** when EROFS output is selected and a tree is available."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload image only
         if: steps.normalize.outputs.processable == 'true'
@@ -483,11 +502,11 @@ jobs:
           OUT="$(cat outname.txt)"
           F="dist/$OUT.img"
           [ -s "$F" ] || { echo "No image in dist to mirror"; exit 0; }
-          SZ=$(ls -lh "$F" | awk '{print $5}')
+          SZ="$(numfmt --to=iec --suffix=B "$(stat -c %s "$F")")"
           SHA=$(sha256sum "$F" | cut -d' ' -f1)
           echo ">> uploading $F ($SZ) to GoFile ..."
           SRV=$(curl -s https://api.gofile.io/servers | grep -oE '"name":"[a-z0-9-]+"' | head -1 | cut -d'"' -f4)
-          [ -z "$SRV" ] && SRV=store1
+          if [ -z "$SRV" ]; then SRV=store1; fi
           R=$(curl -s --retry 3 --retry-delay 5 -F "file=@$F" "https://${SRV}.gofile.io/contents/uploadfile")
           GF=$(echo "$R" | grep -oE '"downloadPage":"[^"]+"' | head -1 | cut -d'"' -f4)
           {
@@ -495,6 +514,6 @@ jobs:
             echo "### Direct download"
             if [ -n "$GF" ]; then echo "- **GoFile:** $GF ($SZ)"; else echo "- GoFile upload failed; GitHub artifact remains available."; fi
             echo ""
-            echo "SHA256: `$SHA`"
+            printf 'SHA256: `%s`\n' "$SHA"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "GF=$GF"
