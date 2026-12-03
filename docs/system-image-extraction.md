@@ -1,9 +1,31 @@
-# Read-only system image extraction
+# System image extraction and metadata fidelity
 
-This helper extracts supported raw ext4 or EROFS images into a destination tree without mounting them:
-- ext4: `debugfs -R rdump`
-- EROFS: `fsck.erofs --extract`
+tools/system_image_extract.py is a read-only extraction helper for raw ext4 and EROFS images:
 
-Android sparse images or compression wrappers must first be normalized by the existing intake/extraction stage. Destination must be empty. The helper makes no image writes; extraction metadata/permission/xattr fidelity depends on the backend and should be verified. Do not treat an extracted tree as boot-compatible.
+- ext4: debugfs -R rdump
+- EROFS: fsck.erofs --extract
 
-`python3 tools/system_image_extract.py system.img ./extracted-system`
+It reads only the filesystem magic offsets when classifying an image; it does not load a multi-gigabyte image into memory merely to inspect its header. Android sparse images and compression wrappers must be normalized first. The destination must be empty.
+
+**Important:** the standalone debugfs/fsck.erofs extraction backends are not, by themselves, proof that Android metadata was preserved. In particular, capability xattrs can be lost by extraction/chown ordering. Do not use a tree extracted by this helper for a production rebuild without a separate metadata audit.
+
+## Metadata verifier
+
+tools/tree_metadata.py snapshots and compares:
+
+- file content SHA-256 and size;
+- file type and permission/special mode bits;
+- numeric uid/gid;
+- mtime in nanoseconds;
+- symlink targets;
+- hard-link path groups;
+- all readable extended attributes, including SELinux labels and file capabilities.
+
+Example:
+
+    sudo python3 tools/tree_metadata.py snapshot source-tree source.json
+    sudo python3 tools/tree_metadata.py compare source.json rebuilt-tree --report comparison.json
+
+A mismatch returns a non-zero exit status. The verifier does not repair metadata, and it intentionally does not compare ctime/atime or inode numbers. It is a filesystem-fidelity check, not Android boot validation.
+
+The main gsi-port.yml workflow uses a read-only EROFS mount plus cp -a, verifies the extracted tree against the source mount, then snapshots the post-recipe tree and compares the rebuilt image after a read-only remount. If metadata differs, the image is not published as a successful build.
