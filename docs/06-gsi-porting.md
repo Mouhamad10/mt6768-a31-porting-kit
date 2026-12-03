@@ -29,29 +29,13 @@ A passing image-build workflow proves that the selected image could be normalize
 | ZIP/7z/TAR containing a recognizable system image | Supported, bounded member extraction |
 | XZ/GZIP/LZ4-wrapped system image | Supported |
 | Android sparse system image | Supported through sparse-to-raw conversion |
-| ZIP/7z with ambiguous or unrecognized member names | Preserved as diagnostic intake; explicit member-selection support is still needed |
+| ZIP/7z with ambiguous or unrecognized member names | Supported with explicit `--member` exact-path selection; if omitted and ambiguous, extraction fails closed |
 | OTA payload.bin or OTA ZIP containing payload.bin | Supported through pinned payload-dumper-go 2.1.0; system/system_a/system_b selection is explicit. If a separate system_ext partition exists, extraction succeeds but the port is gated; a read-only merge audit is available, while applying the merge and compiling/validating file contexts remain manual |
 | Raw or Android-sparse dynamic super.img | Main GSI workflow detects LP geometry, extracts the explicitly selected logical system partition using pinned Alpine AOSP host-tool packages (`lpdump`, `lpunpack`, `simg2img`), then feeds that image into the normal ext4/EROFS pipeline. Separate system_ext is gated. LP metadata-copy index and exact partition name are separate inputs. No super repack |
 | F2FS or unknown filesystem | Intake diagnostic only; no supported editable/rebuild path yet |
 | Full Odin firmware / boot-vendor-odm package | Not a system-only GSI; requires a separate firmware workflow |
 
 OTA payload extraction uses the upstream payload-dumper-go project at a pinned release and verified SHA-256; provenance is recorded in gsi/external_tools.json. The phrase “any GSI” is the target capability, not a claim about the current adapter coverage. Unsupported inputs should produce a useful inventory/diagnostic rather than being silently guessed or falsely reported as ported.
-
-### Read-only system_ext merge audit
-
-After extracting the donor `system` and `system_ext` images into separate trees, run:
-
-```sh
-sudo python3 tools/system_image_extract.py system_a.img system-tree
-sudo python3 tools/system_image_extract.py system_ext_a.img system-ext-tree
-python3 tools/system_ext_merge_audit.py system-tree system-ext-tree \
-  --target-prefix system_ext \
-  --target-profile gsi/target_profiles.json \
-  --device SM-A315F \
-  --report reports/system-ext-merge-audit.json
-```
-
-The audit inventories destination collisions, metadata/xattr differences, symlink and hardlink hazards, file-context files, VINTF HAL duplicates and sensitive subsystem paths. It emits a proposed placement plan and blocking conflicts with `automatic_apply_allowed=false`; it never modifies either input tree. Both ext4 and EROFS tree extraction require root and host-kernel support; ext4 uses a read-only `noload` mount to avoid journal replay. SELinux policy compilation, file-context validation and HAL/VINTF resolution remain required before any later manual merge.
 
 ## Compatibility analysis and patch knowledge
 
@@ -80,7 +64,6 @@ This statically supports generating EROFS images with LZ4 or LZ4HC encoding for 
 
 - Applying a separately extracted system_ext partition into the A31 system tree with file-context/VINTF validation. A read-only conflict/placement audit exists; it does not copy files or apply a merge.
 - Applying incremental OTA payloads that require base images.
-- Automatically reconciling extracted system_ext placement with the A31 merged-system layout; LP metadata extraction and a read-only merge plan are available, but the tool does not apply the plan.
 - Resolving ambiguous archive members through a user-selectable member list.
 - A fully verified device/firmware profile with exact partition capacity, super layout, vendor API, VNDK and SELinux mapping.
 - Turning static BPF, ELF, VINTF, linker, APEX, SELinux, init and DEX findings into validated patch plans.
@@ -119,7 +102,14 @@ Multi-device super layouts are deliberately rejected: the current adapter does n
 
 ### system_ext merge audit (read-only)
 
-When a donor `super.img` contains a separate system_ext logical partition, extract it separately and extract the selected system partition tree. Then audit the proposed A31 merge prefix explicitly:
+When a donor `super.img` contains a separate system_ext logical partition, extract the selected system and system_ext images into separate trees, then audit the proposed A31 merge prefix explicitly:
+
+```bash
+sudo python3 tools/system_image_extract.py system_a.img system-tree
+sudo python3 tools/system_image_extract.py system_ext_a.img system-ext-tree
+```
+
+Use the exact LP partition names reported by `lpdump` (unsuffixed names on non-A/B layouts).
 
 ```bash
 python3 tools/system_ext_merge_audit.py system-tree system-ext-tree \
