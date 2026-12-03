@@ -86,20 +86,22 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
         self.assertIn("--partition=system", calls[1])
 
 
-    def test_generic_partition_selector_resolves_slot_suffix(self):
+    def test_exact_a_b_partition_names_are_independent_of_metadata_slot(self):
         fixture = json.dumps({"blockDevices": [{"name": "super"}], "partitions": [
-            {"name": "system_a", "group_name": "main", "size": "8192", "is_dynamic": True},
+            {"name": "system_a", "groupName": "main", "size": "8192", "isDynamic": True},
             {"name": "system_b", "groupName": "main", "size": "8192", "isDynamic": True},
         ]})
         with patch.dict(os.environ, {"LP_FIXTURE": fixture}):
-            slot_a = self.root / "slot-a"
-            report_a = self._extract(slot_a, slot=0, partitions=["system"])
+            # The metadata copy number and the logical partition suffix are
+            # separate dimensions; choosing copy 1 must not silently choose B.
+            copy_one_a = self.root / "copy-one-a"
+            report_a = self._extract(copy_one_a, slot=1, partitions=["system_a"])
             self.assertEqual(report_a["extracted_partitions"][0]["name"], "system_a")
-            self.assertTrue((slot_a / "system_a.img").is_file())
-            slot_b = self.root / "slot-b"
-            report_b = self._extract(slot_b, slot=1, partitions=["system"])
+            self.assertTrue((copy_one_a / "system_a.img").is_file())
+            copy_zero_b = self.root / "copy-zero-b"
+            report_b = self._extract(copy_zero_b, slot=0, partitions=["system_b"])
             self.assertEqual(report_b["extracted_partitions"][0]["name"], "system_b")
-            self.assertTrue((slot_b / "system_b.img").is_file())
+            self.assertTrue((copy_zero_b / "system_b.img").is_file())
 
     def test_metadata_slot_three_is_forwarded_without_a_b_hardcoding(self):
         dest = self.root / "slot-two"
