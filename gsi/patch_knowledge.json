@@ -15,7 +15,8 @@
     "historical_vendor_documented": "Samsung Android 12, SELinux mapping 31.0, VNDK v31",
     "historical_kernel": "4.14.186 Atrocious V6",
     "system_ext_layout": "Merged beneath the system image/tree; do not require a separate system_ext logical partition for the documented A31 target.",
-    "evidence_boundary": "A recorded successful boot on SM-A315G is not proof that the same patch applies to SM-A315F."
+    "evidence_boundary": "A recorded successful boot on SM-A315G is not proof that the same patch applies to SM-A315F.",
+    "odm_inode_budget_source_note": "RESUMEN_PROYECTO_A31.md says the historical SM-A315G odm partition has approximately 32 free inodes; treat as a warning only and verify the exact target image before adding ODM files."
   },
   "unresolved_facts": [
     {
@@ -1357,6 +1358,492 @@
       ],
       "automation_class": "explicit_workflow_property",
       "auto_apply": false
+    },
+    {
+      "id": "first_boot.provisioning",
+      "name": "Set first-boot provisioning state when Setup Wizard is absent",
+      "subsystem": "SetupWizard/settings",
+      "scope": "runtime settings",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "Common hardware / kernel baseline patches",
+      "source_device_model": "SM-A315G",
+      "status": "documented_reused_across_ports",
+      "conditions": [
+        "Setup Wizard is absent or cannot complete",
+        "device_provisioned/user_setup_complete state is confirmed to be blocking launcher readiness"
+      ],
+      "required_evidence": [
+        "SetupWizard package/service state",
+        "current global and secure settings",
+        "first-boot logs"
+      ],
+      "validation": [
+        "verify launcher setup state",
+        "confirm no required provisioning flow is skipped"
+      ],
+      "automation_class": "runtime_manual_settings",
+      "auto_apply": false,
+      "security_note": "Do not set these values blindly on a fresh device; they can skip user-facing setup and provisioning."
+    },
+    {
+      "id": "adb.keys.public_key_injection",
+      "name": "Add an authorized public ADB key for recovery/debug access",
+      "subsystem": "ADB/security",
+      "scope": "system/product/adb_keys",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "Common hardware / kernel baseline patches",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "ADB authorization is required for a controlled test build",
+        "The key is the user's own public key and target path/context are verified"
+      ],
+      "required_evidence": [
+        "public key fingerprint",
+        "exact adb_keys target path and SELinux label",
+        "authorized owner approval"
+      ],
+      "validation": [
+        "ADB authorization prompt/state",
+        "verify no private key material was added"
+      ],
+      "automation_class": "security_sensitive_manual",
+      "auto_apply": false,
+      "security_note": "Never inject private keys; do not add third-party keys or bypass user authorization."
+    },
+    {
+      "id": "oneui.fabric_crypto_disable",
+      "name": "Disable incompatible fabric_crypto service/component",
+      "subsystem": "Framework/crypto",
+      "scope": "system/vendor config",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "2. One UI 6.1",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "fabric_crypto component is present and its missing/incompatible dependency is confirmed by logs"
+      ],
+      "required_evidence": [
+        "service/package name and manifest",
+        "crash or linker logs",
+        "crypto consumer and feature impact"
+      ],
+      "validation": [
+        "system_server startup",
+        "keystore/credential and encryption regression tests"
+      ],
+      "automation_class": "conditional_service_disable_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "lemonui9.compat_stack",
+      "name": "LemonUI 9 A31 compatibility stack (BPF, libc, DEX and LP)",
+      "subsystem": "BPF/Bionic/framework/partition layout",
+      "scope": "system/system_ext/vendor",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "5. LemonUI 9",
+      "source_device_model": "SM-A315G",
+      "status": "documented_ported_with_upgraded_vendor",
+      "conditions": [
+        "Exact LemonUI 9 donor build is selected",
+        "A31 4.14 BPF/syscall and framework failures are independently identified",
+        "The upgraded vendor image is treated as a separate firmware/vendor change"
+      ],
+      "required_evidence": [
+        "kl_build.py/kl_fix.py/kl_dex.py/kl_libc.py/kl_netbpf.py/kl_lp.py outputs",
+        "all target ELF/DEX hashes",
+        "upgraded vendor image identity and LP layout"
+      ],
+      "validation": [
+        "BPF verifier and network",
+        "libc syscall semantics",
+        "DEX/system_server",
+        "LP metadata and boot tests"
+      ],
+      "automation_class": "multi_subsystem_rom_specific_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "oneui8.a15_adaptation",
+      "name": "Adapt One UI 8 A15 donor base for A31",
+      "subsystem": "ROM/device configuration",
+      "scope": "system/system_ext",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "3. One UI 7 / One UI 8 / UN1CA",
+      "source_device_model": "SM-A315G",
+      "status": "documented_adapted_on_source_variant",
+      "conditions": [
+        "Exact A15 donor build and A31 device config are selected"
+      ],
+      "required_evidence": [
+        "A15 donor build hash",
+        "device overlay/config diff",
+        "HAL/VINTF and framework dependencies"
+      ],
+      "validation": [
+        "package/overlay resolution",
+        "SurfaceFlinger and framework boot",
+        "hardware subsystem tests"
+      ],
+      "automation_class": "rom_specific_config_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "hyperos4.mtk_fixes",
+      "name": "HyperOS 4 MediaTek skip_mount, SurfaceFlinger vsync and HyperLights fixes",
+      "subsystem": "Init/graphics/lights HAL",
+      "scope": "system/system_ext/vendor",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "6. HyperOS 4 MediaTek klee",
+      "source_device_model": "SM-A315G",
+      "status": "documented_booted_to_setup_with_radio_gap",
+      "conditions": [
+        "MediaTek donor variant (klee) is used, not Qualcomm popsicle",
+        "Exact skip_mount.cfg, SurfaceFlingerProp and HyperLights failures are reproduced"
+      ],
+      "required_evidence": [
+        "skip_mount.cfg and init logs",
+        "libSurfaceFlingerProp.so hash/symbols",
+        "HyperLightsService HAL registration",
+        "radio HAL version"
+      ],
+      "validation": [
+        "first-stage mount",
+        "SurfaceFlinger vsync/frame pacing",
+        "lights service",
+        "SIM/RIL compatibility"
+      ],
+      "automation_class": "rom_variant_vendor_hal_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "harmony.vndk_lfs_pointer_repair",
+      "name": "Replace 133-byte Git LFS pointer placeholders with real VNDK v31/v33 APEX payloads",
+      "subsystem": "VNDK/APEX/linker",
+      "scope": "system/apex",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "8. HarmonyOS 14",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "APEX files are confirmed to be 133-byte Git LFS pointer text rather than binary payloads",
+        "Donor VNDK v31/v33 versions match target vendor needs"
+      ],
+      "required_evidence": [
+        "APEX manifest and certificate",
+        "real donor payload SHA-256",
+        "VNDK version and ELF dependency graph"
+      ],
+      "validation": [
+        "APEX signature/activation",
+        "linker namespace resolution",
+        "system_server and app process startup"
+      ],
+      "automation_class": "donor_apex_required_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "harmony43.magisk_root",
+      "name": "Install Magisk su in debug_ramdisk for HarmonyOS 4.3 test build",
+      "subsystem": "Root/debug ramdisk",
+      "scope": "boot ramdisk",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "8. HarmonyOS 4.3",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "Authorized test image requires root access",
+        "Exact ramdisk layout and Magisk integration are known"
+      ],
+      "required_evidence": [
+        "boot image hash",
+        "ramdisk init flow and SELinux domain",
+        "root access authorization"
+      ],
+      "validation": [
+        "boot/recovery restore path",
+        "su context and SELinux enforcing behavior"
+      ],
+      "automation_class": "boot_image_out_of_scope_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "gms.locale_apps",
+      "name": "Install Google Play Store and configure GMS/locale packages",
+      "subsystem": "GMS/packages/locale",
+      "scope": "system/product",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "1. ColorOS 17",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "ROM license/certification and GMS package compatibility are verified",
+        "The selected locale is intentional"
+      ],
+      "required_evidence": [
+        "GMS package versions/signatures",
+        "priv-app permissions and allowlists",
+        "ROM certification status"
+      ],
+      "validation": [
+        "PackageManager scan",
+        "Play Store/Play Services startup",
+        "locale and update behavior"
+      ],
+      "automation_class": "conditional_package_integration_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "originos_oos.packaging",
+      "name": "OriginOS 5 and OxygenOS 14 A31 packaging/adaptation",
+      "subsystem": "ROM packaging",
+      "scope": "system image and build scripts",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "11. PixelOS 16 / OriginOS 5 / OxygenOS 14 / MLX",
+      "source_device_model": "SM-A315G",
+      "status": "documented_ported_and_packed",
+      "conditions": [
+        "Exact donor ROM and script revision are available"
+      ],
+      "required_evidence": [
+        "rv_* and OOS script versions",
+        "donor partition list and image hashes",
+        "target vendor compatibility"
+      ],
+      "validation": [
+        "image structure and partition sizing",
+        "filesystem metadata",
+        "device boot and hardware tests"
+      ],
+      "automation_class": "rom_specific_packaging_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "mlx.cpu_performance_profile",
+      "name": "ML X A31 schedutil/deadline/schedtune CPU profile",
+      "subsystem": "Performance/power",
+      "scope": "kernel/runtime",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "11. Project ML X",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_selected_port",
+      "conditions": [
+        "Exact kernel build and scheduler interfaces match",
+        "Thermal and battery behavior are measured"
+      ],
+      "required_evidence": [
+        "kernel config and scheduler tunables",
+        "baseline performance/thermal/power logs",
+        "frequency table and cooling policy"
+      ],
+      "validation": [
+        "sustained CPU benchmark",
+        "thermal throttling and battery drain",
+        "frame pacing"
+      ],
+      "automation_class": "kernel_runtime_tuning_manual",
+      "auto_apply": false
+    },
+    {
+      "id": "coloros17.disable_service_set",
+      "name": "Disable known broken QTI/OPlus services and packages from ColorOS 17 port",
+      "subsystem": "Init/packages/telephony/location",
+      "scope": "system/system_ext/product",
+      "source_file": "All_Systems_Patches_List.txt",
+      "source_section": "1. ColorOS 17",
+      "source_device_model": "SM-A315G",
+      "status": "documented_used_on_source_variant",
+      "conditions": [
+        "Each listed service/package is proven incompatible on the exact target",
+        "Radio, emergency calling, location and diagnostics are checked individually"
+      ],
+      "required_evidence": [
+        "service/package names and dependencies",
+        "target vendor HAL registrations",
+        "crash loops and feature impact"
+      ],
+      "validation": [
+        "boot and PackageManager",
+        "SIM/call/data/emergency call tests",
+        "location/camera/diagnostics"
+      ],
+      "automation_class": "per_component_manual_review",
+      "auto_apply": false,
+      "components": [
+        "minidumpreader",
+        "qcrilmsgtunnel",
+        "QtiTelephonyService",
+        "com.oplus.location",
+        "org.codeaurora.ims",
+        "workloadclassifier",
+        "com.oplus.camera",
+        "com.oplus.appdetail",
+        "China background bloat"
+      ]
+    },
+    {
+      "id": "first_boot.odm_inode_budget",
+      "name": "A31 ODM inode-budget caution",
+      "subsystem": "Filesystem/ODM",
+      "scope": "odm",
+      "source_file": "RESUMEN_PROYECTO_A31.md",
+      "source_section": "2. Método de trabajo / lecciones clave",
+      "source_device_model": "SM-A315G",
+      "status": "documented_constraint_not_a_patch",
+      "conditions": [
+        "Before adding any new ODM file to the target image"
+      ],
+      "required_evidence": [
+        "actual target ODM filesystem inode count/free inodes",
+        "exact target model and firmware"
+      ],
+      "validation": [
+        "df -i or filesystem inode audit",
+        "ensure only existing files are edited if inode budget is tight"
+      ],
+      "automation_class": "preflight_warning_only",
+      "auto_apply": false,
+      "security_note": "The source note reports approximately 32 free inodes on its SM-A315G ODM image; do not assume this exact count on SM-A315F."
+    }
+  ],
+  "rom_outcomes": [
+    {
+      "rom": "One UI 6.1 A34 GSI",
+      "source": "All_Systems_Patches_List.txt; RESUMEN_PROYECTO_A31.md",
+      "result": "documented_daily_driver",
+      "notes": [
+        "ClatCoordinator/BPF network fixes",
+        "SoundBooster removal",
+        "PersonaManagerService DEX fix",
+        "fabric_crypto disabled",
+        "Bluetooth JNI patch",
+        "Knox Guard behavior changed in historical record",
+        "Samsung camera APK plus UN1CA camera data"
+      ]
+    },
+    {
+      "rom": "UN1CA One UI 8",
+      "source": "All_Systems_Patches_List.txt",
+      "result": "documented_full_hardware_working_on_source_variant",
+      "notes": [
+        "Calls/data/Wi-Fi/BT/fingerprint/camera/AOD reported working",
+        "Performance tuning and 56 package disables reported"
+      ]
+    },
+    {
+      "rom": "ColorOS 17 PYB110 Android 17 SDK 37",
+      "source": "ColorOS17_PYB110_Patches_Log.txt",
+      "result": "documented_booted_to_ui_on_source_variant",
+      "notes": [
+        "Large BPF/libc/framework/graphics/vendor patch set",
+        "Do not infer full telephony or all hardware compatibility from boot-to-UI"
+      ]
+    },
+    {
+      "rom": "PixelOS 16 API 36.0",
+      "source": "RESUMEN_PROYECTO_A31.md; All_Systems_Patches_List.txt",
+      "result": "documented_booted",
+      "notes": [
+        "netbpfload kernel check bypass",
+        "CAPEX to APEX flattening"
+      ]
+    },
+    {
+      "rom": "HyperOS 4 Qualcomm popsicle",
+      "source": "All_Systems_Patches_List.txt; RESUMEN_PROYECTO_A31.md",
+      "result": "documented_booted_to_ui_but_telephony_failed",
+      "notes": [
+        "Qualcomm HAL on MTK vendor caused telephony failure"
+      ]
+    },
+    {
+      "rom": "HyperOS 4 MediaTek klee",
+      "source": "All_Systems_Patches_List.txt; RESUMEN_PROYECTO_A31.md",
+      "result": "documented_booted_to_setup_but_sim_unavailable",
+      "notes": [
+        "MtkRILJ required a newer MTK radio HAL than the Samsung vendor provided"
+      ]
+    },
+    {
+      "rom": "HyperOS 3 pudding",
+      "source": "RESUMEN_PROYECTO_A31.md",
+      "result": "abandoned_not_usable",
+      "notes": [
+        "SurfaceFlinger crashed approximately every 35 seconds in MiOutput blur path"
+      ]
+    },
+    {
+      "rom": "HarmonyOS 14",
+      "source": "RESUMEN_PROYECTO_A31.md",
+      "result": "documented_booted",
+      "notes": [
+        "Bluetooth still pending and SIM not verified in the handover summary"
+      ]
+    },
+    {
+      "rom": "HarmonyOS 4.3",
+      "source": "RESUMEN_PROYECTO_A31.md",
+      "result": "documented_booted_with_radio_gap",
+      "notes": [
+        "USB ADB/MTP rules in ODM; SIM had no network due missing Huawei radio HAL"
+      ]
+    },
+    {
+      "rom": "One UI 9 XGSI",
+      "source": "All_Systems_Patches_List.txt; RESUMEN_PROYECTO_A31.md",
+      "result": "documented_booted_to_setup_wizard",
+      "notes": [
+        "SIM working; Bluetooth crash loop later fixed by JNI TBZ-to-branch patch"
+      ]
+    },
+    {
+      "rom": "ColorOS 15",
+      "source": "All_Systems_Patches_List.txt; RESUMEN_PROYECTO_A31.md",
+      "result": "documented_booted_after_init_property_order_fix",
+      "notes": [
+        "First ro.secure and ro.debuggable values were consumed by OPPO init"
+      ]
+    },
+    {
+      "rom": "OriginOS 5 / OxygenOS 14",
+      "source": "All_Systems_Patches_List.txt",
+      "result": "documented_ported_and_packed",
+      "notes": [
+        "The source list does not claim a device boot result for these entries"
+      ]
+    }
+  ],
+  "known_failures": [
+    {
+      "id": "hyperos3_mioutput_surfaceflinger",
+      "symptom": "SurfaceFlinger crash every ~35 seconds",
+      "source": "RESUMEN_PROYECTO_A31.md",
+      "result": "abandoned",
+      "automation": "do not apply unrelated service patches; diagnose exact MiOutput blur stack"
+    },
+    {
+      "id": "hyperos4_qualcomm_telephony",
+      "symptom": "Telephony failure",
+      "source": "RESUMEN_PROYECTO_A31.md",
+      "result": "radio HAL mismatch: Qualcomm donor over MTK target vendor"
+    },
+    {
+      "id": "hyperos4_mtk_radio",
+      "symptom": "SIM unavailable after setup",
+      "source": "RESUMEN_PROYECTO_A31.md",
+      "result": "MtkRILJ expects newer MTK radio HAL than Samsung vendor"
+    },
+    {
+      "id": "harmony43_radio",
+      "symptom": "SIM has no network",
+      "source": "RESUMEN_PROYECTO_A31.md",
+      "result": "Huawei radio HAL is missing/incompatible"
+    },
+    {
+      "id": "harmony14_bluetooth_sim",
+      "symptom": "Bluetooth pending; SIM not verified",
+      "source": "RESUMEN_PROYECTO_A31.md",
+      "result": "not a fully validated hardware port"
     }
   ]
 }
