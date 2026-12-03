@@ -176,7 +176,8 @@ def _metadata(lpdump, image, slot, timeout):
     if not isinstance(backing, dict):
         raise RuntimeError("LP metadata contains a malformed backing block-device entry")
     backing_name = backing.get("name")
-    if not isinstance(backing_name, str) or not SAFE_PARTITION.fullmatch(backing_name):
+    if (not isinstance(backing_name, str) or len(backing_name.encode("utf-8")) > 36
+            or not SAFE_PARTITION.fullmatch(backing_name)):
         raise RuntimeError(f"LP metadata contains an unsafe backing block-device name: {backing_name!r}")
     backing_size = backing.get("size")
     if isinstance(backing_size, bool):
@@ -220,11 +221,14 @@ def _metadata(lpdump, image, slot, timeout):
         if (not isinstance(name, str) or len(name.encode("utf-8")) > 36
                 or not SAFE_PARTITION.fullmatch(name)):
             raise RuntimeError(f"LP metadata contains an unsafe partition name: {name!r}")
-        # lpdump's protobuf JSON uses lowerCamelCase (isDynamic/groupName);
-        # accept snake_case too for fixture/older-wrapper interoperability.
-        is_dynamic = entry.get("isDynamic", entry.get("is_dynamic", True))
+        # AOSP's proto explicitly sets json_name to snake_case for these fields;
+        # accept camelCase only as a compatibility fallback for wrappers.
+        is_dynamic = entry.get("is_dynamic", entry.get("isDynamic"))
         if is_dynamic is not True:
             raise RuntimeError(f"LP metadata entry is not marked dynamic: {name}")
+        group_name = entry.get("group_name", entry.get("groupName"))
+        if not isinstance(group_name, str) or not SAFE_PARTITION.fullmatch(group_name):
+            raise RuntimeError(f"LP metadata has an invalid group name for {name}: {group_name!r}")
         if isinstance(size, bool):
             raise RuntimeError(f"LP metadata has an invalid size for {name}")
         try:
@@ -237,7 +241,7 @@ def _metadata(lpdump, image, slot, timeout):
             raise RuntimeError(f"LP metadata contains duplicate partition name: {name}")
         partitions[name] = {
             "name": name, "size_bytes": size,
-            "group_name": entry.get("groupName", entry.get("group_name")),
+            "group_name": group_name,
             "is_dynamic": is_dynamic,
         }
     return data, partitions, backing_device
