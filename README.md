@@ -349,4 +349,12 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 - Added a 59-entry historical patch knowledge base from the three supplied Claude records. It is advisory only; binary offsets require exact file SHA-256/build-id and all entries remain non-auto-applying. The database records the SM-A315G historical-source versus SM-A315F repository-target mismatch, conflicting system partition limits, and conflicting Android API-ceiling claims.
 - EROFS rebuild supports LZ4 and LZ4HC with configurable level 1–12 (default 12). Compatibility Stage 16 now reads the selected A31 target profile and models system_ext as merged beneath system.
 - Regression tests were added for payload extraction, metadata fidelity, target profiles, knowledge-base invariants, symlink safety, hard-link safety and compression selection. **Fresh CI confirmation is still pending for these latest commits.**
-- **Not claimed:** no payload containing separate system_ext has been fully merged; super.img LP extraction remains unsupported; no new GSI image has been built and booted on a physical SM-A315F. A successful static build is not a boot or hardware-compatibility result.
+- **Not claimed:** no payload containing separate system_ext has been fully merged; super.img extraction has a guarded single-backing-device adapter but has not yet been exercised against a real Samsung super.img in CI; no new GSI image has been built and booted on a physical SM-A315F. A successful static build is not a boot or hardware-compatibility result.
+
+
+## Dynamic super image extraction adapter (2026-12-03)
+
+- Added `tools/super_image_extract.py` for read-only LP metadata inspection and logical partition extraction using matching AOSP `lpdump`, `lpunpack` and (for sparse inputs) `simg2img` tools.
+- It accepts raw or Android-sparse `super.img`, selects the LP metadata slot explicitly, supports repeated exact-name partition selection or all partitions, applies byte and free-space limits, rejects unsafe metadata and multi-backing-device layouts, stages outputs privately, verifies output names/sizes and source immutability, and emits SHA-256 provenance.
+- Tests use controlled fake host-tool executables and canonical `lpdump --json` field names. Real A31 `super.img` extraction and multi-device LP support remain unverified/not supported; it does not merge `system_ext`, repack or flash.
+- AOSP CLI contracts were checked against upstream `lpdump.cc` and `lpunpack.cc`; the adapter intentionally refuses to substitute third-party host tools.
