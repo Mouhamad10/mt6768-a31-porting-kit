@@ -85,6 +85,27 @@ for part in parts:(out/(part+".img")).write_bytes((part+"-image").encode())
             disk = json.loads((output / "payload-report.json").read_text())
             self.assertEqual(report["source_sha256"], disk["source_sha256"])
 
+    def test_actual_combined_output_limit_is_enforced_after_extraction(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            source = root / "ota.zip"
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("payload.bin", b"CrAU")
+            fake = root / "payload-dumper-go"
+            fake.write_text("""#!/usr/bin/env python3
+import pathlib,sys
+args=sys.argv[1:]
+if "-l" in args:
+ print("system:512")
+ print("system_ext:512")
+ raise SystemExit(0)
+out=pathlib.Path(args[args.index("-o")+1]);out.mkdir(exist_ok=True)
+for part in args[args.index("-p")+1].split(","):(out/(part+".img")).write_bytes(b"x"*600000)
+""")
+            fake.chmod(0o755)
+            with self.assertRaises(ValueError):
+                extract(source, root / "out", str(fake), "auto", 1024 * 1024)
+
     def test_declared_output_limit_is_enforced_before_extraction(self):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
