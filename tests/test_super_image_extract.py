@@ -101,6 +101,14 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
             self.assertEqual(report_b["extracted_partitions"][0]["name"], "system_b")
             self.assertTrue((slot_b / "system_b.img").is_file())
 
+    def test_metadata_slot_three_is_forwarded_without_a_b_hardcoding(self):
+        dest = self.root / "slot-two"
+        report = self._extract(dest, slot=2, partitions=["system"])
+        self.assertEqual(report["metadata_slot"], 2)
+        calls = [json.loads(x) for x in (self.root / "calls.jsonl").read_text().splitlines()]
+        self.assertIn("--slot=2", calls[0])
+        self.assertIn("--slot=2", calls[1])
+
     def test_default_extracts_all_partitions(self):
         dest = self.root / "all"
         report = self._extract(dest)
