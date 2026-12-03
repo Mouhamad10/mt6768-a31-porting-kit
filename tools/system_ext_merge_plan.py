@@ -245,6 +245,7 @@ def build_plan(source_tree, target_system_tree, profile_data, model="SM-A315F"):
 
     source_vintf = _vintf_evidence(source_root, source_items, prefix + "/")
     target_vintf = _vintf_evidence(target_root, target_items)
+    source_file_contexts = _file_context_evidence(source_root)
     file_contexts = _file_context_evidence(target_root)
     source_selinux_xattrs = sum(
         1 for item in source_items.values()
@@ -281,6 +282,7 @@ def build_plan(source_tree, target_system_tree, profile_data, model="SM-A315F"):
             "action": "MANUAL_REPLACEMENT_REVIEW" if compat_symlink else "NONE",
         },
         "source_selinux_xattr_entries": source_selinux_xattrs,
+        "source_file_contexts": source_file_contexts,
         "target_file_contexts": file_contexts,
         "source_vintf_files": source_vintf,
         "target_vintf_files": target_vintf,
@@ -289,6 +291,7 @@ def build_plan(source_tree, target_system_tree, profile_data, model="SM-A315F"):
             "Review internal and external hard-link groups; external hardlinks block the plan.",
             "Validate every source symlink against the final A31 runtime path.",
             "Reconcile source SELinux xattrs with the target system/system_ext file_contexts and policy; this tool does not relabel.",
+            "Compare donor and target file_contexts rules; this planner only inventories candidate files and searches for system_ext mentions.",
             "Review VINTF manifests and compatibility matrices semantically; XML parsing alone is not a compatibility check.",
             "Review ELF dependencies, linker namespaces, init services and duplicate registrations.",
             "Re-run filesystem metadata and image integrity checks after any later manual merge.",
