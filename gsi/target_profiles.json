@@ -41,7 +41,20 @@
       "capacity_source": "Not recorded in docs/01-device-facts.md; obtain from exact target firmware LP metadata or device block mapping before marking an output flash-ready.",
       "required_runtime_evidence": [
         "lpdump output for target super metadata or blockdev --getsize64 for the system logical partition"
-      ]
+      ],
+      "system_ext_merge": {
+        "target_relative_prefix": "system_ext",
+        "placement_rule": "On devices without a separate system_ext partition, AOSP installs system_ext-specific modules under ./system_ext inside the system partition.",
+        "placement_source": "https://source.android.com/docs/core/architecture/partitions/shared-system-image",
+        "automatic_merge_allowed": false,
+        "required_checks": [
+          "path and symlink target audit",
+          "target plat/system_ext file_contexts compatibility",
+          "VINTF manifest and compatibility-matrix conflict review",
+          "ELF/linker namespace and init-service conflict review",
+          "metadata/xattr/SELinux label verification"
+        ]
+      }
     },
     "SM-A315G": {
       "status": "historical_patch_source_variant",
