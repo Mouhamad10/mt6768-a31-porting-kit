@@ -22,6 +22,10 @@ on:
           - lz4
           - lz4hc
         default: lz4hc
+      compression_level:
+        description: LZ4HC compression level (1-12; used only for lz4hc)
+        required: true
+        default: "12"
 jobs:
   staged-port:
     runs-on: ubuntu-24.04
@@ -76,7 +80,7 @@ jobs:
       - name: Stage 6 - rebuild EROFS (LZ4 or LZ4HC)
         run: |
           set -euo pipefail
-          python3 tools/erofs_rebuild.py work/tree work/system-erofs.img --compression '${{ inputs.compression }}'
+          python3 tools/erofs_rebuild.py work/tree work/system-erofs.img --compression '${{ inputs.compression }}' --compression-level '${{ inputs.compression_level }}'
       - name: Stage 7 - validation checks
         run: |
           set -euo pipefail
