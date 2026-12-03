@@ -22,10 +22,10 @@ class EngineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td)
             (root/"system_ext").mkdir(); (root/"product").mkdir(); (root/"vendor").mkdir()
-            target=root/"build.prop"; target.write_text("ro.build.id=test\\n")
+            target=root/"build.prop"; target.write_text("ro.build.id=test\n")
             others=[]
             for part in ("system_ext","product","vendor"):
-                p=root/part/"build.prop"; p.write_text("ro.sf.lcd_density=360\\n"); others.append(p)
+                p=root/part/"build.prop"; p.write_text("ro.sf.lcd_density=360\n"); others.append(p)
             before=[p.read_bytes() for p in others]
             self.run_engine(root,td,"440")
             self.assertIn("ro.sf.lcd_density=440",target.read_text())
@@ -34,10 +34,10 @@ class EngineTests(unittest.TestCase):
     def test_density_missing_system_build_prop_is_non_mutating(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); (root/"product").mkdir()
-            p=root/"product"/"build.prop"; p.write_text("ro.sf.lcd_density=360\\n")
+            p=root/"product"/"build.prop"; p.write_text("ro.sf.lcd_density=360\n")
             data=self.run_engine(root,td,"440")
             self.assertEqual("needs-review",data["stages"][0]["status"])
-            self.assertEqual("ro.sf.lcd_density=360\\n",p.read_text())
+            self.assertEqual("ro.sf.lcd_density=360\n",p.read_text())
 
     def test_existing_density_is_updated_not_duplicated(self):
         with tempfile.TemporaryDirectory() as td:
