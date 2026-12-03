@@ -514,6 +514,6 @@ jobs:
             echo "### Direct download"
             if [ -n "$GF" ]; then echo "- **GoFile:** $GF ($SZ)"; else echo "- GoFile upload failed; GitHub artifact remains available."; fi
             echo ""
-            printf 'SHA256: `%s`\n' "$SHA"
+            printf "SHA256: **%s**\n" "$SHA"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "GF=$GF"
