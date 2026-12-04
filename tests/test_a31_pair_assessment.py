@@ -37,6 +37,24 @@ class PairAssessmentTests(unittest.TestCase):
         self.assertEqual(report["automatic_mutations"],[])
         self.assertEqual(report["boot_compatibility"],"NOT_ASSESSED")
 
+    def test_matching_vndk_apex_presence_refines_sdk_vndk_review(self):
+        apex = self.system / "system/apex"
+        apex.mkdir(parents=True)
+        (apex / "com.android.vndk.v31.apex").write_bytes(b"test apex placeholder")
+        script=Path(__file__).resolve().parents[1]/"tools/a31_pair_assessment.py"
+        result=subprocess.run([sys.executable,str(script),
+            "--vendor-root",str(self.vendor),"--system-root",str(self.system),
+            "--target-model","SM-A315F","--kernel","4.14.186",
+            "--report",str(self.report)],capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        report=json.loads(self.report.read_text())
+        self.assertEqual(report["apex"]["vendor_vndk_apex_name"],"com.android.vndk.v31.apex")
+        self.assertTrue(report["apex"]["vendor_vndk_apex_present"])
+        candidate=next(x for x in report["review_candidates"] if x["id"]=="system_sdk_vs_vendor_vndk_gap")
+        self.assertEqual(candidate["severity"],"medium")
+        self.assertTrue(candidate["evidence"]["vndk_apex_present"])
+        self.assertIn("matching Vendor VNDK APEX is present",candidate["action"])
+
     def test_does_not_claim_mapping_missing_when_vendor_version_unknown(self):
         (self.vendor/"etc/selinux/plat_sepolicy_vers.txt").unlink()
         script=Path(__file__).resolve().parents[1]/"tools/a31_pair_assessment.py"
