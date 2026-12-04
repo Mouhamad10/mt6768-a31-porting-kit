@@ -624,49 +624,341 @@ The EXT4 Lumi release is treated as an A315G-fingerprint donor, not as a proven 
 The public A31 kernel source baseline `A315FXXS5DXB1` declares `POLICYDB_VERSION_MAX=31` and `POLICYDB_VERSION_XPERMS_IOCTL=30` in `security/selinux/include/security.h`. The One UI GSI's FCM `kernel-sepolicy-version` must therefore be no greater than 31 for this kernel baseline. The split-CIL compile audit is being run against the exact GSI/vendor pair; host compilation and target-kernel policy loadability are tracked separately.
 
 
-### 2026-12-04 — full forensic audit result (run 47335060130)
+## One UI 9.5 / Android 17 — current verified A31 port state (2026-12-04)
 
-- The audit job completed all acquisition and static-analysis steps: verified vendor/system artifacts were downloaded and extracted; system/vendor ELF inventories completed; cross-tree property-context audit completed with 2,209 rules, zero parse errors, zero exact conflicts, zero duplicate prefixes and zero conflicting prefix contexts; VINTF comparison completed with zero XML parse errors and 69 vendor-only entries.
-- The pair assessment identified target SM-A315F / kernel 4.14.186, System SDK 37, Vendor VNDK 31, and Vendor fingerprint `samsung/a31nsxx/a31:12/SP1A.210812.016/A315GXXU5DXJ1:user/release-keys`. The A315G fingerprint is a cross-variant blocker; the pair remains REVIEW_REQUIRED.
-- Split SELinux host compilation succeeded using the explicit fallback policy version 31 and produced a 2,068,981-byte policy. This is host compilation only, not target-kernel load proof. The scanner reported `TARGET_KERNEL_FEATURE_UNVERIFIED` because the policycap/permission declarations were present but active nlmsg allowx use was not established by the then-current scanner.
-- The forensic gate correctly returned `AUDIT_COMPLETE_WITH_COMPATIBILITY_BLOCKERS`: audit execution PASS, compatibility gate FAIL. The failure is intentional and must not be bypassed. The A315G vendor mismatch independently remains a blocker even after the unused-netlink-declaration classification is corrected.
-- The vendor bridge reported two fstab findings and one VINTF `default0` candidate, but made zero mutations. System and Vendor images were not modified by this audit.
-- No boot compatibility, flash readiness, target partition capacity, or physical-device boot success is established by this run.
-- Follow-up: apply the more precise unused `netlink_xperm` declaration classification from PR #15, rerun the same forensic audit, then obtain a Vendor artifact whose embedded fingerprints establish SM-A315F identity before attempting to clear the pairing blocker.
+This section supersedes older status snapshots where the same source image or vendor
+fingerprint was described less precisely. Target remains **SM-A315F / MT6768 /
+Kernel 4.14.186**. Historical A315G port results are references only.
+
+### Exact One UI 9.5 source identity
+
+| Field | Verified value |
+|---|---|
+| Pixeldrain source ID | `TsrGCVBL` |
+| Downloaded intake SHA-256 | `5597c5ee62415174ea223dcb6e7ff7cd050eec917e03bbb2637bce01e1d67031` |
+| Selected member | `system.img` |
+| Normalized EXT4 system SHA-256 | `1cd493bd43fedaa7932c7d9b6825e90b28752049c9040d1a494f3687c1661a39` |
+| One UI version | `ro.build.version.oneui=90500` (One UI 9.5) |
+| Android SDK / release | `37` / Android 17 |
+| Incremental | `S948BXXU6ZZKN` |
+| System fingerprint | `samsung/m3qxxx/qssi_64:17/CP4A.261205.008/S948BXXU6ZZKN:user/release-keys` |
+| Model | `SM-S948B` |
+| Security patch | `2026-11-05` |
+
+The namespaced `ro.system.build.fingerprint` and
+`ro.product.build.fingerprint` are present and agree. The unqualified
+`ro.build.fingerprint` key is absent. This is a Samsung SM-S948B/QSSI donor system,
+not an A31-built system.
+
+### Latest System image artifact
+
+System port run [#43 / 47363714599](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47363714599)
+completed successfully:
+
+- Output: EROFS `system.img`, LZ4HC level 12.
+- Size: 4,556,623,872 bytes.
+- SHA-256: `1bdf4799b525c9954b3c3872fe5b517d3657f69ec22e93c5ed1b9b440347adfe`.
+- `fsck.erofs`: PASS.
+- Metadata re-extraction comparison: 8,147 expected/actual entries; zero missing,
+  extra or changed entries; hard-link groups matched.
+- No physical boot test was performed.
+
+The output's own report says `capacity_verified=false` and the target profile keeps
+`system_partition_limit_bytes=null`. Historical notes contain two conflicting capacity
+candidates (5,988,556,800 and 5,995,782,144 bytes); neither is accepted as the exact
+SM-A315F LP limit. Do not mark the image flash-ready until the exact target `super`
+LP metadata or live logical block size is verified.
+
+### Exact System modifications — no unverified bulk edits
+
+Two guarded changes are present in the latest System output:
+
+1. `ro.sf.lcd_density=420` in `system/build.prop` only.
+2. Removed the duplicate System property-context entry for
+   `init.svc.vendor.wvkprov_server_hal` from
+   `system/system_ext/etc/selinux/system_ext_property_contexts`, preserving the
+   Vendor definition `u:object_r:vendor_wvkprov_prop:s0`. The repair is hash/path
+   guarded, backed up and post-validated; the cross-tree audit reports zero duplicate
+   prefixes and zero parse errors.
+
+The 20-stage compatibility engine is not 20 automatic repair stages. In the latest run:
+Stage 1 applied density; stages 2–4, 6–11, 13–14, 16–17 and 19–20 were
+`needs-review`; stages 5 and 15 were `audit`; stages 12 and 18 were
+`not-applicable`. The separate WVKPROV transaction is not counted as one of those
+20 stages. No HAL libraries, APEX payloads, VINTF manifests, init services, linker
+namespaces, file contexts, fstab entries, platform GIDs, or Vendor files were changed.
+
+### Vendor identity — still a hard compatibility blocker
+
+The EROFS asset is labelled A315F, but its internal Vendor/ODM-DLKM fingerprint is
+`A315GXXU5DXJ1`. The target is SM-A315F and the required matching vendor baseline is
+`A315FXXS5DXB1`. The current Vendor reference therefore remains **cross-variant**;
+do not flash it or use its binary offsets as A315F proof.
+
+- Vendor EROFS asset SHA-256:
+  `b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d`.
+- Vendor image size: 457,768,960 bytes.
+- The independent vendor bridge audit records zero Vendor mutations and restores/verifies
+  the original image hash.
+- Vendor SDK/VNDK evidence: System SDK 37 vs Vendor VNDK 31; this is a review gap,
+  not a stand-alone proof of boot failure.
+
+### SELinux: compiler success is separate from target-kernel support
+
+The target kernel source `SN-Abdullah-Al-Noman/SM-A315F`, ref
+`A315FXXS5DXB1`, confirms `POLICYDB_VERSION_MAX=31` and no
+`netlink_xperm` capability or non-ioctl xperm decision path. The audit uses the signed
+Ubuntu SELinux userspace `secilc/libsepol 3.11-1` pair so Android 17 CIL syntax is
+understood; Ubuntu 24.04's stock `secilc 3.5` rejects `nlmsg` syntax before a
+target-kernel conclusion can be made.
+
+Previous forensic run [#68 / 47335060130](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47335060130)
+was an **audit execution pass with compatibility blockers**, not a green compatibility
+result. It compiled a 2,068,981-byte policy at explicit fallback policy version 31;
+exact FCM kernel policy version was absent. Its first scanner found the
+`netlink_xperm` policycap but no active `allowx` rule, and therefore classified
+target feature use as unverified. The VINTF XML parse completed with zero parse errors;
+the 69 donor-only entries explain the comparator's non-zero finding exit code and are
+not XML parse failures. The cross-variant Vendor mismatch remained a blocker.
+
+PR #15 refines the scanner: it distinguishes a policycap or unused declaration from
+active `nlmsg` xperm rules, and keeps unclassified xperm references explicitly
+unverified. This is grounded in the previous A31 boot log, where the kernel logged
+unknown policy capability 9 but continued loading SELinux. A declaration-only
+capability is not automatically a runtime dependency; active `nlmsg` allowx rules
+remain incompatible with this 4.14 target. The new PR #15 forensic run is
+[run #80 / 47373662337](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47373662337);
+its final artifact/report must be checked before changing the SELinux status.
+
+### Cross-tree findings still awaiting targeted repair
+
+- System ELF inventory: 2,160 files / 494 SONAME groups.
+- Vendor ELF inventory: 1,299 files / 435 SONAME groups.
+- VINTF inventory: 648 System entries, 107 Vendor entries, 35 shared,
+  69 Vendor-only; zero XML parse errors. This is static inventory, not full
+  `checkvintf` or runtime service-registration proof.
+- 53 APEX packages; 15 compressed payloads still need manifest/signature/ELF
+  dependency and apexd activation analysis.
+- 50 BPF-related files/candidates remain for Kernel 4.14.186 compatibility analysis.
+- Three Vendor-prefixed platform.xml GIDs still need exact A315F group/AID resolution.
+- Logical `vendor` and `product` fstab entries must not be changed without exact
+  target LP metadata and boot-layout evidence.
+- `epoll_pwait2` syscall 441 was introduced in Linux 5.11; the target 4.14 kernel
+  lacks it. The three flagged One UI libc files have recorded SHA-256/build IDs in
+  the forensic notes; no historical ColorOS offset has been transplanted.
+- No kernel, boot, Vendor, modem, ODM-DLKM or firmware modification is part of this
+  System-only stage.
+
+### Required order from this state
+
+1. Finish PR #15 forensic SELinux audit and inspect its JSON evidence; keep
+   `PASS_ASSUMED_POLICY_VERSION` distinct from exact FCM validation.
+2. Analyze One UI `netbpfload`, BPF objects, `libservice-connectivity.so`,
+   `libnetd_updatable.so`, and libc syscall call paths using exact hashes,
+   ELF Build IDs, architecture and disassembly. Do not apply ColorOS offsets.
+3. Complete ELF `DT_NEEDED`/SONAME and linker namespace mapping before any library copy.
+4. Extract and verify compressed APEX payloads; resolve the three platform GIDs against
+   the exact A315F vendor.
+5. Obtain authentic `A315FXXS5DXB1` Vendor/firmware and compare modem, HAL,
+   vendor_dlkm, odm_dlkm, fstab, VINTF and SELinux. The current A315G-fingerprint
+   Lumi Vendor remains audit-only.
+6. Verify exact System LP capacity, then perform a controlled A31 mount/boot test and
+   collect fresh ramoops. No flash readiness or boot success is claimed now.
 
 
-### 2026-12-04 — authentic SM-A315F stock Vendor audit against One UI 9.5
+### A315F LP metadata recovery and System capacity blocker — 2026-12-04
 
-Workflow run [47390394110](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47390394110) completed successfully on PR #15's head. Unlike the earlier Lumi donor runs, this workflow downloaded the authentic SM-A315F stock Vendor artifact through the Samsung FUS acquisition path and verified its provenance before extraction. The audit is read-only.
+The exact Samsung FUS AP package was reprocessed in run [#14 / 47381622264](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47381622264).
+Its `super-extraction-report.json` proves the stock LP metadata copy 0 layout:
+`super=6,794,772,480` bytes; alignment `1,048,576`; group `main`
+maximum `6,790,578,176` bytes; allocated `6,200,852,480`; headroom
+`589,725,696` bytes. The group contains system `4,282,175,488`, vendor
+`793,567,232`, product `1,120,759,808`, and odm `4,349,952` bytes.
 
-**Forensic gate result:** `AUDIT_COMPLETE_WITH_ASSUMPTIONS`; audit execution PASS; compatibility gate PASS; pair assessment COMPLETE. This is a static compatibility-gate result with explicit assumptions, not a boot or flash-ready result.
+Run #60 System image is `4,556,623,872` bytes, so it exceeds the current System
+logical partition by `274,448,384` bytes. The 1 MiB-aligned resize candidate is
+`4,557,111,296` bytes, requiring `274,935,808` bytes of group growth and leaving
+`314,789,888` bytes under the stock `main` group maximum. This proves the candidate
+fits the **stock FUS group ceiling**, not that the current phone has the same LP metadata.
+No resize, super repack or flash was performed. Live-device `lpdump`, active
+`blockdev --getsize64`, metadata slot, group maximum and alignment remain mandatory.
+The current image remains blocked for the current partition and is not flash-ready.
 
-**SELinux**
-- Host split-CIL compilation: PASS; output policy 2,068,981 bytes.
-- Policy version 31 is an explicit fallback because the exact GSI FCM kernel-sepolicy-version file was not found; do not describe this as exact FCM validation.
-- Target kernel maximum: 31; target netlink_xperm compatibility: true for the scanned policy because no active `allowx` rule requiring `nlmsg` was found. The CIL still contains a policycap token and `nlmsg` tokens; declarations/tokens alone are not active runtime rules.
-- Unsupported policy features: none. The scanner's corrected classification is covered by PR #15 regression tests.
+Forensic run [#96 / 47380918592](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47380918592)
+completed static audit execution successfully against the exact A315F pair, then
+correctly failed the compatibility gate on the current-partition oversize. The
+group-aware capacity code in this branch now reports the aligned resize candidate
+and remaining group headroom separately; a candidate never sets `flash_ready=true`.
 
-**Exact target Vendor / GSI pair**
-- Target: SM-A315F; kernel baseline: 4.14.186.
-- Vendor fingerprint: `samsung/a31xx/a31:12/SP1A.210812.016/A315FXXS5DXB1:user/release-keys`; cross-variant mismatch: false.
-- System SDK 37; Vendor VNDK 31. This remains a high-priority ABI/linker investigation item; the version difference alone does not prove failure.
-- Vendor/System property bridge: readable, zero property read errors, zero mutations, zero conflicting keys.
-- VINTF comparison: complete, zero XML parse errors, 69 donor-only entries. These require service/manifest reconciliation, not blind copying.
 
-**System image and partition capacity**
-- Audited image size: 4,556,623,872 bytes.
-- Audited image SHA-256: `8d790297213d240a870713be435646f043c34bb63d0ddf415d98aa8d3efc5cf6`.
-- Samsung FUS LP metadata reports current logical system partition 4,282,175,488 bytes; image exceeds it by 274,448,384 bytes. Therefore the image does NOT fit the current system logical partition.
-- The stock `main` group has 589,725,696 bytes headroom. An aligned resize candidate is 4,557,111,296 bytes, growth 274,935,808 bytes, leaving 314,789,888 bytes group headroom.
-- This is only a stock-firmware metadata candidate. Live-device LP metadata, active block-device size, metadata slots and alignment have not been verified. The image is not flash-ready; no resize was performed.
+### Exact Samsung FUS source and next targeted System repairs
 
-**Still unproven**
-- Exact FCM policy version (version 31 was assumed).
-- SDK 37 / VNDK 31 runtime ELF and linker namespace compatibility.
-- Resolution of all 69 VINTF donor-only entries against actual service implementations.
-- Live LP metadata and safe system logical-partition resize.
-- EROFS mount/read behavior on the phone's running kernel.
-- Physical boot, HAL registration and hardware operation.
+The recovered source is pinned more tightly than the earlier Vendor release:
+- Model/region/build: `SM-A315F / ILP / A315FXXS5DXB1`.
+- Firmware version tuple: `A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1`.
+- SamLoader: pinned `2.2.0`; no IMEI or serial was used.
+- Firmware ZIP SHA-256: `b607f00476451603ed4d761788e2de86c9c4ea264e9e111170b4b049955d2591`.
+- AP package: `AP_A315FXXS5DXB1_CL25681560_QB76737892_REV00_user_low_ship_MULTI_CERT_meta_OS12.tar.md5`.
+- AP SHA-256: `d5df32f1a536e8cc6f525c4c2d74dab41ceee09216ae5a01012bd1e649305774`.
+- Extracted Vendor SHA-256: `c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6`.
+- FUS run #14 artifact includes the exact Vendor image, provenance JSON and full LP group report.
 
-The run's successful gate means the evidence passed the current static policy, not that deployment is authorized. Do not flash or resize until live LP metadata is captured and independently checked, then use a recovery-safe test path with a verified stock recovery/boot backup.
+The remaining System-side candidates are not being patched by filename guesswork. A new
+read-only tool, `tools/a31_targeted_compat_evidence.py`, is wired into the exact-pair
+forensic workflow. It collects only evidence for the known candidates:
+1. The three `vendor_*` GIDs declared by One UI `platform.xml`, checked against the
+   exact A315F Vendor group/passwd/config files.
+2. The `IComponentStore/default0` manifest, matching Vendor init service and actual
+   C2 service binary strings/build identity.
+3. System BPF object ELF machine/sections/hashes, `bpfloader` and `netbpfload`
+   presence, and all BPF-related init RC declarations.
+4. Undefined `epoll_pwait2` dynamic imports across native System/Vendor ELF files,
+   plus the actual runtime APEX libc and selected Tethering APEX binaries/libraries.
+5. The 15 compressed APEX archive members, payload sizes and manifest/public-key
+   presence.
+
+This tool is read-only. It does not disable services, delete GIDs, remove C2 instances,
+patch libc, strip BPF objects, unpack/re-sign APEX files or mutate Vendor. Those repairs
+will be considered only after the exact evidence identifies a real A31 incompatibility.
+
+
+### Compatibility-engine false-positive corrections and two remaining XML repair candidates
+
+The 20-stage engine was corrected using the actual run #60 findings:
+- Stage 6 now treats `ro.vndk.version` as Vendor-scope data and recognizes partition-scoped
+  `ro.product.*` / `ro.*.build.fingerprint` values instead of reporting absent legacy
+  unqualified keys as System defects.
+- Stage 8 resolves Android absolute paths against the extracted System tree and classifies
+  `/vendor`, `/odm`, `/apex`, `/data`, `/storage`, and DLKM targets as external mount
+  points. The 52 old “dangling” links were predominantly valid mount/APEX aliases, not
+  files to delete or recreate.
+- Stage 20 separates multi-root Samsung data files (ADP/ASKS/RPAB/protection-list family)
+  and empty placeholders from malformed standard XML documents. It no longer labels all
+  of them as the same XML parse failure.
+
+Two standard default-permission XML files remain genuine repair candidates in run #60:
+`default-permissions-com.samsung.petservice.xml` (malformed XML declaration) and
+`default-permissions-com.samsung.android.simagent.xml` (unclosed token). The targeted
+evidence tool now captures their exact raw text, SHA-256 and parser error. No automatic
+closing tags, permission grants or deletions are applied until the raw bytes are reviewed.
+
+
+The exact-pair forensic workflow now downloads FUS run #14's `a31-a315f-stock-vendor`
+artifact (not the earlier Vendor-only artifact) and validates its
+`super-extraction-report.json` before using it. `tools/system_capacity_audit.py`
+takes that report via `--lp-report`; the System partition size, `main` group maximum,
+group allocation and alignment are therefore read from the pinned AP's LP metadata at
+audit time. The profile copy remains an offline fallback, not the authoritative CI
+capacity source. A missing, malformed or non-PASS LP report fails closed.
+
+
+The forensic gate now distinguishes three separate states:
+- `fits_current_system_partition`: whether the image fits without resizing (currently false).
+- `compatibility_gate_passed`: may pass conditionally when the exact stock FUS LP group has enough space for the aligned resize candidate.
+- `flash_ready`: always false from a capacity-only audit. The report sets
+  `resize_required=true` and `deployment_status=REQUIRES_LP_RESIZE_AND_LIVE_METADATA_CONFIRMATION`
+  for this image. Live-device LP metadata, actual mapper size, resize execution and a
+  successful boot test are still required. A green conditional compatibility gate is
+  not a flash authorization.
+
+
+### Exact A315F stock-pair forensic rerun — run #140 / 47388650244 (2026-12-04)
+
+This run supersedes the earlier cross-variant Lumi-only Vendor audit for the
+SM-A315F pairing. It used the authentic Samsung FUS AP-derived Vendor for
+`A315FXXS5DXB1` and the One UI 9.5 / Android 17 System image from run
+`47378564396`. Both source images were checked by SHA-256 and inspected read-only;
+the workflow made **zero System/Vendor image mutations**.
+
+Pinned A315F Vendor evidence:
+- Firmware tuple: `A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1`.
+- Vendor image size: `793,567,232` bytes.
+- Vendor SHA-256: `c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6`.
+- Vendor fingerprint: `samsung/a31xx/a31:12/SP1A.210812.016/A315FXXS5DXB1:user/release-keys`.
+- LP metadata source: exact FUS AP, metadata slot 0, SHA-256
+  `5d041ddb7313b76b4efd7c80642ed6a188f4ab4e2ae2c4359c04128b0017a68f`.
+
+Run result:
+- Audit execution: `PASS`.
+- Static compatibility gate: `PASS` **conditionally**, with assumptions.
+- A31 pair identity: complete; System SDK 37 / Vendor VNDK 31; cross-variant mismatch false.
+- SELinux: host secilc 3.11 compile passed at policy version 31, but version 31 remains an explicit fallback, not exact FCM proof. The scanner found policycap/`nlmsg` token declarations but no active `allowx`-family rule; runtime dependency is therefore unproven, not proven absent.
+- Vendor/System property bridge: readable, zero read errors, zero mutations, zero conflicting property keys.
+- VINTF static XML: comparison complete, zero parse errors, 69 donor-only entries. This is not runtime HAL registration proof.
+
+#### Capacity is still a deployment blocker
+
+The image is `4,556,623,872` bytes; the stock FUS System logical partition is
+`4,282,175,488` bytes. It is therefore **274,448,384 bytes too large** for the
+current System partition. The stock `main` group has `589,725,696` bytes of
+headroom; a 1 MiB-aligned System resize candidate is `4,557,111,296` bytes,
+which would leave `314,789,888` bytes of group headroom. This is only a stock-FUS
+resize candidate. Live-device `lpdump`, metadata slot, active mapper size and
+group layout have not been verified; no resize was performed. `flash_ready=false`.
+
+#### New targeted evidence (read-only; not yet repaired)
+
+- `platform.xml` declares `vendor_flush_group` and `vendor_secdir`; both are
+  present in the exact Vendor `etc/group` and `etc/passwd`.
+- `vendor_dsms` is declared by the System permission
+  `com.samsung.android.dsms.permission.ACCESS_LOGS`, but no matching Vendor
+  group/passwd declaration was found. This is a concrete unresolved GID candidate;
+  do not invent a numeric GID or add a group until the Samsung A315F account mapping
+  and service ownership are verified.
+- Two default-permission XML files are genuinely malformed:
+  - `system/etc/default-permissions/default-permissions-com.samsung.android.simagent.xml`,
+    SHA-256 `6798c12f9d88aa308dffc2b196a39354ddcbc0570ee7a4c64974b2a7f1a3cfa3`;
+    parser reports an unclosed token at line 9. The captured raw file ends with
+    `</exceptions` (missing closing `>`).
+  - `system/etc/default-permissions/default-permissions-com.samsung.petservice.xml`,
+    SHA-256 `6cc1956eee6c4d39170e061010249d53babb5c3b9b5514f6ee0a4cffb69a6fa5`;
+    parser rejects the XML declaration at line 1 and the body contains leading
+    hyphen characters before the root/exception tags. The intended permission entries
+    must be preserved exactly if this file is normalized.
+- A VINTF manifest declares Codec2 `IComponentStore/default0`. The matching init
+  files and binaries were inventoried, but no candidate binary contains the literal
+  `default0` string. The evidence tool deliberately made no manifest/service change;
+  actual service instance registration still requires runtime proof.
+- 37 System BPF ELF objects were inventoried, including BTF/BTF.ext evidence.
+  This confirms object presence/format only; it does not establish that the A31
+  4.14.186 verifier can load them.
+- 4,298 native ELF files were scanned for undefined dynamic imports of
+  `epoll_pwait2`; none were found. The symbol is exported by System libc and the
+  runtime libc payload was extracted for read-only analysis. This does not rule out
+  raw syscall use or prove all execution paths are safe on 4.14.186.
+- The APEX payload inspection was read-only. No APEX was replaced, re-signed or
+  activated.
+
+The run artifact is
+`a31-a315f-stock-vendor-audit-oneui95-a315f-stock` (42 files; includes exact
+source hashes, LP report, pair assessment, VINTF, property bridge, SELinux,
+capacity and targeted evidence JSON).
+
+#### Next repair sequence
+
+1. Normalize the two malformed default-permission XML files using exact input-hash
+   guards, preserve every existing permission node, and validate XML plus a semantic
+   before/after permission-set diff. Do not add permissions.
+2. Resolve `vendor_dsms` against authentic A315F account/service ownership; only
+   add a group if the original numeric ID and required service ownership are proven.
+3. Determine whether `default0` is actually registered at runtime before editing the
+   VINTF manifest or init services.
+4. Continue BPF compatibility analysis against the exact 4.14.186 kernel; no BPF
+   object stripping or kernel changes are authorized in this System/Vendor phase.
+5. Obtain live LP metadata before any resize. The current System image remains
+   non-flash-ready and has not been boot-tested.
+
+
+### Latest exact-pair rerun — run #141 / 47390394110 (2026-12-04)
+
+The corrected scanner and authentic Samsung FUS A315F Vendor workflow completed with `AUDIT_COMPLETE_WITH_ASSUMPTIONS`: audit execution PASS, compatibility gate PASS, pair assessment COMPLETE.
+
+- Vendor fingerprint: `samsung/a31xx/a31:12/SP1A.210812.016/A315FXXS5DXB1:user/release-keys`; cross-variant mismatch false.
+- SELinux host compile PASS; 2,068,981-byte policy; policy version 31 is an explicit fallback because exact FCM version is absent. Corrected scanner: target-kernel feature compatible true, zero unsupported features, no active nlmsg allowx-family rule detected.
+- SDK 37 / VNDK 31 remains an ABI/linker investigation item.
+- Property bridge: zero read errors, zero mutations, zero conflicting keys. VINTF: complete, zero XML parse errors, 69 donor-only entries.
+- System image: 4,556,623,872 bytes; SHA-256 `8d790297213d240a870713be435646f043c34bb63d0ddf415d98aa8d3efc5cf6`.
+- Current System partition: 4,282,175,488 bytes; oversize 274,448,384 bytes. Stock main group headroom 589,725,696 bytes; aligned resize candidate 4,557,111,296 bytes, leaving 314,789,888 bytes.
+- Live-device LP metadata, active mapper size and metadata slots remain unverified. No resize occurred; `flash_ready=false`; physical boot NOT_ASSESSED.
+
+Run artifact: [a31-a315f-stock-vendor-audit-oneui95-a315f-stock](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47390394110).
