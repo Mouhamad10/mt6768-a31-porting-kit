@@ -108,7 +108,7 @@ class SepolicyCompileAuditTests(unittest.TestCase):
 
     def test_scan_cil_features_detects_nlmsg_permissionx(self):
         path=self.system/"system/etc/selinux/plat_sepolicy.cil"
-        path.write_text("\n(permissionx route_messages (nlmsg netlink_route_socket (0x12)))\n")
+        path.write_text("\n(permissionx route_messages (nlmsg netlink_route_socket (0x12)))\n(allowx domain_a domain_b route_messages)\n")
         _,_,_,files,_,_=audit.build_inputs(self.system,self.vendor)
         features=audit.scan_cil_features(files)
         self.assertTrue(features["nlmsg_xperm"])
