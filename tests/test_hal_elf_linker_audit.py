@@ -108,6 +108,22 @@ class HalElfLinkerAuditTests(unittest.TestCase):
         report = mod.build_report(self.tree("system"), vendor, [])
         self.assertEqual("ELF_inventory_match", report["init_services"][0]["binary_status"])
 
+
+    def test_namespaced_vintf_manifest_is_parsed(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root/"etc/vintf").mkdir(parents=True)
+            (root/"etc/vintf/manifest.xml").write_text(
+                '<manifest xmlns="urn:android"><hal format="aidl">'
+                '<name>android.hardware.foo</name><transport>inet</transport>'
+                '<version>1</version><interface><name>IFoo</name>'
+                '<instance>default</instance></interface></hal></manifest>')
+            errors = []
+            rows = mod.parse_vintf(root, "vendor", errors)
+            self.assertEqual("android.hardware.foo", rows[0]["name"])
+            self.assertEqual("default", rows[0]["interfaces"][0]["instances"][0])
+            self.assertEqual([], errors)
+
     def test_malformed_vintf_is_reported_not_crashed(self):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
