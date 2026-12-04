@@ -35,7 +35,7 @@ def parse_file(path, root, source="primary"):
         exact_positions = [i for i, token in enumerate(tail) if token == "exact"]
         prefix_positions = [i for i, token in enumerate(tail) if token == "prefix"]
         if exact_positions and prefix_positions:
-            rows.append({"file": path.relative_to(root).as_posix(),
+            rows.append({"source": source, "file": path.relative_to(root).as_posix(),
                          "line": number, "raw": raw,
                          "parse_error": "both exact and prefix match modes specified"})
             continue
@@ -50,7 +50,7 @@ def parse_file(path, root, source="primary"):
         )
         extra = tail[:mode_pos] + tail[mode_pos + 1:] if mode_pos is not None else tail
         rows.append({
-            "file": path.relative_to(root).as_posix(), "line": number,
+            "source": source, "file": path.relative_to(root).as_posix(), "line": number,
             "key": key, "mode": mode, "context": context, "extra": extra,
         })
     return rows
