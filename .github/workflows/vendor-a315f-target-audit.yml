@@ -28,7 +28,7 @@ on:
       system_image_run_id:
         description: "GitHub Actions run ID that produced the verified a31-system-image artifact"
         required: true
-        default: "47299303600"
+        default: "47363714599"
       label:
         description: "Artifact label"
         required: true
@@ -89,7 +89,7 @@ jobs:
           name: a31-system-image
           path: work/system-image-artifact
           repository: Mouhamad10/mt6768-a31-porting-kit
-          run-id: ${{ inputs.system_image_run_id || '47299303600' }}
+          run-id: ${{ inputs.system_image_run_id || '47363714599' }}
           github-token: ${{ github.token }}
       - name: Download system build forensic reports
         uses: actions/download-artifact@v4
@@ -97,7 +97,7 @@ jobs:
           name: a31-filesystem-verification
           path: work/system-build-report
           repository: Mouhamad10/mt6768-a31-porting-kit
-          run-id: ${{ inputs.system_image_run_id || '47299303600' }}
+          run-id: ${{ inputs.system_image_run_id || '47363714599' }}
           github-token: ${{ github.token }}
       - name: Verify and extract final EROFS system image
         run: |
@@ -106,7 +106,7 @@ jobs:
           cp work/system-image-artifact/system.img work/system.img
           test -s work/system.img
           sha256sum work/system.img | tee work/system-image.sha256
-          echo "${{ inputs.system_image_run_id || '47299303600' }}" > work/system-image-run-id.txt
+          echo "${{ inputs.system_image_run_id || '47363714599' }}" > work/system-image-run-id.txt
           test -s work/system-build-report/erofs-rebuild-report.json
           sudo fsck.erofs --extract=work/system-root work/system.img
           test -d work/system-root/system/etc/selinux
