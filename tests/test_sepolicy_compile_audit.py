@@ -124,9 +124,9 @@ class SepolicyCompileAuditTests(unittest.TestCase):
         fake=self.fake_secilc()
         result=self.run_cli(fake,"--target-kernel-policy-max","31",
                             "--target-kernel-nlmsg-xperm","unsupported")
-        self.assertEqual(result.returncode,0,result.stderr+result.stdout)
+        self.assertEqual(result.returncode,2,result.stderr+result.stdout)
         report=json.loads(self.report.read_text())
-        self.assertEqual(report["status"],"PASS")
+        self.assertEqual(report["status"],"TARGET_KERNEL_FEATURE_UNVERIFIED")
         self.assertIsNone(report["target_kernel_feature_compatible"])
         self.assertEqual(report["unsupported_policy_features"],[])
 
