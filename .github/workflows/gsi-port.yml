@@ -854,6 +854,8 @@ jobs:
             work/property-context-transaction.json
             work/property-context-backups/**
             work/vendor-target-source.sha256
+            work/vendor-provenance.json
+            work/vendor-filesystem.txt
             work/vendor-pair-preflight.json
             work/vendor-tree-audit.json
             work/vendor-tree-audit.txt
