@@ -222,4 +222,54 @@ class EngineTests(unittest.TestCase):
         self.assertNotIn('echo "SRC=image" > src.txt',text)
         self.assertIn('No extracted source tree to repack',text)
 
+
+    def test_android_mount_symlinks_are_not_false_dangling(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td)
+            (root/"system"/"bin").mkdir(parents=True)
+            (root/"system"/"bin"/"init").write_text("init")
+            (root/"system"/"lib64").mkdir(parents=True)
+            (root/"init").symlink_to("/system/bin/init")
+            (root/"sdcard").symlink_to("/storage/self/primary")
+            (root/"system"/"lib64"/"libc.so").symlink_to("/apex/com.android.runtime/lib64/bionic/libc.so")
+            data=self.run_engine(root,td)
+            stage={x["stage"]:x for x in data["stages"]}["8-filesystem-metadata"]
+            self.assertEqual("audit",stage["status"])
+            self.assertEqual([],stage["details"]["dangling_symlinks"])
+            self.assertEqual(2,len(stage["details"]["external_mount_symlinks"]))
+
+    def test_partition_scoped_identity_does_not_trigger_missing_property_warning(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); (root/"system").mkdir()
+            (root/"system"/"build.prop").write_text(
+                "ro.build.version.sdk=37\\n"
+                "ro.build.version.release=17\\n"
+                "ro.build.version.security_patch=2026-11-05\\n"
+                "ro.product.system.device=m3qxxx\\n"
+                "ro.product.system.model=SM-S948B\\n"
+                "ro.system.build.fingerprint=samsung/m3qxxx/qssi_64:17/BUILD:user/release-keys\\n"
+            )
+            data=self.run_engine(root,td)
+            stage={x["stage"]:x for x in data["stages"]}["6-property-consistency"]
+            self.assertEqual("audit",stage["status"])
+            self.assertEqual([],stage["details"]["missing_global_properties"])
+            self.assertIn("ro.product.device",stage["details"]["namespaced_only_properties"])
+            self.assertIn("ro.vndk.version",stage["details"]["vendor_scope_expected_not_present_in_system_image"])
+
+    def test_samsung_multi_root_xml_is_separated_from_real_xml_errors(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); etc=root/"system"/"etc"; (etc/"default-permissions").mkdir(parents=True)
+            (etc/"valid.xml").write_text("<root><item/></root>")
+            (etc/"ADP.xml").write_text("<record/>\\n<record/>")
+            (etc/"PAICheck.xml").write_text("")
+            (etc/"default-permissions"/"default-permissions-com.samsung.android.simagent.xml").write_text(
+                "<permissions>\\n<exception package=\\"com.samsung.android.simagent\\">\\n"
+            )
+            data=self.run_engine(root,td)
+            stage={x["stage"]:x for x in data["stages"]}["20-xml-wellformedness"]
+            self.assertEqual("needs-review",stage["status"])
+            self.assertEqual(1,stage["details"]["invalid_count"])
+            self.assertEqual(1,stage["details"]["multi_root_or_fragment_count"])
+            self.assertEqual(1,stage["details"]["empty_placeholder_count")
+
 if __name__=="__main__": unittest.main()
