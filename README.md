@@ -67,14 +67,14 @@ signatures and tells you which fault fired and where its fix is documented. See
 
 ## Activity log
 
-### 2026-12-04 — EROFS-only output and fatal boot-signature coverage
+### 2026-12-04 — EROFS-only output, fatal boot signatures and bounded evidence consistency
 
 1. Restricted the main GSI workflow to produce exactly `system.img` as EROFS. The previous ext4 output path and output-format selector were removed; ext4 remains a supported *source* filesystem for extraction and editing. LZ4/LZ4HC selection and levels 1–12 remain available.
 2. Extended the read-only property-context audit to report duplicate prefix keys separately from duplicate exact keys, including conflicting prefix contexts across partition files. Added regression coverage for the duplicate `init.svc.vendor.wvkprov_server_hal` case.
 3. Added two independent fatal boot signatures: SELinux policy v29 rejecting ioctl extended-permission rules, and the duplicate wvkprov property-context prefix that prevents property-area initialization. Added focused signature-database tests.
-4. No policy rule, HAL, vendor image, or device partition is automatically modified by these diagnostics.
+4. Fixed a bounded-event accounting defect in `tools/boot_evidence.py`: when `--max-events` truncated the event list, the cluster summary previously still described the untruncated set. The extractor now stops storing after the configured cap, marks truncation only when an additional match exists, and builds clusters from exactly the retained events. Added tests for truncation, exact-cap behavior, PID normalization and invalid limits.\n5. No policy rule, HAL, vendor image, or device partition is automatically modified by these diagnostics.
 
-**Verified CI:** [A31 GSI Port Engine validation run #783](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47279876351) — PASS, including all 209 unit tests, actionlint, pinned payload-dumper-go verification, real 7z exact-member extraction, synthetic AOSP sparse-super extraction for both metadata slots, EROFS LZ4/LZ4HC build/extract checks, filesystem inspection and analyzer smoke tests. [Boot signature database tests run #1](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47279876359) — PASS. [ELF audit comparison run #786](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47279876361) — PASS. No physical SM-A315F boot test is claimed.
+**Verified CI at the latest code-tested commit `c038d64f3095dd9dcb2d36b63fd64a813251e535`:** [A31 GSI Port Engine validation run #792](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47280324592) — PASS, including all 212 unit tests, actionlint, pinned payload-dumper-go verification, real 7z exact-member extraction, synthetic AOSP sparse-super extraction for both metadata slots, EROFS LZ4/LZ4HC build/extract checks, filesystem inspection and analyzer smoke tests. [Boot evidence extractor tests run #5](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47280324583) — PASS. [ELF audit comparison run #795](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47280324604) — PASS. No physical SM-A315F boot test is claimed.
 
 Dated entries for runs done *on the repo owner's behalf, using their vendor/GSI and their
 authorization* - not every commit, just end-to-end tool runs worth a record of what was tested
