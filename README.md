@@ -600,3 +600,6 @@ Both compression modes remain supported; the GSI workflow defaults to LZ4HC leve
 - Compressed APEX containers are transactionally flattened to their embedded signed original_apex payloads before EROFS rebuild; see docs/apex-compatibility-repair.md. Original containers are backed up and SHA-256 checked.
 - Framework DEX audit recognizes the DEX 041 extended 0x78-byte header instead of incorrectly rejecting it as a non-standard 0x70-byte header.
 - These are System-tree changes. No unverified binary offsets are transplanted from the SM-A315G ColorOS donor, and no Vendor/kernel files are modified by this stage.
+
+
+- Exact target vendor provenance and required extraction inventory: [docs/a315f-vendor-provenance.md](docs/a315f-vendor-provenance.md). The current Lumi image is A315G-only comparison evidence; the exact A315FXXS5DXB1 vendor has not yet been imported.
