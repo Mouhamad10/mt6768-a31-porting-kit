@@ -962,3 +962,21 @@ The corrected scanner and authentic Samsung FUS A315F Vendor workflow completed 
 - Live-device LP metadata, active mapper size and metadata slots remain unverified. No resize occurred; `flash_ready=false`; physical boot NOT_ASSESSED.
 
 Run artifact: [a31-a315f-stock-vendor-audit-oneui95-a315f-stock](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47390394110).
+
+
+### Exact-hash default-permissions XML repair — 2026-12-04
+
+The exact-pair targeted audit exposed two malformed One UI 9.5 files. A guarded repair tool is now integrated into the image-build pipeline after the WVKPROV property-context repair and before the read-only audits:
+
+- `tools/default_permissions_xml_repair.py`
+- `tests/test_default_permissions_xml_repair.py`
+
+Only the two exact source SHA-256 values recorded in the forensic report are eligible:
+- `default-permissions-com.samsung.android.simagent.xml`: append the missing final `>` to `</exceptions`.
+- `default-permissions-com.samsung.petservice.xml`: remove the two stray leading hyphens before `<exceptions>` and `<exception>`, and normalize invalid XML declaration value `standalone="true"` to the XML-defined `standalone="yes"`.
+
+The script defaults to dry-run, requires explicit `--apply` and a backup directory for mutation, verifies the exact input hash and exact edit counts, parses the result, and compares permission nodes and exception package names before/after. Writes are atomic and preserve file metadata/xattrs; failures roll back from the original bytes. A hash mismatch is review-only and is never patched.
+
+The GSI build workflow now uses the authentic Samsung FUS SM-A315F Vendor artifact rather than the older A315G-fingerprint Lumi donor for cross-tree property-context checks. The default FUS artifact run ID is `47381622264`; because GitHub Actions artifacts expire, the manual `vendor_fus_run_id` input must be refreshed when a new verified FUS extraction is produced. The exact provenance, firmware tuple, Vendor SHA-256 and LP metadata are verified before the Vendor tree is used.
+
+The new image build is currently running; do not treat the XML fixes as present in a rebuilt image until that run's repair report, filesystem verification and output SHA-256 are reviewed.
