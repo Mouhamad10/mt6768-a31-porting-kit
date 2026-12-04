@@ -185,7 +185,15 @@ class ForensicAuditGateTests(unittest.TestCase):
             "system_partition_resize_candidate_status": "STOCK_GROUP_HEADROOM_SUFFICIENT_LIVE_DEVICE_CONFIRMATION_REQUIRED",
         })
         report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
-        self.assertFalse(report["ci_gate_passed"])
+        self.assertTrue(report["compatibility_gate_passed"])
+        self.assertTrue(report["ci_gate_passed"])
+        self.assertTrue(report["system_capacity"]["capacity_gate_passed"])
+        self.assertTrue(report["system_capacity"]["resize_required"])
+        self.assertFalse(report["system_capacity"]["flash_ready"])
+        self.assertEqual(
+            "REQUIRES_LP_RESIZE_AND_LIVE_METADATA_CONFIRMATION",
+            report["system_capacity"]["deployment_status"],
+        )
         self.assertTrue(report["system_capacity"]["resize_candidate_fits_stock_group"])
         self.assertTrue(any("not flash permission" in x for x in report["warnings"]))
 
