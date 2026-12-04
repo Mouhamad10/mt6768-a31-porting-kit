@@ -75,6 +75,14 @@ class PropertyContextRepairTests(unittest.TestCase):
         self.assertIn("init.svc.vendor.wvkprov_server_hal",
                       (self.system/"system/system_ext/etc/selinux/system_ext_property_contexts").read_text())
 
+    def test_missing_service_binary_does_not_block_context_repair(self):
+        (self.vendor/"bin/vendor.samsung.hardware.security.widevine.keyprov@1.0-service").unlink()
+        result=self.run_repair(apply=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        report=json.loads(self.report.read_text())
+        self.assertEqual(report["status"],"PATCHED")
+        self.assertTrue(report["vendor_service_evidence"]["service_binary_missing"])
+
     def test_no_conflict_is_noop(self):
         (self.system/"system/system_ext/etc/selinux/system_ext_property_contexts").write_text("init.svc.other u:object_r:other_prop:s0 prefix\n")
         result=self.run_repair(apply=True)
