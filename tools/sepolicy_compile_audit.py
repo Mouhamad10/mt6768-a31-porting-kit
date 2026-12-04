@@ -268,6 +268,9 @@ def main():
                 elif report["target_kernel_feature_compatible"] is False:
                     report["status"]="TARGET_KERNEL_FEATURE_INCOMPATIBLE"
                     report["reason"]="Active CIL nlmsg extended-permission rules require netlink_xperm, which the exact target kernel does not implement."
+                elif report["target_kernel_feature_compatible"] is None:
+                    report["status"]="TARGET_KERNEL_FEATURE_UNVERIFIED"
+                    report["reason"]="The CIL declares netlink_xperm/nlmsg policy features, but active nlmsg allowx references were not proven; target-kernel compatibility remains unverified."
                 elif assumed:
                     report["status"]="PASS_ASSUMED_POLICY_VERSION"
                     report["reason"]="CIL compiled at explicit target-kernel fallback version; exact FCM version is absent."
