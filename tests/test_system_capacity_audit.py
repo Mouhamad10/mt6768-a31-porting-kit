@@ -87,6 +87,44 @@ class SystemCapacityAuditTests(unittest.TestCase):
         self.assertEqual(result["system_partition_resize_candidate_status"], "INSUFFICIENT_STOCK_GROUP_HEADROOM")
         self.assertFalse(result["flash_ready"])
 
+    def test_exact_fus_lp_report_overrides_static_profile_values(self):
+        with self.image.open("r+b") as stream:
+            stream.truncate(4556623872)
+        profile = self.profile(limit=999)
+        lp_report = {
+            "status": "PASS",
+            "metadata_slot": 0,
+            "input": {"sha256": "5d041ddb7313b76b4efd7c80642ed6a188f4ab4e2ae2c4359c04128b0017a68f"},
+            "available_partitions": [
+                {"name": "system", "group_name": "main", "size_bytes": 4282175488},
+            ],
+            "capacity_analysis": {
+                "groups": [
+                    {"name": "main", "maximum_size_bytes": 6790578176,
+                     "allocated_partition_bytes": 6200852480,
+                     "remaining_within_group_bytes": 589725696},
+                ],
+                "total_allocated_partition_bytes": 6200852480,
+                "unallocated_backing_bytes_upper_bound": 593920000,
+                "resize_permission_established": False,
+            },
+            "backing_block_device": {"size_bytes": 6794772480, "alignment_bytes": "1048576"},
+        }
+        with patch.object(audit, "sha256_file", return_value="0" * 64):
+            result = audit.assess(self.image, profile, lp_report=lp_report)
+        self.assertEqual(4282175488, result["system_partition_limit_bytes"])
+        self.assertEqual(6790578176, result["system_partition_group_maximum_size_bytes"])
+        self.assertEqual(589725696, result["system_partition_group_headroom_bytes"])
+        self.assertEqual(4557111296, result["system_partition_resize_candidate_bytes"])
+        self.assertEqual(314789888, result["system_partition_group_headroom_after_resize_bytes"])
+        self.assertEqual("5d041ddb7313b76b4efd7c80642ed6a188f4ab4e2ae2c4359c04128b0017a68f", result["lp_super_image_sha256"])
+        self.assertFalse(result["stock_lp_resize_permission_established"])
+        self.assertFalse(result["flash_ready"])
+
+    def test_invalid_lp_report_is_rejected_instead_of_falling_back(self):
+        with self.assertRaises(ValueError):
+            audit.assess(self.image, self.profile(), lp_report={"status": "FAIL"})
+
     def test_unverified_capacity_fails_closed(self):
         result = audit.assess(self.image, self.profile(limit=1200, verified=False))
         self.assertEqual(result["status"], "CAPACITY_UNVERIFIED")
