@@ -49,6 +49,16 @@ class TargetedCompatEvidenceTests(unittest.TestCase):
         self.assertIn("service vendor.c2", result["init_rc_files"][0]["text"])
         self.assertTrue(result["candidate_service_binaries"][0]["contains_default0_string"])
 
+    def test_malformed_default_permissions_xml_is_captured_with_hash_and_raw_text(self):
+        path = self.system / "system/etc/default-permissions/default-permissions-com.example.xml"
+        path.parent.mkdir(parents=True)
+        raw = "<permissions>\\n<exception package=\"com.example\">\\n"
+        path.write_text(raw)
+        result = evidence.malformed_default_permissions_evidence(self.system)
+        self.assertEqual(1, result["malformed_file_count"])
+        self.assertEqual(raw, result["files"][0]["raw_text"])
+        self.assertEqual(evidence.sha256(path), result["files"][0]["sha256"])
+
     def test_bpf_loader_and_objects_are_reported_without_claiming_kernel_support(self):
         bpf_dir = self.system / "system/etc/bpf"
         bpf_dir.mkdir(parents=True)
