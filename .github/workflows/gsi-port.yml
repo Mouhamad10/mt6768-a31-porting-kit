@@ -11,7 +11,7 @@ name: Port GSI for A31 (SM-A315F)
 
 on:
   push:
-    branches: [main]
+    branches: [main, vendor-lumi-gsi-bridge]
     paths: [.github/workflows/gsi-port.yml]
   workflow_dispatch:
     inputs:
@@ -79,7 +79,7 @@ jobs:
 
       - name: Validate workflow inputs
         env:
-          GSI_URL: ${{ github.event.inputs.gsi_url }}
+          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}
           DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
           COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
           COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
@@ -147,9 +147,36 @@ jobs:
           test -n "$PAYLOAD_BIN" || { echo "::error::payload-dumper-go archive did not contain the expected binary"; exit 1; }
           sudo install -m 0755 "$PAYLOAD_BIN" /usr/local/bin/payload-dumper-go
 
+      - name: Download and extract exact SM-A315F Lumi vendor policy reference
+        run: |
+          set -euo pipefail
+          mkdir -p work/vendor-root work/vendor-source
+          curl -fLsS --retry 6 --retry-all-errors --retry-delay 5 \
+            https://api.github.com/repos/Mouhamad10/oneos-a31/releases/tags/vendor-lumi-erofs-v1 \
+            -o work/vendor-source/release.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          release=json.loads(Path("work/vendor-source/release.json").read_text())
+          assert release.get("tag_name")=="vendor-lumi-erofs-v1"
+          assets=[x for x in release.get("assets",[]) if x.get("name")=="vendor_a31_mlxmm_erofs.img"]
+          assert len(assets)==1
+          asset=assets[0]
+          assert asset.get("digest")=="sha256:b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d"
+          assert asset.get("size")==457768960
+          PY
+          curl -fL --retry 6 --retry-all-errors --retry-delay 5 \
+            https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-erofs-v1/vendor_a31_mlxmm_erofs.img \
+            -o work/vendor-source/vendor-a315f.erofs.img
+          echo "b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d  work/vendor-source/vendor-a315f.erofs.img" | sha256sum -c -
+          mkdir -p work/vendor-root
+          fsck.erofs --extract=work/vendor-root work/vendor-source/vendor-a315f.erofs.img
+          test -s work/vendor-root/etc/selinux/vendor_property_contexts
+          sha256sum work/vendor-source/vendor-a315f.erofs.img > work/vendor-target-source.sha256
+
       - name: Download GSI (GoFile resolver or direct URL)
         env:
-          GSI_URL: ${{ github.event.inputs.gsi_url }}
+          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}
         run: |
           set -e
           mkdir -p work && cd work
@@ -427,15 +454,59 @@ jobs:
             echo '{"stages":[{"stage":"all","status":"skipped","reason":"image passthrough or mount unavailable"}]}' > dist-compat-report.json
           fi
 
-      - name: Run read-only boot-critical system audits
+      - name: Apply exact, hash-gated A31 wvkprov property-context repair
         if: steps.normalize.outputs.processable == 'true'
         run: |
           set -euo pipefail
           cd work
-          # These audits only read the extracted system tree; they do not alter policy or files.
-          sudo python3 ../kit/gsi/property_contexts_audit.py sysroot --output property-context-audit.json
-          sudo python3 ../kit/tools/system_tree_audit.py sysroot --report system-tree-audit.json --props-report system-tree-audit.txt
-          sudo chown "$USER":"$USER" property-context-audit.json system-tree-audit.json system-tree-audit.txt
+          sudo python3 ../kit/tools/property_context_collision_repair.py \
+            --system-root sysroot --vendor-root vendor-root \
+            --report property-context-repair.json \
+            --transaction-report property-context-transaction.json \
+            --backup-dir property-context-backups --apply
+          sudo chown "$USER":"$USER" property-context-repair.json
+          if [ -f property-context-transaction.json ]; then
+            sudo chown "$USER":"$USER" property-context-transaction.json
+          fi
+          if [ -d property-context-backups ]; then
+            sudo chown -R "$USER":"$USER" property-context-backups
+          fi
+
+      - name: Run read-only boot-critical system and vendor audits
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          sudo python3 ../kit/gsi/property_contexts_audit.py sysroot \
+            --compare-tree vendor-root --output property-context-audit.json
+          sudo python3 ../kit/tools/system_tree_audit.py sysroot \
+            --report system-tree-audit.json --props-report system-tree-audit.txt
+          sudo python3 ../kit/tools/system_tree_audit.py vendor-root \
+            --report vendor-tree-audit.json --props-report vendor-tree-audit.txt
+          sudo python3 ../kit/tools/a31_pair_assessment.py \
+            --system-root sysroot --vendor-root vendor-root \
+            --target-model SM-A315F --kernel 4.14.186 \
+            --report a31-pair-assessment.json
+          set +e
+          sudo python3 ../kit/tools/vintf_compare.py sysroot vendor-root \
+            --output vintf-static-comparison.json > vintf-audit.log 2>&1
+          echo "$?" > vintf-audit.exit-code
+          set -e
+          python3 - <<'PY'
+          import json
+          report=json.load(open("property-context-audit.json"))
+          key="init.svc.vendor.wvkprov_server_hal"
+          if key in report["duplicate_prefix_keys"] or key in report["conflicting_prefix_contexts"]:
+              raise SystemExit("targeted wvkprov property-context collision remains after repair")
+          repair=json.load(open("property-context-repair.json"))
+          if repair["status"] not in ("PATCHED","NO_CONFLICT"):
+              raise SystemExit("property-context repair did not reach a validated state: "+repair["status"])
+          print("wvkprov property-context postcondition: PASS; repair status:",repair["status"])
+          PY
+          sudo chown "$USER":"$USER" property-context-audit.json system-tree-audit.json system-tree-audit.txt \
+            vendor-tree-audit.json vendor-tree-audit.txt a31-pair-assessment.json \
+            vintf-static-comparison.json property-context-repair.json
+          if [ -f property-context-transaction.json ]; then sudo chown "$USER":"$USER" property-context-transaction.json; fi
           python3 - <<'PY'
           import json, pathlib
           p=pathlib.Path("property-context-audit.json")
@@ -589,6 +660,16 @@ jobs:
             work/super-extracted/super-extraction-report.json
             work/compat-report.json
             work/property-context-audit.json
+            work/property-context-repair.json
+            work/property-context-transaction.json
+            work/property-context-backups/**
+            work/vendor-target-source.sha256
+            work/vendor-tree-audit.json
+            work/vendor-tree-audit.txt
+            work/a31-pair-assessment.json
+            work/vintf-static-comparison.json
+            work/vintf-audit.log
+            work/vintf-audit.exit-code
             work/system-tree-audit.json
             work/system-tree-audit.txt
             work/erofs-source-metadata.json
@@ -599,7 +680,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Mirror a direct link (GoFile)
-        if: ${{ steps.normalize.outputs.processable == 'true' && (github.event.inputs.mirror == 'true' || github.event_name == 'push') }}
+        if: ${{ steps.normalize.outputs.processable == 'true' && github.event_name == 'workflow_dispatch' && github.event.inputs.mirror == 'true' }}
         run: |
           set +e
           cd work
