@@ -1,0 +1,75 @@
+name: Discover authentic SM-A315F firmware on Samsung FUS
+
+on:
+  push:
+    branches: [vendor-lumi-gsi-bridge]
+    paths:
+      - ".github/workflows/a315f-firmware-discovery.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Download pinned SamLoader client
+        run: |
+          set -euo pipefail
+          curl -fL --retry 5 --retry-all-errors --retry-delay 3 \
+            https://github.com/topjohnwu/samloader-rs/releases/download/2.2.0/samloader-v2.2.0-linux-x86_64.zip \
+            -o samloader.zip
+          echo "f6029dcce75b8a66acc1975529085c53903f7cdb35505e0ac0a973f2652480ff  samloader.zip" | sha256sum -c -
+          mkdir -p samloader-bin
+          unzip -q samloader.zip -d samloader-bin
+          find samloader-bin -maxdepth 3 -type f -printf '%p %s bytes\n'
+          BIN="$(find samloader-bin -maxdepth 3 -type f -name samloader -print -quit)"
+          test -n "$BIN"
+          chmod +x "$BIN"
+          echo "$BIN" > samloader-bin-path.txt
+          "$BIN" --help > samloader-help.txt 2>&1 || true
+
+      - name: Query Samsung FUS history for exact A315F build
+        id: query
+        run: |
+          set +e
+          BIN="$(cat samloader-bin-path.txt)"
+          "$BIN" check-update -m SM-A315F -r ILP --all > a315f-fus-history.txt 2>&1
+          RC=$?
+          echo "$RC" > a315f-fus-history.exit-code
+          set -e
+          python3 - <<'PY'
+          import json, pathlib, re
+          p=pathlib.Path("a315f-fus-history.txt")
+          text=p.read_text(errors="replace") if p.exists() else ""
+          matches=sorted(set(re.findall(r"A315FXXS5DXB1[^\\s,;]*", text)))
+          result={
+              "model":"SM-A315F",
+              "region":"ILP",
+              "requested_ap_build":"A315FXXS5DXB1",
+              "fus_query_exit_code":int(pathlib.Path("a315f-fus-history.exit-code").read_text()),
+              "exact_build_mentioned":bool(matches),
+              "matches":matches,
+              "history_excerpt":text[-12000:],
+              "firmware_download_performed":False,
+              "imei_or_serial_used":False,
+          }
+          pathlib.Path("a315f-fus-discovery.json").write_text(json.dumps(result,indent=2)+"\\n")
+          print(json.dumps({k:v for k,v in result.items() if k!="history_excerpt"},indent=2))
+          PY
+
+      - name: Upload Samsung FUS discovery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a315f-fus-firmware-discovery
+          path: |
+            samloader.zip
+            samloader-help.txt
+            a315f-fus-history.txt
+            a315f-fus-history.exit-code
+            a315f-fus-discovery.json
+          if-no-files-found: warn
+          retention-days: 14
