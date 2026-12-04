@@ -28,6 +28,14 @@ class TargetProfileTests(unittest.TestCase):
         self.assertFalse(erofs["a31_kernel_runtime_mount_test"])
         self.assertEqual("source_and_defconfig_only", erofs["evidence_status"])
 
+    def test_a315f_netlink_xperm_kernel_capability_is_verified_absent(self):
+        profile = PROFILES["profiles"]["SM-A315F"]
+        feature = profile["kernel_selinux_capabilities"]
+        self.assertFalse(feature["nlmsg_xperm_supported"])
+        self.assertEqual("verified_absent_in_checked_target_kernel_source", feature["status"])
+        self.assertTrue(any(item["path"] == "security/selinux/ss/services.c"
+                            for item in feature["evidence"]))
+
     def test_a315f_capacity_is_not_fabricated(self):
         profile = PROFILES["profiles"]["SM-A315F"]
         self.assertIsNone(profile["system_partition_limit_bytes"])
