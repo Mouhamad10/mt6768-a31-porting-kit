@@ -125,12 +125,12 @@
         "status": "exact_target_variant_verified",
         "automatic_vendor_mutation_allowed": false
       },
-      "super_partition_group": "main",
       "super_partition_group_maximum_size_bytes": 6790578176,
       "super_group_allocated_partition_bytes": 6200852480,
       "super_group_headroom_bytes": 589725696,
       "super_partition_alignment_bytes": 1048576,
-      "system_partition_resize_source": "Samsung FUS SM-A315F/ILP/A315FXXS5DXB1 super.img, lpdump metadata slot 0, groups[].maximum_size for main; 6,790,578,176 bytes maximum minus 6,200,852,480 allocated."
+      "system_partition_resize_source": "Samsung FUS SM-A315F/ILP/A315FXXS5DXB1 super.img, lpdump metadata slot 0, groups[].maximum_size for main; 6,790,578,176 bytes maximum minus 6,200,852,480 allocated.",
+      "system_partition_group": "main"
     },
     "SM-A315G": {
       "status": "historical_patch_source_variant",
