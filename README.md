@@ -595,3 +595,12 @@ Fstab, VINTF, SELinux, HAL, ELF, DEX, BPF, APEX, package and metadata changes ar
 evidence-based review, not blindly applied. Historical ColorOS17 offsets and SM-A315G results
 are not assumed to match the SM-A315F vendor or One UI 9.5 binaries. The system image continues
 through the existing system-only EROFS workflow independently.
+
+
+### Pair assessment and forensic outputs (2026-12-04)
+
+- Added `tools/a31_pair_assessment.py` (read-only) to compare the extracted pair against the explicit SM-A315F / kernel 4.14.186 target profile. It records vendor fingerprint/model variant, system SDK vs vendor VNDK, required SELinux mapping, compressed/flat APEX inventory, Android 17 kernel-sensitive ELF hashes/build IDs, media-profile references, VINTF C2 candidates, fstab logical mounts, and unknown vendor platform GIDs.
+- Added integration tests for the A315G-vs-A315F mismatch, SDK 37 vs VNDK 31, mapping presence, and the no-auto-mutation contract.
+- The bridge workflow now runs the existing system/vendor ELF tree audits, cross-tree property-context audit, and static VINTF inventory, and publishes those reports with the vendor image.
+- **Image integrity correction:** ext4 fsck and a read-write mount can update journal/superblock metadata even when no file patch is applied. If the bridge reports zero mutations, the workflow now restores the exact original vendor image and verifies the output SHA-256 equals the source SHA-256. No metadata-only "modified" vendor image is presented as a patched result.
+- Android SDK 37 with vendor VNDK 31 and the historical SM-A315G vendor fingerprint are review signals, not automatic proof of boot failure. Exact BPF/libc patching still requires per-file SHA-256, ELF build-id, architecture, and expected instruction bytes; no historical binary offsets are applied automatically.
