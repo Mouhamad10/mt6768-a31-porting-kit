@@ -1,4 +1,4 @@
-One UI 9.5 Android 17 GSI source: https://gofile.io/d/sOsXGKKg
+One UI 9.5 Android 17 GSI source: https://pixeldrain.com/api/file/TsrGCVBL?download
 Target: Samsung Galaxy A31 SM-A315F / MT6768
 Requested operation: boot-only compatibility pass, EROFS LZ4HC level 12, density 420, 5995782144-byte system partition capacity gate.
 Boot compatibility mode: legacy-bpf-stopgap only. Do not perform unverified fstab or SELinux edits.
@@ -8,3 +8,5 @@ Rerun note (2026-12-05):
 Use the updated userspace fsck.erofs --extract=DIR --xattrs path for full EROFS integrity scan and extraction. Execute read-only vendor bridge/HAL/VINTF audits against the SM-A315G donor only; do not mutate it or label it flash-ready for SM-A315F. Require exact A315FXXS5DXB1 vendor provenance before any target-vendor edits.
 
 Retry trigger: run after the EROFS userspace extraction assertions were updated in the CI test suite. Source and target scope unchanged.
+
+Final rerun: use the previously validated Pixeldrain EXT4 One UI 9.5 source (TsrGCVBL), not the alternate GoFile EROFS source that failed read-only traversal at /cache. Preserve xattrs/capabilities through the proven EXT4-to-EROFS workflow. Build the Lumi A315G vendor with the evidence-backed product=nofail fstab patch and run the GSI sepolicy mapping check; label the vendor artifact comparison-only (A315G), not stock A315F.
