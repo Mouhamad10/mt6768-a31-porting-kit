@@ -622,3 +622,171 @@ The Lumi EROFS release labelled SM-A315F still exposes A315G vendor/ODM DLKM fin
 The EXT4 Lumi release is treated as an A315G-fingerprint donor, not as a proven A315F target vendor. Its workflow defaults to audit-only; an explicit manual dispatch must both enable donor editing and acknowledge the cross-variant risk. The separate A315F-labelled EROFS release is also fingerprint-checked before it is used as the system-policy reference.
 
 The public A31 kernel source baseline `A315FXXS5DXB1` declares `POLICYDB_VERSION_MAX=31` and `POLICYDB_VERSION_XPERMS_IOCTL=30` in `security/selinux/include/security.h`. The One UI GSI's FCM `kernel-sepolicy-version` must therefore be no greater than 31 for this kernel baseline. The split-CIL compile audit is being run against the exact GSI/vendor pair; host compilation and target-kernel policy loadability are tracked separately.
+
+
+## One UI 9.5 / Android 17 A31 port — verified state (2026-12-04)
+
+This section records the actual latest GitHub Actions output, not an aspirational checklist. The
+port target is **SM-A315F / MT6768 / Linux 4.14.186**. The Lumi vendor image used by the current
+workflow is fingerprinted internally as **SM-A315G**, so it is a donor with a cross-variant risk,
+not proof of an A315F-equivalent vendor.
+
+### Exact source and output provenance
+
+| Item | Verified value |
+|---|---|
+| System intake URL | Pixeldrain file ID `TsrGCVBL` (the workflow's default URL) |
+| Downloaded intake SHA-256 | `5597c5ee62415174ea223dcb6e7ff7cd050eec917e03bbb2637bce01e1d67031` |
+| Selected archive member | `system.img` |
+| Normalized input filesystem | EXT4 |
+| Normalized system image SHA-256 | `1cd493bd43fedaa7932c7d9b6825e90b28752049c9040d1a494f3687c1661a39` |
+| Android SDK | `37` |
+| Observed system product model property | `ro.product.system.model=SM-S948B` |
+| Output | EROFS `system.img` |
+| EROFS encoder | LZ4HC level 12 |
+| Output size | 4,556,623,872 bytes |
+| Output SHA-256 | `1bdf4799b525c9954b3c3872fe5b517d3657f69ec22e93c5ed1b9b440347adfe` |
+| EROFS fsck | PASS |
+| Re-extracted content/metadata comparison | PASS: 8,147 expected entries, 8,147 actual, no missing/extra/changed entries; hard-link groups matched |
+| Exact A31 system logical-partition capacity | NOT ASSESSED (no verified byte limit supplied) |
+| Physical A31 boot test | NOT PERFORMED |
+
+The source is the intended One UI 9.5 system input, but the workflow did **not** recover a
+`ro.build.fingerprint` from its build-property inventory. Do not treat the source's model property
+alone as proof of a complete build identity. Keep the intake hashes above attached to every report
+and artifact reference.
+
+**Actions run:** [System port run #43](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47363714599)
+and [Lumi/vendor bridge run #?](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47363714563).
+The vendor bridge artifact is an independent audit of the same normalized system input; it is not
+the patched system output.
+
+### Repairs actually applied to the system tree
+
+There are two verified system-tree changes in the latest system run:
+
+1. **Display density:** `ro.sf.lcd_density=420` was applied to
+   `system/build.prop`. The workflow verifies the value again after rebuilding and read-only
+   mounting the EROFS output.
+2. **Widevine key-provisioning property-context collision:** the exact prefix
+   `init.svc.vendor.wvkprov_server_hal` was defined in both system_ext and vendor with
+   incompatible SELinux types:
+   - System: `u:object_r:wvkprov_prop:s0`
+   - Vendor: `u:object_r:vendor_wvkprov_prop:s0`
+
+   The vendor CIL declares `vendor_wvkprov_prop` and contains the required vendor-side read
+   allowance; the vendor init tree declares the matching service. The guarded transaction removed
+   only the duplicate system_ext property-context line at the validated path
+   `system/system_ext/etc/selinux/system_ext_property_contexts`. The vendor rule, vendor CIL,
+   service and binaries were not changed. The transaction recorded the original file hash and a
+   rollback backup. Post-repair audit: 2,209 rules, zero duplicate prefixes, zero conflicting
+   prefixes, zero duplicate exact keys and zero parse errors.
+
+The property-context repair is narrow and hash/path guarded; it is not a blanket SELinux policy
+relaxation. The system tree's final report lists the density property change; the separate
+property-context transaction report records the second change.
+
+### What the 20 compatibility stages did — exact boundary
+
+The 20-stage engine is currently a **mixed inventory/audit engine with one safe property edit**,
+not a 20-step autonomous ROM repairer. In the latest run:
+
+- Stage 1 (`1-base-properties`): `applied` — density 420 in one system build.prop.
+- Stages 2–4: `needs-review` — BPF/network, APEX, and framework/HAL candidates only.
+- Stage 5: `audit`.
+- Stage 6: `needs-review` — property consistency.
+- Stage 7: `needs-review` — init/services.
+- Stage 8: `needs-review` — filesystem metadata.
+- Stage 9: `needs-review` — overlays/packages.
+- Stage 10: `needs-review` — VINTF inventory.
+- Stage 11: `needs-review` — package permissions.
+- Stage 12: `not-applicable` — firmware/modules.
+- Stage 13: `needs-review` — UI assets.
+- Stage 14: `needs-review` — duplicate library basenames/SONAME candidates.
+- Stage 15: `audit` — configuration surface.
+- Stage 16: `needs-review` — partition layout.
+- Stage 17: `needs-review` — SELinux file contexts.
+- Stage 18: `not-applicable` — linker config in the engine's stage model.
+- Stage 19: `needs-review` — init triggers/imports.
+- Stage 20: `needs-review` — XML well-formedness.
+
+The separately executed property-context transaction is the second system change; it is not one of
+those 20 stage results. No APEX, HAL library, VINTF manifest, init service, linker namespace,
+filesystem ownership, file_contexts or BPF binary was changed by those stages.
+
+### Lumi vendor findings and why it was not modified
+
+The pair assessment reports:
+
+- Target profile: SM-A315F, kernel 4.14.186.
+- Vendor fingerprint: `samsung/a31nsxx/a31:12/SP1A.210812.016/A315GXXU5DXJ1:user/release-keys`.
+- Detected vendor variant: **A315G**; target/vendor variant mismatch: **true**.
+- System SDK 37 versus vendor VNDK 31 (gap 6): high-priority review signal, not by itself proof of failure.
+- Vendor platform sepolicy version 31.0; system mapping `31.0.cil` is present.
+- VNDK v31 APEX is present.
+- 50 APEX packages were inventoried, including compressed Google APEX payloads.
+- Two logical fstab entries (/vendor and /product) need exact target super/Lp metadata before any mount-topology decision.
+- One C2 `default0` manifest candidate needs matching init/service/client evidence before removal.
+- Three vendor-prefixed platform.xml group names were flagged for validation; the current scanner does not prove they are invalid.
+- 8 review candidates; no vendor mutation was justified.
+
+The independent vendor bridge run used the same normalized system input SHA-256
+`1cd493bd43fedaa7932c7d9b6825e90b28752049c9040d1a494f3687c1661a39`. It reported zero vendor
+mutations and restored the exact original EXT4 vendor image. Input and output vendor SHA-256 were
+both `5b04a1d931a461ed946fa07e6f7aef771f127253b629ce499dfe92883b267ef0`. This is intentional:
+the source's A315G identity makes blind A315F binary-offset, HAL, modem, fstab or VINTF changes
+unsafe. A successful audit workflow means the audit completed; it does not mean the vendor is
+compatible or repaired.
+
+### Cross-tree static results
+
+- System ELF inventory: 2,160 ELF files; 494 SONAME groups.
+- Vendor ELF inventory: 1,299 ELF files; 435 SONAME groups.
+- The duplicate/basename/SONAME findings are leads, not automatic grounds to delete or replace
+  libraries. No library was copied or patched.
+- VINTF inventory parsed 648 system entries and 107 vendor entries, with 35 shared keys and
+  69 vendor-only keys; zero XML parse errors. The comparator is not a full
+  `checkvintf` compatibility verdict and does not prove runtime HAL registration.
+- The cross-tree property-context audit after the targeted repair found no exact duplicate keys
+  or conflicting prefixes. The 610 prefix/exact overlaps remain explicitly classified as
+  candidates, not proven collisions.
+- The system audit recorded no ELF parse errors. The output metadata comparison is exact for the
+  fields it records, but does not validate Android boot behavior.
+
+### Added SELinux compile gate
+
+The system workflow now runs `tools/sepolicy_compile_audit.py` against the extracted system/vendor
+split CIL before EROFS rebuild. It prefers the exact VINTF
+`kernel-sepolicy-version`; if the source pair does not provide one, it compiles at the explicitly
+labelled fallback version 31. The A31 4.14.186 source baseline declares
+`POLICYDB_VERSION_MAX=31`. A fallback result is diagnostic (`PASS_ASSUMED_POLICY_VERSION`),
+not an exact FCM pass. The workflow records the complete compile report as
+`sepolicy-compile-report.json`; a failed compile, missing required input, timeout, or policy
+version above 31 blocks the build. The first fresh run containing this new gate is required before
+its result can be called validated.
+
+### Remaining blockers — do not paper over them
+
+1. **A315G vendor vs A315F target:** obtain and fingerprint a true A315F vendor/ODM/modem set, or
+   establish component-by-component equivalence. Do not port A315G binary offsets based only on
+   model labels or old ColorOS notes.
+2. **Android 17 / kernel 4.14 compatibility:** the pair report identifies kernel-sensitive libc
+   files and `epoll_pwait2` symbol evidence. This requires exact binary and syscall-path analysis.
+   This project stage intentionally does not modify the kernel; no system-side binary patch is
+   authorized by symbol-name presence alone.
+3. **Compressed APEX:** inspect payload manifests, versions, signatures, embedded ELF dependencies
+   and apexd activation requirements before replacing or unpacking any APEX.
+4. **VINTF/C2:** inspect the exact C2 service RC, manifest fragments, codec clients and device
+   matrix. Do not remove `default0` based solely on a historical ColorOS17 patch.
+5. **fstab / dynamic partitions:** obtain the exact SM-A315F `super.img` LP metadata and partition
+   sizes before changing logical mount entries or claiming flash fit.
+6. **Platform groups:** resolve `vendor_flush_group`, `vendor_dsms` and `vendor_secdir` against
+   the exact target vendor group/AID definitions before editing platform.xml.
+7. **Runtime validation:** no split-policy load on the A31 kernel, HAL registration, linker
+   namespace runtime test, SELinux denial capture, or physical boot test has been performed.
+8. **Capacity:** the rebuilt EROFS image is 4,556,623,872 bytes, but the exact system logical
+   partition capacity is unknown. It is not flash-ready.
+
+Do not convert a `needs-review` item into a patch without a specific source path, exact
+precondition/hash, compatible target/vendor evidence, a reversible transaction, and a
+postcondition test. A build artifact is not a bootable-ROM certification.
