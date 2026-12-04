@@ -171,6 +171,14 @@ jobs:
             work/sepolicy-compile-audit.json work/vintf-audit.exit-code work/sepolicy-compile.exit-code
           echo "The final EROFS system image and vendor source were audited read-only; neither image was modified."
 
+      - name: Collect targeted compatibility evidence (read-only)
+        run: |
+          set -euo pipefail
+          python3 tools/a31_targeted_compat_evidence.py \
+            --system-root work/system-root \
+            --vendor-root work/vendor/vendor-a315f-root \
+            --output work/a31-targeted-compat-evidence.json
+
       - name: Summarize and enforce forensic audit result
         if: always() && hashFiles('work/sepolicy-compile-audit.json') != '' && hashFiles('work/a31-pair-assessment.json') != '' && hashFiles('work/vintf-static-comparison.json') != '' && hashFiles('work/vendor-gsi-bridge-report.json') != '' && hashFiles('work/system-capacity-audit.json') != ''
         run: |
@@ -205,6 +213,7 @@ jobs:
             work/sepolicy-compile-audit.json
             work/sepolicy-compile.exit-code
             work/forensic-audit-summary.json
+            work/a31-targeted-compat-evidence.json
             work/system-image.sha256
             work/system-image-run-id.txt
             work/system-build-report/**
