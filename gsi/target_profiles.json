@@ -13,7 +13,8 @@
         "commit_sha": "7094c6dc05cfe30576d0f01bf0109bcc1c369ed5",
         "defconfig": "arch/arm64/configs/a31_defconfig",
         "filesystem_source": "fs/erofs/",
-        "validation": "static_source_and_defconfig_verified; runtime_mount_not_tested"
+        "validation": "static_source_and_defconfig_verified; runtime_mount_not_tested",
+        "applies_to": "stock Samsung A315F kernel source baseline 4.14.186; not the OpenWrt 4.14.357 candidate"
       },
       "erofs_support": {
         "filesystem": "CONFIG_EROFS_FS=y",
@@ -107,7 +108,8 @@
             ]
           }
         ],
-        "note": "The legacy selinux_nlmsg_init()/nlmsgtab path is not the newer nlmsg extended-permission implementation. Upstream nlmsg xperms require kernel 6.13+ and netlink_xperm; the checked A31 4.14.186 source does not provide it. Host secilc support cannot add this kernel feature."
+        "note": "The legacy selinux_nlmsg_init()/nlmsgtab path is not the newer nlmsg extended-permission implementation. Upstream nlmsg xperms require kernel 6.13+ and netlink_xperm; the checked A31 4.14.186 source does not provide it. Host secilc support cannot add this kernel feature.",
+        "evidence_scope": "Verified against the stock A315F 4.14.186 source tree only; the OpenWrt 4.14.357 candidate has not been independently inspected. BPF 5.15 backport does not establish SELinux nlmsg_xperm support."
       },
       "super_partition_size_bytes": 6794772480,
       "super_allocated_partition_bytes": 6200852480,
@@ -131,7 +133,16 @@
       "super_partition_alignment_bytes": 1048576,
       "system_partition_resize_source": "Samsung FUS SM-A315F/ILP/A315FXXS5DXB1 super.img, lpdump metadata slot 0, groups[].maximum_size for main; 6,790,578,176 bytes maximum minus 6,200,852,480 allocated.",
       "system_partition_group": "main",
-      "system_partition_group_maximum_size_bytes": 6790578176
+      "system_partition_group_maximum_size_bytes": 6790578176,
+      "kernel_candidate": {
+        "version": "4.14.357",
+        "origin": "OpenWrt kernel tree",
+        "reported_bpf_backport": "5.15",
+        "evidence_status": "operator_supplied_unverified",
+        "runtime_test_status": "openwrt_only",
+        "android_device_tested": false,
+        "notes": "User clarified this is the A31 OpenWrt kernel candidate; it must not be confused with the A41 4.14.186/BPF 5.4 kernel or treated as an Android boot-tested kernel."
+      }
     },
     "SM-A315G": {
       "status": "historical_patch_source_variant",
