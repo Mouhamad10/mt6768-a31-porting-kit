@@ -63,7 +63,7 @@ class ForensicAuditGateTests(unittest.TestCase):
                                        assumed=True, returncode=255, output_size=0))
         self.assertEqual(report["status"], "AUDIT_FAILED")
         self.assertFalse(report["ci_gate_passed"])
-        self.assertTrue(any("Split SELinux" in x for x in report["blockers"]))
+        self.assertTrue(any("Host secilc compilation" in x for x in report["blockers"]))
 
     def test_vintf_grouped_empty_parse_errors_are_zero(self):
         sepolicy, pair, vintf = fixtures()
