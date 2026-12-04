@@ -26,7 +26,8 @@ class SuperImageExtractTests(unittest.TestCase):
                 {"name": "system", "group_name": "main", "size": "8192", "is_dynamic": True},
                 {"name": "vendor", "group_name": "main", "size": "4096", "is_dynamic": True},
                 {"name": "product", "group_name": "main", "size": "4096", "is_dynamic": True},
-            ]
+            ],
+            "groups": [{"name": "main", "maximum_size": "0", "flags": 0}]
         }
         self.env_patcher = patch.dict(os.environ, {
             "LP_FIXTURE": json.dumps(self.metadata),
@@ -87,6 +88,31 @@ shutil.copyfile(sys.argv[1],sys.argv[2])
         self.assertIn("--slot=1", calls[1])
         self.assertIn("--partition=system", calls[1])
 
+
+    def test_capacity_report_includes_group_limit_and_unallocated_upper_bound(self):
+        super_image = self.root / "super-capacity.img"
+        super_image.write_bytes(b"R" * 32768)
+        metadata = {
+            "block_devices": [{"name": "super", "size": "32768", "block_size": "4096"}],
+            "partitions": [
+                {"name": "system", "group_name": "main", "size": "8192", "is_dynamic": True},
+                {"name": "vendor", "group_name": "main", "size": "4096", "is_dynamic": True},
+                {"name": "product", "group_name": "main", "size": "4096", "is_dynamic": True},
+            ],
+            "groups": [{"name": "main", "maximum_size": "24576", "flags": 0}],
+        }
+        with patch.dict(os.environ, {"LP_FIXTURE": json.dumps(metadata)}):
+            report = extract_super(
+                super_image, self.root / "capacity-out",
+                lpdump_path=self.lpdump, lpunpack_path=self.lpunpack,
+                simg2img_path=self.simg2img,
+            )
+        capacity = report["capacity_analysis"]
+        self.assertEqual(capacity["total_allocated_partition_bytes"], 16384)
+        self.assertEqual(capacity["unallocated_backing_bytes_upper_bound"], 16384)
+        self.assertEqual(capacity["groups"][0]["maximum_size_bytes"], 24576)
+        self.assertEqual(capacity["groups"][0]["remaining_within_group_bytes"], 8192)
+        self.assertFalse(capacity["resize_permission_established"])
 
     def test_exact_a_b_partition_names_are_independent_of_metadata_slot(self):
         fixture = json.dumps({"block_devices": [{"name": "super", "size": "8192", "block_size": "4096"}], "partitions": [
