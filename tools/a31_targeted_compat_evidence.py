@@ -46,6 +46,29 @@ def readelf(path: Path, *args: str) -> str:
     return result.stdout if result.returncode == 0 else ""
 
 
+def malformed_default_permissions_evidence(system_root: Path) -> dict[str, Any]:
+    root = system_root / "system/etc/default-permissions"
+    results = []
+    if not root.is_dir():
+        return {"directory_present": False, "files": []}
+    for path in sorted(root.glob("*.xml")):
+        text = safe_text(path, limit=128 * 1024)
+        if not text:
+            continue
+        try:
+            ET.fromstring(text)
+            continue
+        except ET.ParseError as exc:
+            results.append({
+                "file": str(path.relative_to(system_root)),
+                "sha256": sha256(path),
+                "size_bytes": path.stat().st_size,
+                "parse_error": str(exc),
+                "raw_text": text[:16000],
+            })
+    return {"directory_present": True, "malformed_file_count": len(results), "files": results}
+
+
 def platform_gid_evidence(system_root: Path, vendor_root: Path) -> dict[str, Any]:
     candidates = [
         system_root / "system/etc/permissions/platform.xml",
@@ -398,6 +421,7 @@ def assess(system_root: Path, vendor_root: Path) -> dict[str, Any]:
         "system_root": str(system_root),
         "vendor_root": str(vendor_root),
         "platform_gids": platform_gid_evidence(system_root, vendor_root),
+        "malformed_default_permissions": malformed_default_permissions_evidence(system_root),
         "c2_default0": c2_default0_evidence(vendor_root),
         "bpf": bpf_evidence(system_root),
         "epoll_pwait2": epoll_import_evidence(system_root, vendor_root),
