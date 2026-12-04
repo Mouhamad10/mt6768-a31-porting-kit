@@ -577,3 +577,8 @@ The main GSI workflow now emits `framework-dex-audit.json` alongside the 20-stag
 ### HAL / ELF / Android Linker audit (Stage 5)
 
 The GSI workflow now publishes `hal-elf-linker-audit.json`: ELF `DT_NEEDED` dependency edges, candidate providers, ABI evidence, linker namespace configuration, VINTF HAL declarations and init service executable references. The GSI-only pipeline intentionally does not invent a matching vendor tree; vendor-side dependencies are marked unassessed until the exact SM-A315F stock vendor/odm tree is supplied. See [docs/hal-elf-linker-audit.md](docs/hal-elf-linker-audit.md).
+
+
+### Patch preflight / post-apply verification / rollback (Stage 6)
+
+`tools/system_patch.py` now has an explicit `verify` command. It preflights every SHA-locked operation before writing, verifies each post-image SHA-256 immediately after apply, automatically restores and verifies pre-images on apply failure, and hash-guards plus verifies rollback. The dedicated transaction regression tests cover tampering and rollback refusal. See [docs/patch-transaction-safety.md](docs/patch-transaction-safety.md).
