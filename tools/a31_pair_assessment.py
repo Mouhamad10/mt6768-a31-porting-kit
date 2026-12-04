@@ -84,6 +84,8 @@ def main():
             if p.is_file() and (p.name.endswith(".apex") or p.name.endswith(".capex") or "_compressed.apex" in p.name):
                 apex_files.append(p.name)
     vndk_apex=any(x=="com.android.vndk.v31.apex" for x in apex_files)
+    vendor_vndk_apex_name=f"com.android.vndk.v{vndk_num}.apex" if vndk_num is not None else None
+    vendor_vndk_apex_present=(vendor_vndk_apex_name in apex_files) if vendor_vndk_apex_name else None
     compressed_apex=[x for x in apex_files if x.endswith(".capex") or "_compressed.apex" in x]
 
     watch_files=[]
@@ -197,8 +199,17 @@ def main():
         review.append({"id":"vendor_variant_mismatch","severity":"high","evidence":{"target":a.target_model,"vendor_fingerprint":vendor_fp,"vendor_variant":vendor_variant},
                        "action":"Do not transplant A315G-only binary offsets or assume vendor equivalence; verify A315F modem, VINTF, HAL, partition and policy data."})
     if sdk_num and vndk_num and sdk_num>vndk_num:
-        review.append({"id":"system_sdk_vs_vendor_vndk_gap","severity":"high","evidence":{"system_sdk":sdk_num,"vendor_vndk":vndk_num},
-                       "action":"Check VNDK v31 APEX availability, ELF NEEDED/SONAME resolution and linker namespaces. SDK/VNDK difference alone is not proof of failure."})
+        if vendor_vndk_apex_present:
+            severity="medium"
+            action="The matching Vendor VNDK APEX is present; verify its payload contents, linker namespace search paths and Vendor DT_NEEDED/SONAME/symbol resolution. SDK/VNDK difference alone is not proof of failure."
+        else:
+            severity="high"
+            action="The matching Vendor VNDK APEX was not found in the System APEX inventory; verify whether the required snapshot is supplied by a legacy directory or another APEX before concluding incompatibility."
+        review.append({"id":"system_sdk_vs_vendor_vndk_gap","severity":severity,
+                       "evidence":{"system_sdk":sdk_num,"vendor_vndk":vndk_num,
+                                   "required_vndk_apex":vendor_vndk_apex_name,
+                                   "vndk_apex_present":vendor_vndk_apex_present},
+                       "action":action})
     if sdk_num and sdk_num>=37 and a.kernel.startswith("4.14"):
         review.append({"id":"android17_kernel_compatibility","severity":"critical_review","evidence":{"sdk":sdk_num,"kernel":a.kernel},
                        "action":"Audit netbpfload, BPF objects and epoll_pwait2. Historical A315G SDK37 patches are not reusable without exact SHA-256, ELF build-id, architecture and expected instruction bytes."})
