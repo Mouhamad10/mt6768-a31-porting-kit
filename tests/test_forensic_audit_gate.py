@@ -68,6 +68,7 @@ def fixtures(policy_status="PASS", assumed=False, returncode=0, output_size=4096
     vintf = {
         "comparison_complete": vintf_complete, "parse_errors": parse_errors or [],
         "donor_only_entries": [{}, {}, {}], "assessment": "static XML inventory comparison only",
+        "matrix_compatibility": {"status": "PASS", "framework": {"missing_required": []}, "device": {"missing_required": []}},
     }
     return sepolicy, pair, vintf, bridge_fixture(), capacity_fixture()
 
@@ -132,6 +133,49 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertTrue(report["selinux"]["host_compile_passed"])
         self.assertEqual(report["selinux"]["result"], "HOST_COMPILE_PASS_TARGET_FEATURE_UNVERIFIED")
         self.assertTrue(any("active nlmsg allowx references were not proven" in x for x in report["blockers"]))
+
+    def test_vintf_matrix_required_hal_gap_fails_compatibility_gate(self):
+        sepolicy, pair, vintf, bridge, capacity = fixtures()
+        vintf["matrix_compatibility"] = {
+            "status": "FAIL",
+            "framework": {"missing_required": [{"package": "android.hardware.foo"}]},
+            "device": {"missing_required": []},
+        }
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
+        self.assertTrue(report["audit_execution_passed"])
+        self.assertFalse(report["compatibility_gate_passed"])
+        self.assertEqual(report["vintf"]["matrix_status"], "FAIL")
+        self.assertTrue(any("missing required HALs" in x for x in report["blockers"]))
+
+    def test_vintf_matrix_partial_coverage_is_explicit_warning(self):
+        sepolicy, pair, vintf, bridge, capacity = fixtures()
+        vintf["matrix_compatibility"] = {
+            "status": "PASS_WITH_PARTIAL_COVERAGE",
+            "framework": {"missing_required": []},
+            "device": {"missing_required": []},
+        }
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
+        self.assertTrue(report["compatibility_gate_passed"])
+        self.assertTrue(any("partial coverage" in x for x in report["warnings"]))
+
+    def test_missing_vintf_matrix_assessment_fails_closed(self):
+        sepolicy, pair, vintf, bridge, capacity = fixtures()
+        vintf.pop("matrix_compatibility")
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
+        self.assertFalse(report["compatibility_gate_passed"])
+        self.assertTrue(any("missing or unverified" in x for x in report["blockers"]))
+
+    def test_unused_netlink_declarations_are_not_called_unproven(self):
+        sepolicy, pair, vintf, bridge, capacity = fixtures()
+        sepolicy["cil_features"] = {
+            "netlink_xperm_policycap": True,
+            "nlmsg_token_count": 1,
+            "active_nlmsg_xperm_rule_count": 0,
+            "unclassified_xperm_rule_count": 0,
+        }
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
+        self.assertTrue(report["compatibility_gate_passed"])
+        self.assertFalse(any("dependency remains unproven" in x for x in report["warnings"]))
 
     def test_missing_pair_assessment_fails_closed(self):
         sepolicy, pair, vintf, bridge, capacity = fixtures()
