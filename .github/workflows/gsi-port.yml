@@ -412,7 +412,7 @@ jobs:
               "method":"fsck.erofs --extract=DIR --xattrs",
               "log":"erofs-source-extract.log",
               "porting_status":"blocked_source_integrity_or_extraction_failure"
-          },indent=2)+"\\n")
+          },indent=2)+"\n")
           PY
               echo "::error::EROFS userspace integrity scan/extraction failed; refusing to patch a partial tree."
               exit 1
@@ -434,7 +434,7 @@ jobs:
               "integrity_scope":"full inode and compressed-data scan performed by fsck.erofs",
               "metadata_snapshot":"erofs-source-metadata.json",
               "kernel_mount_used":False
-          },indent=2)+"\\n")
+          },indent=2)+"\n")
           PY
             echo "SRC=tree" > src.txt
           else
@@ -623,7 +623,7 @@ jobs:
               "status":"BLOCKED_EXACT_SM-A315F_VENDOR_REQUIRED",
               "reason":"A315G donor evidence cannot authorize edits or certify a flashable A315F vendor image.",
               "required_input":"Exact SM-A315F A315FXXS5DXB1 vendor.img (plus odm/vendor_dlkm/odm_dlkm when present) with source hashes."
-          },indent=2)+"\\n")
+          },indent=2)+"\n")
           PY
           else
             sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --scan-apex-payloads --output hal-elf-linker-audit.json
