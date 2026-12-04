@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Verify a rebuilt System image against the exact stock LP metadata report.
+"""Check a rebuilt System image against exact or explicitly supplied capacity evidence.
 
-The image size is never used to infer partition capacity. When supplied, the
-Samsung FUS lpdump report is authoritative; the target profile is a fallback
-for isolated unit tests and offline checks.
+The image size is never used to infer partition capacity. The exact Samsung FUS
+LP report remains the stock firmware reference. An explicit operator-supplied
+logical System limit may override only the current partition-size comparison;
+it does not establish live LP group geometry or flash readiness.
 """
 from __future__ import annotations
 
