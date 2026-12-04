@@ -67,6 +67,15 @@ signatures and tells you which fault fired and where its fix is documented. See
 
 ## Activity log
 
+### 2026-12-04 — EROFS-only output and fatal boot-signature coverage
+
+1. Restricted the main GSI workflow to produce exactly `system.img` as EROFS. The previous ext4 output path and output-format selector were removed; ext4 remains a supported *source* filesystem for extraction and editing. LZ4/LZ4HC selection and levels 1–12 remain available.
+2. Extended the read-only property-context audit to report duplicate prefix keys separately from duplicate exact keys, including conflicting prefix contexts across partition files. Added regression coverage for the duplicate `init.svc.vendor.wvkprov_server_hal` case.
+3. Added two independent fatal boot signatures: SELinux policy v29 rejecting ioctl extended-permission rules, and the duplicate wvkprov property-context prefix that prevents property-area initialization. Added focused signature-database tests.
+4. No policy rule, HAL, vendor image, or device partition is automatically modified by these diagnostics.
+
+**Validation status:** GitHub Actions was triggered for the changed workflow and signature database. Results are pending; no device boot test is claimed.
+
 Dated entries for runs done *on the repo owner's behalf, using their vendor/GSI and their
 authorization* - not every commit, just end-to-end tool runs worth a record of what was tested
 and what the result actually was.
