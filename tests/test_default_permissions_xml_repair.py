@@ -78,6 +78,8 @@ class DefaultPermissionsRepairTests(unittest.TestCase):
         self.assertTrue(self.sim.read_bytes().endswith(b"</exceptions>"))
         self.assertNotIn(b"\r-<exceptions>", self.pet.read_bytes())
         self.assertNotIn(b"\r-<exception ", self.pet.read_bytes())
+        self.assertIn(b'standalone="yes"', self.pet.read_bytes())
+        self.assertNotIn(b'standalone="true"', self.pet.read_bytes())
 
     def test_second_run_is_idempotent(self):
         repair.repair(self.root, apply=True, backup_dir=self.root / "backups")
