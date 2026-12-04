@@ -42,7 +42,8 @@
       "required_runtime_evidence": [
         "Confirm the device is on the A315FXXS5DXB1 LP layout or capture lpdump from the device's actual super partition.",
         "Confirm blockdev --getsize64 for the active system logical partition before flashing.",
-        "Verify LP group maximum_size and metadata-slot constraints before any logical partition resize."
+        "Verify the active LP metadata main-group maximum_size, current group allocation, metadata slots and alignment before resizing system.",
+        "Do not resize system based only on the stock firmware group headroom; verify live on-device LP metadata first."
       ],
       "system_ext_merge": {
         "target_relative_prefix": "system_ext",
@@ -110,7 +111,7 @@
       "super_partition_size_bytes": 6794772480,
       "super_allocated_partition_bytes": 6200852480,
       "super_unallocated_bytes": 593920000,
-      "system_partition_resize_status": "not_verified_group_maximum_size_not_captured; do not resize or assume free super bytes are available until LP group maximum_size and on-device metadata are verified",
+      "system_partition_resize_status": "stock_FUS_LP_main_group_has_589725696_bytes_headroom; live_device_LP_metadata_not_verified",
       "stock_vendor_reference": {
         "source": "Samsung FUS via pinned SamLoader 2.2.0",
         "model": "SM-A315F",
@@ -123,7 +124,13 @@
         "vendor_image_sha256": "c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6",
         "status": "exact_target_variant_verified",
         "automatic_vendor_mutation_allowed": false
-      }
+      },
+      "super_partition_group": "main",
+      "super_partition_group_maximum_size_bytes": 6790578176,
+      "super_group_allocated_partition_bytes": 6200852480,
+      "super_group_headroom_bytes": 589725696,
+      "super_partition_alignment_bytes": 1048576,
+      "system_partition_resize_source": "Samsung FUS SM-A315F/ILP/A315FXXS5DXB1 super.img, lpdump metadata slot 0, groups[].maximum_size for main; 6,790,578,176 bytes maximum minus 6,200,852,480 allocated."
     },
     "SM-A315G": {
       "status": "historical_patch_source_variant",
