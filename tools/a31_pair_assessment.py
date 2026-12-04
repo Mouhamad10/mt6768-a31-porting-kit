@@ -177,7 +177,7 @@ def main():
         if p.is_symlink() or not p.is_file(): continue
         try:
             for no,line in enumerate(p.read_text(errors="replace").splitlines(),1):
-                match=re.match(r"\\s*service\\s+vendor\\.wvkprov_server_hal\\s+(\\S+)",line)
+                match=re.match(r"\s*service\s+vendor\.wvkprov_server_hal\s+(\S+)",line)
                 if not match: continue
                 command=match.group(1)
                 row={"file":p.relative_to(v).as_posix(),"line":no,"command":command,"binary_present":False}
