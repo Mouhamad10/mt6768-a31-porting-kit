@@ -171,7 +171,8 @@ class EngineTests(unittest.TestCase):
             data=self.run_engine(root,td)
             self.assertEqual("SM-A315F",data["target_profile"]["model"])
             self.assertEqual("MT6768",data["target_profile"]["soc"])
-            self.assertTrue(data["target_profile"]["capacity_verified"])\n            self.assertEqual(4282175488, data["target_profile"]["system_partition_limit_bytes"])
+            self.assertTrue(data["target_profile"]["capacity_verified"])
+            self.assertEqual(4282175488, data["target_profile"]["system_partition_limit_bytes"])
 
     def test_stage16_accepts_a31_merged_system_ext_layout(self):
         with tempfile.TemporaryDirectory() as td:
