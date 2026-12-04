@@ -60,6 +60,7 @@ class CompatEngineFilesystemXmlTests(unittest.TestCase):
         (self.root / "system/etc").mkdir(parents=True)
         (self.root / "system/etc/valid.xml").write_text("<root><item/></root>")
         (self.root / "system/etc/ADP.xml").write_text("<record/><record/>")
+        (self.root / "system/etc/other.xml").write_text("<a/><b/>")
         (self.root / "system/etc/PAICheck.xml").write_text("")
         (self.root / "system/etc/default-permissions").mkdir()
         (self.root / "system/etc/default-permissions/default-permissions-com.samsung.android.simagent.xml").write_text(
@@ -68,7 +69,7 @@ class CompatEngineFilesystemXmlTests(unittest.TestCase):
         engine.stage20()
         details = engine.report["stages"][-1]["details"]
         self.assertEqual(1, details["valid_count"])
-        self.assertEqual(1, details["invalid_count"])
+        self.assertEqual(2, details["invalid_count"])
         self.assertEqual(1, details["multi_root_or_fragment_count"])
         self.assertEqual(1, details["empty_placeholder_count"])
         self.assertEqual("needs-review", engine.report["stages"][-1]["status"])
