@@ -130,3 +130,8 @@ The engine must prefer **inspect → prove applicability → generate a guarded 
 ## Framework / DEX / ART audit
 
 The main GSI workflow runs the read-only Stage-4 companion `tools/framework_dex_audit.py` and publishes `framework-dex-audit.json` in the filesystem-verification artifact. It validates DEX structural integrity (magic/version, header, declared size, endian tag, Adler-32 and SHA-1), inventories framework JARs and ART ODEX/VDEX/OAT/ART candidates, and records explicit bootclasspath-reference strings found in bounded configuration text. It does not alter framework files, patch DEX, or claim ART/boot compatibility. Detailed scope, limits and interpretation are in [framework-dex-audit.md](framework-dex-audit.md).
+
+
+## HAL / ELF / Android Linker audit (Stage 5)
+
+The GSI workflow runs `tools/hal_elf_linker_audit.py` read-only and includes `hal-elf-linker-audit.json` in its filesystem-verification artifact. Since the GSI intake does not include the matching SM-A315F vendor/odm tree, dependencies that may be satisfied by vendor are explicitly marked `not_assessed_without_vendor_tree`; they are not misreported as missing libraries. To perform cross-partition resolution, run the tool with `--vendor-tree` pointing to the exact target-build vendor/odm extraction. See [hal-elf-linker-audit.md](hal-elf-linker-audit.md).
