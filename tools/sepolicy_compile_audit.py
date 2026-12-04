@@ -216,7 +216,7 @@ def main():
                     report["reason"]=f"Policy version {kernel_version} exceeds A31 kernel maximum {args.target_kernel_policy_max}."
                 elif report["target_kernel_feature_compatible"] is False:
                     report["status"]="TARGET_KERNEL_FEATURE_INCOMPATIBLE"
-                    report["reason"]="Policy uses nlmsg extended permissions, but the exact target kernel does not implement netlink_xperm."
+                    report["reason"]="Policy requests netlink_xperm (via CIL policycap and/or nlmsg xperm), but the exact target kernel does not implement it."
                 elif assumed:
                     report["status"]="PASS_ASSUMED_POLICY_VERSION"
                     report["reason"]="CIL compiled at explicit target-kernel fallback version; exact FCM version is absent."
