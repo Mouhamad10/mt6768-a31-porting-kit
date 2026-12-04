@@ -51,6 +51,7 @@ class HalElfLinkerAuditTests(unittest.TestCase):
             root = pathlib.Path(td)
             (root/"system/etc").mkdir(parents=True)
             (root/"system/etc/ld.config.txt").write_text(
+                "[system]\n"
                 "namespace.default.search.paths = /system/lib64\n"
                 "namespace.default.links = vendor\n"
                 "namespace.default.link.vendor.shared_libs = libvendor.so\n")
@@ -68,6 +69,8 @@ class HalElfLinkerAuditTests(unittest.TestCase):
             services = mod.parse_init_services(root, "vendor", errors)
             self.assertEqual("/system/lib64", linker[0]["namespace_properties"]
                              ["namespace.default.search.paths"][0]["value"])
+            self.assertEqual("system", linker[0]["namespace_properties"]
+                             ["namespace.default.search.paths"][0]["section"])
             self.assertEqual("android.hardware.camera", hals[0]["name"])
             self.assertEqual("legacy/0", hals[0]["interfaces"][0]["instances"][0])
             self.assertEqual("vendor.camera-provider-2-4", services[0]["name"])
