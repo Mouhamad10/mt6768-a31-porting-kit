@@ -13,7 +13,7 @@ on:
       - "tools/sepolicy_compile_audit.py"
       - "tools/forensic_audit_gate.py"
   pull_request:
-    branches: [vendor-lumi-gsi-bridge]
+    branches: [vendor-lumi-gsi-bridge, a31-forensic-audit-gate]
     paths:
       - ".github/workflows/vendor-a315f-target-audit.yml"
       - "tools/a31_pair_assessment.py"
