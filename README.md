@@ -1118,3 +1118,27 @@ The Vendor-only fstab patch completed successfully against the SHA-256-verified 
 
 Download the artifact from [Vendor patch workflow run 47416037896](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47416037896). The exact-pair audit workflow is being redirected to consume this patched Vendor artifact while retaining the original FUS provenance and LP metadata as reference.
 
+
+
+### Final Vendor-only image: Product removed + Mosey VINTF declaration — run 47417384476
+
+The final Vendor artifact was rebuilt from the SHA-256-verified A315F FUS Vendor. It contains two deliberate Vendor-only changes:
+
+1. Removed the single `product /product` first-stage mount entry from `/etc/fstab.mt6768`. The Vendor mount remains at line 11; no Product mount remains.
+2. Added `/etc/vintf/manifest/manifest_mosey.xml` declaring the exact SDK 37 device-side AIDL requirement `com.google.android.moseyservice / IMoseyService / default`. The file has SELinux label `u:object_r:vendor_configs_file:s0`.
+
+Final image:
+- File: `vendor-mosey-vintf.img`
+- Size: 770,531,328 bytes
+- SHA-256: `12ef4c94bbb3a382186124a0f3559847d74dbd2802add42d1e7e2caef07845bf`
+- ext4 consistency check: PASS.
+- No System payload, kernel, LP metadata, Vendor properties, VNDK value or existing Vendor SELinux policy was changed.
+
+**Mosey limitation:** this is a VINTF declaration-only boot-compatibility stub. The Vendor image still does not contain `mosey_server`, `libmosey_daemon_ffi.so`, or a Binder runtime implementation. The static VINTF matrix can now see the required declaration, but runtime service registration and AirDrop functionality are not provided. The targeted evidence tool now reports this distinction explicitly as `VINTF_DECLARED_RUNTIME_SERVICE_MISSING`; no fake runtime success is claimed.
+
+Artifacts:
+- [Final Vendor image workflow run 47417384476](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47417384476)
+- [Small verification report artifact](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47417384476)
+
+The exact-pair audit against this final Vendor image is running as [run 47417535375](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47417535375).
+
