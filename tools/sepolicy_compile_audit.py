@@ -106,10 +106,12 @@ def scan_cil_features(files):
             name, kind = match.group(1), match.group(2)
             key = "nlmsg_xperm" if kind == "nlmsg" else "ioctl_xperm"
             found[key] = True
-            evidence.append({"path": str(path), "feature": key, "permissionx": name})
-        if policycap_pattern.search(source):
+            line = source.count("\n", 0, match.start()) + 1
+            evidence.append({"path": str(path), "line": line, "feature": key, "permissionx": name})
+        for match in policycap_pattern.finditer(source):
             found["netlink_xperm_policycap"] = True
-            evidence.append({"path": str(path), "feature": "netlink_xperm_policycap"})
+            line = source.count("\n", 0, match.start()) + 1
+            evidence.append({"path": str(path), "line": line, "feature": "netlink_xperm_policycap"})
     return {**found, "evidence": evidence}
 
 
