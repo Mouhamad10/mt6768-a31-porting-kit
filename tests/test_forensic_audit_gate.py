@@ -93,10 +93,12 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertEqual(report["selinux"]["result"], "HOST_COMPILE_PASS_TARGET_FEATURE_UNVERIFIED")
         self.assertTrue(any("active nlmsg allowx references were not proven" in x for x in report["blockers"]))
 
-    def test_variant_mismatch_is_reported_without_hiding_audit_completion(self):
+    def test_variant_mismatch_fails_compatibility_gate_but_completes_audit(self):
         report = gate.assess(*fixtures(variant_mismatch=True))
         self.assertEqual(report["status"], "AUDIT_COMPLETE_WITH_COMPATIBILITY_BLOCKERS")
-        self.assertTrue(report["ci_gate_passed"])
+        self.assertTrue(report["audit_execution_passed"])
+        self.assertFalse(report["compatibility_gate_passed"])
+        self.assertFalse(report["ci_gate_passed"])
         self.assertEqual(report["pair"]["flash_readiness"], "NOT_ASSESSED")
 
     def test_vintf_parse_errors_fail_gate(self):
