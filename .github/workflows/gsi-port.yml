@@ -18,6 +18,7 @@ on:
       - tools/patch_transaction.py
       - tools/a31_pair_assessment.py
       - tools/vintf_compare.py
+      - tools/sepolicy_compile_audit.py
       - gsi/property_contexts_audit.py
   workflow_dispatch:
     inputs:
@@ -142,7 +143,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             android-sdk-libsparse-utils xz-utils zstd p7zip-full unzip wget \
-            erofs-utils e2fsprogs zip file lz4 xxd binutils
+            erofs-utils e2fsprogs zip file lz4 xxd binutils secilc
           PAYLOAD_DUMPER_URL="https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz"
           PAYLOAD_DUMPER_SHA256="bbbb53a71955c69272afdef7bc7e83a1bb1770f453d0c21dcaf61a3ba0463c11"
           curl -fL --retry 4 --max-filesize 10485760 "$PAYLOAD_DUMPER_URL" -o /tmp/payload-dumper-go.tar.gz
@@ -536,6 +537,37 @@ jobs:
                 "property_conflicts=",len(r["property_conflicts"]))
           PY
 
+      - name: Compile split SELinux policy against A31 kernel ceiling
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          # The public A31 4.14.186 baseline declares POLICYDB_VERSION_MAX=31.
+          # Prefer the exact FCM kernel-sepolicy-version when present; otherwise
+          # compile at 31 explicitly as an ASSUMED diagnostic, never an exact pass.
+          sudo python3 ../kit/tools/sepolicy_compile_audit.py \
+            --system-root sysroot --vendor-root vendor-root \
+            --report sepolicy-compile-report.json \
+            --fallback-kernel-policy-version 31 \
+            --target-kernel-policy-max 31
+          sudo chown "$USER":"$USER" sepolicy-compile-report.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open("sepolicy-compile-report.json"))
+          print("Split SELinux compile:",r["status"],
+                "kernel_sepolicy_version=",r.get("kernel_sepolicy_version"),
+                "assumed=",r.get("kernel_version_assumed"),
+                "vendor_policy=",r.get("vendor_plat_sepolicy_version"),
+                "policy_files=",len(r.get("policy_files",[])),
+                "returncode=",r.get("returncode"))
+          with open("../$GITHUB_STEP_SUMMARY","a") as out:
+              out.write("## Split SELinux policy compile\\n")
+              out.write(f"- Status: **{r['status']}**\\n")
+              out.write(f"- Kernel policy version: **{r.get('kernel_sepolicy_version')}** (assumed: {r.get('kernel_version_assumed')})\\n")
+              out.write(f"- Vendor policy version: **{r.get('vendor_plat_sepolicy_version')}**\\n")
+              out.write(f"- Compiled inputs: **{len(r.get('policy_files',[]))}**\\n")
+          PY
+
       - name: Repack image-only output
         if: steps.normalize.outputs.processable == 'true'
         env:
@@ -679,6 +711,7 @@ jobs:
             work/vintf-static-comparison.json
             work/vintf-audit.log
             work/vintf-audit.exit-code
+            work/sepolicy-compile-report.json
             work/system-tree-audit.json
             work/system-tree-audit.txt
             work/erofs-source-metadata.json
