@@ -102,7 +102,7 @@ class Tests(unittest.TestCase):
                 '<manifest type="device" target-level="1"><hal format="hidl" name="android.hardware.foo" version="1.1">'
                 '<interface name="IFoo"><instance>default</instance></interface></hal></manifest>'
             )
-            result = compare(target, donor)
+            result = compare(str(target), str(donor))
             matrix = result["matrix_compatibility"]
             self.assertEqual(matrix["framework_requirement_count"], 1)
             self.assertEqual(len(matrix["framework"]["satisfied"]), 1)
