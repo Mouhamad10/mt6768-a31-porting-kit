@@ -1,15 +1,85 @@
-import pathlib,sys,tempfile,unittest
-sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"tools"))
+import pathlib
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
 from vintf_compare import compare
+
+
 class Tests(unittest.TestCase):
- def test_missing_interface_and_metadata(self):
-  with tempfile.TemporaryDirectory() as td:
-   t=pathlib.Path(td)/"t";d=pathlib.Path(td)/"d";t.mkdir();d.mkdir()
-   (t/"manifest.xml").write_text('<manifest><hal name="android.hardware.foo" transport="hwbinder"><interface name="IFoo"><instance>default</instance></interface></hal></manifest>')
-   (d/"manifest.xml").write_text('<manifest><hal name="android.hardware.foo" transport="hwbinder"><interface name="IFoo"><instance>default</instance></interface></hal><hal name="android.hardware.bar"><interface name="IBar"><instance>default</instance></interface></hal></manifest>')
-   r=compare(t,d);self.assertEqual(len(r["donor_only_entries"]),1);self.assertEqual(r["donor_only_entries"][0]["package"],"android.hardware.bar");self.assertEqual(len(r["shared_entries"]),1)
- def test_parse_failure_skipped(self):
-  with tempfile.TemporaryDirectory() as td:
-   t=pathlib.Path(td)/"t";d=pathlib.Path(td)/"d";t.mkdir();d.mkdir();(t/"bad.xml").write_text("<oops");(d/"x.xml").write_text("<manifest/>")
-   self.assertEqual(compare(t,d)["target_entries"],[])
-if __name__=="__main__":unittest.main()
+    def test_standard_child_element_manifest_and_metadata(self):
+        with tempfile.TemporaryDirectory() as td:
+            target = pathlib.Path(td) / "target"
+            donor = pathlib.Path(td) / "donor"
+            target.mkdir()
+            donor.mkdir()
+            (target / "manifest.xml").write_text(
+                '<manifest><hal format="hidl"><name>android.hardware.foo</name>'
+                '<transport>hwbinder</transport><version>1.0</version>'
+                '<interface><name>IFoo</name><instance>default</instance></interface>'
+                '</hal></manifest>'
+            )
+            (donor / "manifest.xml").write_text(
+                '<manifest><hal format="hidl"><name>android.hardware.foo</name>'
+                '<transport>hwbinder</transport><version>1.1</version>'
+                '<interface><name>IFoo</name><instance>default</instance></interface>'
+                '</hal><hal><name>android.hardware.bar</name>'
+                '<interface><name>IBar</name><instance>default</instance></interface>'
+                '</hal></manifest>'
+            )
+            result = compare(target, donor)
+            self.assertTrue(result["comparison_complete"])
+            self.assertEqual(len(result["donor_only_entries"]), 1)
+            self.assertEqual(result["donor_only_entries"][0]["package"], "android.hardware.bar")
+            self.assertEqual(len(result["shared_entries"]), 1)
+            self.assertEqual(
+                result["shared_entries"][0]["metadata_difference"]["version"],
+                {"target": "1.0", "donor": "1.1"},
+            )
+
+    def test_attribute_compatibility_and_fqname(self):
+        with tempfile.TemporaryDirectory() as td:
+            target = pathlib.Path(td) / "target"
+            donor = pathlib.Path(td) / "donor"
+            target.mkdir()
+            donor.mkdir()
+            (target / "manifest.xml").write_text(
+                '<manifest><hal name="android.hardware.foo">'
+                '<interface name="IFoo"><instance>default</instance></interface>'
+                '</hal></manifest>'
+            )
+            (donor / "manifest.xml").write_text(
+                '<manifest><hal name="android.hardware.foo">'
+                '<fqname>@1.0::IFoo/default</fqname></hal></manifest>'
+            )
+            result = compare(target, donor)
+            self.assertTrue(result["comparison_complete"])
+            self.assertEqual(len(result["shared_entries"]), 1)
+            self.assertEqual(result["shared_entries"][0]["donor"]["version"], "1.0")
+
+    def test_malformed_xml_marks_inventory_incomplete(self):
+        with tempfile.TemporaryDirectory() as td:
+            target = pathlib.Path(td) / "target"
+            donor = pathlib.Path(td) / "donor"
+            target.mkdir()
+            donor.mkdir()
+            (target / "bad.xml").write_text("<oops")
+            (donor / "manifest.xml").write_text("<manifest/>")
+            result = compare(target, donor)
+            self.assertFalse(result["comparison_complete"])
+            self.assertEqual(len(result["parse_errors"]["target"]), 1)
+            self.assertIn("bad.xml", result["parse_errors"]["target"][0]["file"])
+            self.assertIn("INCOMPLETE", result["assessment"])
+
+    def test_missing_tree_is_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            target = pathlib.Path(td) / "missing"
+            donor = pathlib.Path(td) / "donor"
+            donor.mkdir()
+            with self.assertRaises(FileNotFoundError):
+                compare(target, donor)
+
+
+if __name__ == "__main__":
+    unittest.main()
