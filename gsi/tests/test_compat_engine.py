@@ -212,8 +212,10 @@ class EngineTests(unittest.TestCase):
     def test_workflow_has_eroFS_tree_processing_and_no_passthrough(self):
         workflow=pathlib.Path(__file__).resolve().parents[2]/".github"/"workflows"/"gsi-port.yml"
         text=workflow.read_text()
-        self.assertIn('mount -t erofs -o loop,ro system.raw sysroot',text)
+        self.assertIn('fsck.erofs --extract=extracted --xattrs system.raw',text)
+        self.assertIn('full inode and compressed-data scan performed by fsck.erofs',text)
         self.assertIn('echo "SRC=tree" > src.txt',text)
+        self.assertNotIn('mount -t erofs -o loop,ro system.raw sysroot',text)
         self.assertIn('SRC=(mount|tree)',text)
         self.assertIn("tools/erofs_rebuild.py",text)
         builder=(pathlib.Path(__file__).resolve().parents[2]/"tools"/"erofs_rebuild.py").read_text()
