@@ -33,3 +33,16 @@ The optional vendor tree must come from the exact target device/build being eval
 - No library, manifest, init script, linker config or partition content is modified.
 
 The tool is designed to prevent unsafe “copy missing .so” guesses. Every future library addition must cite the requester path, exact DT_NEEDED name, candidate provider path, ABI evidence, namespace visibility, SHA-256 and a target boot/service validation.
+
+## Integrated A31 reference vendor
+
+The GSI workflow additionally downloads the published A31 Lumi vendor reference and verifies both transfer and decompressed-image SHA-256 before mounting it read-only with `ro,noload`:
+
+- Release: `Mouhamad10/oneos-a31`, `vendor-lumi-ext4-v1`
+- Model/SoC: SM-A315F / MT6768
+- Compressed SHA-256: `a4c0fa5756b62c7e4d55940aed2bdf33cd4077dd89c8fbc93b1365b73d0c76df`
+- Raw image SHA-256: `5b04a1d931a461ed946fa07e6f7aef771f127253b629ce499dfe92883b267ef0`
+
+When verification and mount succeed, the workflow passes `--vendor-tree vendor-root` and records cross-partition dependency candidates. If download, hash verification, decompression or read-only mount fails, it records the reason and runs the system-only audit; vendor dependencies remain explicitly unassessed. The mounted image is never modified.
+
+This is the published Lumi vendor reference, not a claim that every user's currently flashed vendor partition is byte-identical. If the device uses a different vendor build, compare against that exact extracted vendor tree before making a final device-specific compatibility decision.
