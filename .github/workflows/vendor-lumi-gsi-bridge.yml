@@ -46,13 +46,30 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work/vendor-source
+          curl -fLsS --retry 6 --retry-all-errors --retry-delay 5 \
+            https://api.github.com/repos/Mouhamad10/oneos-a31/releases/tags/vendor-lumi-ext4-v1 \
+            -o work/vendor-source/release.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          release = json.loads(Path("work/vendor-source/release.json").read_text())
+          assert release.get("tag_name") == "vendor-lumi-ext4-v1", "unexpected vendor release tag"
+          assets = [a for a in release.get("assets", []) if a.get("name") == "vendor_a31_lumi.img.gz"]
+          assert len(assets) == 1, "expected exactly one vendor image asset"
+          asset = assets[0]
+          assert asset.get("state") == "uploaded" and asset.get("content_type") == "application/gzip"
+          assert asset.get("digest") == "sha256:a4c0fa5756b62c7e4d55940aed2bdf33cd4077dd89c8fbc93b1365b73d0c76df", "published compressed asset digest changed"
+          assert asset.get("size") == 355133103, "published vendor asset size changed"
+          PY
           curl -fL --retry 6 --retry-all-errors --retry-delay 5 \
             https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz \
             -o work/vendor-source/vendor_a31_lumi.img.gz
           test -s work/vendor-source/vendor_a31_lumi.img.gz
-          echo "5b04a1d931a461ed946fa07e6f7aef771f127253b629ce499dfe92883b267ef0  work/vendor-source/vendor_a31_lumi.img.gz" | sha256sum -c -
+          echo "a4c0fa5756b62c7e4d55940aed2bdf33cd4077dd89c8fbc93b1365b73d0c76df  work/vendor-source/vendor_a31_lumi.img.gz" | sha256sum -c -
+          gzip -t work/vendor-source/vendor_a31_lumi.img.gz
           gzip -dc work/vendor-source/vendor_a31_lumi.img.gz > work/vendor.img
           test -s work/vendor.img
+          echo "5b04a1d931a461ed946fa07e6f7aef771f127253b629ce499dfe92883b267ef0  work/vendor.img" | sha256sum -c -
           test "$(blkid -p -s TYPE -o value work/vendor.img)" = "ext4"
           cp work/vendor.img work/vendor-original.img
           echo "Vendor release asset verified and expanded to ext4."
