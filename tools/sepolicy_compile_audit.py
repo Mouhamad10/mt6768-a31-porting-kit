@@ -101,7 +101,7 @@ def main():
                            "vendor_plat_sepolicy_version":vendor_version,
                            "reason":f"GSI matrix requires kernel sepolicy {matrix_version}, above verified target maximum {args.kernel_policy_max}.",
                            "status":"INCOMPATIBLE_MATRIX_REQUIREMENT"})
-            report_path.write_text(json.dumps(report,indent=2)+"\\n")
+            report_path.write_text(json.dumps(report,indent=2)+"\n")
             print(json.dumps({"status":report["status"],"reason":report["reason"]},indent=2))
             return 2
         if matrix_version is None and args.kernel_policy_max is None:
