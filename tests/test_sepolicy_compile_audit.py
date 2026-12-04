@@ -120,7 +120,7 @@ class SepolicyCompileAuditTests(unittest.TestCase):
 
     def test_inline_nlmsg_allowx_rule_is_detected(self):
         path=self.system/"system/etc/selinux/plat_sepolicy.cil"
-        path.write_text("(allowx domain_a domain_b socket_class (nlmsg netlink_route_socket (0x12)))\\n")
+        path.write_text("(allowx domain_a domain_b socket_class (nlmsg netlink_route_socket (0x12)))\n")
         _,_,_,files,_,_=audit.build_inputs(self.system,self.vendor)
         features=audit.scan_cil_features(files)
         self.assertEqual(features["active_nlmsg_xperm_rule_count"],1)
@@ -148,8 +148,8 @@ class SepolicyCompileAuditTests(unittest.TestCase):
 
     def test_netlink_xperm_policycap_without_active_rules_is_compatible(self):
         path=self.system/"system/etc/selinux/plat_sepolicy.cil"
-        path.write_text("(policycap netlink_xperm)\\n"
-                        "(permissionx route_messages (nlmsg netlink_route_socket (0x12)))\\n")
+        path.write_text("(policycap netlink_xperm)\n"
+                        "(permissionx route_messages (nlmsg netlink_route_socket (0x12)))\n")
         fake=self.fake_secilc()
         result=self.run_cli(fake,"--target-kernel-policy-max","31",
                             "--target-kernel-nlmsg-xperm","unsupported")
@@ -163,7 +163,7 @@ class SepolicyCompileAuditTests(unittest.TestCase):
 
     def test_unclassified_xperm_rule_remains_unverified(self):
         path=self.system/"system/etc/selinux/plat_sepolicy.cil"
-        path.write_text("(allowx domain_a domain_b socket_class unknown_permissionx)\\n")
+        path.write_text("(allowx domain_a domain_b socket_class unknown_permissionx)\n")
         fake=self.fake_secilc()
         result=self.run_cli(fake,"--target-kernel-policy-max","31",
                             "--target-kernel-nlmsg-xperm","unsupported")
