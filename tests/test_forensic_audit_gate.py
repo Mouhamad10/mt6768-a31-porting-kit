@@ -43,7 +43,7 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertEqual(report["status"], "AUDIT_COMPLETE_WITH_ASSUMPTIONS")
         self.assertTrue(report["ci_gate_passed"])
         self.assertEqual(report["selinux"]["result"], "PASS_ASSUMED_VERSION")
-        self.assertTrue(any("assumed fallback" in x for x in report["warnings"]))
+        self.assertTrue(any("explicit fallback" in x for x in report["warnings"]))
 
     def test_kernel_feature_mismatch_fails_ci_gate(self):
         sepolicy, pair, vintf = fixtures()
