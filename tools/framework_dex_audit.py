@@ -9,7 +9,7 @@ import struct
 import zipfile
 import zlib
 
-DEX_MAGIC = re.compile(rb"^dex\\n(0[0-9]{2})\\0$")
+DEX_MAGIC = re.compile(rb"^dex\n(0[0-9]{2})\0$")
 MAX_DEX = 10000
 MAX_ARCHIVE_MEMBERS = 20000
 MAX_TEXT_BYTES = 4 * 1024 * 1024\nMAX_DEX_BYTES = 256 * 1024 * 1024
@@ -131,7 +131,7 @@ def main():
                 if path.stat().st_size > MAX_TEXT_BYTES:
                     continue
                 text = path.read_text(errors="replace")
-                for token in re.findall(r"(?:/system/framework/|/system_ext/framework/)[A-Za-z0-9_./+-]+\\.jar", text):
+                for token in re.findall(r"(?:/system/framework/|/system_ext/framework/)[A-Za-z0-9_./+-]+\.jar", text):
                     boot_refs.add(token)
             except OSError:
                 pass
