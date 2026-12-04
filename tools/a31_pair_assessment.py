@@ -172,6 +172,26 @@ def main():
                         wvkprov_evidence.append({"tree":label,"file":rel,"line":no,"text":snippet})
             except OSError: pass
 
+    wvkprov_services=[]
+    for p in v.rglob("*.rc"):
+        if p.is_symlink() or not p.is_file(): continue
+        try:
+            for no,line in enumerate(p.read_text(errors="replace").splitlines(),1):
+                match=re.match(r"\\s*service\\s+vendor\\.wvkprov_server_hal\\s+(\\S+)",line)
+                if not match: continue
+                command=match.group(1)
+                row={"file":p.relative_to(v).as_posix(),"line":no,"command":command,"binary_present":False}
+                if command.startswith("/vendor/"):
+                    candidate=v/command[len("/vendor/"):]
+                    try:
+                        resolved=candidate.resolve(strict=True)
+                        if resolved.is_relative_to(v) and resolved.is_file():
+                            row.update({"binary_present":True,"binary_path":resolved.relative_to(v).as_posix(),
+                                        "binary_sha256":digest(resolved),"binary_size":resolved.stat().st_size})
+                    except OSError: pass
+                wvkprov_services.append(row)
+        except OSError: pass
+
     review=[]
     if variant_mismatch:
         review.append({"id":"vendor_variant_mismatch","severity":"high","evidence":{"target":a.target_model,"vendor_fingerprint":vendor_fp,"vendor_variant":vendor_variant},
@@ -188,6 +208,9 @@ def main():
     if compressed_apex:
         review.append({"id":"compressed_apex_present","severity":"high","evidence":{"files":compressed_apex},
                        "action":"Inspect CAPEX payload/signatures and apexd support; only unpack/repack when exact package and signature conditions are understood."})
+    if any(not x["binary_present"] for x in wvkprov_services):
+        review.append({"id":"wvkprov_service_binary_missing","severity":"high","evidence":{"services":wvkprov_services},
+                       "action":"The vendor init RC declares the Widevine key-provisioning service but its command path did not resolve to a regular in-vendor executable; verify the symlink/partition payload before device testing."})
     if default0:
         review.append({"id":"vintf_c2_default0_candidate","severity":"medium","evidence":{"files":default0},
                        "action":"Cross-check service rc, manifest and GSI codec clients before considering the historical default0 removal."})
@@ -222,6 +245,7 @@ def main():
       "netd_reboot_on_failure":netd_reboot,
       "wvkprov_evidence":wvkprov_evidence,
       "wvkprov_files":wvkprov_files,
+      "wvkprov_services":wvkprov_services,
       "review_candidates":review,
       "automatic_mutations":[],
       "boot_compatibility":"NOT_ASSESSED",
