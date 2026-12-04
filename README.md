@@ -753,17 +753,32 @@ compatible or repaired.
 - The system audit recorded no ELF parse errors. The output metadata comparison is exact for the
   fields it records, but does not validate Android boot behavior.
 
-### Added SELinux compile gate
+### Split SELinux policy compile gate — active investigation
 
-The system workflow now runs `tools/sepolicy_compile_audit.py` against the extracted system/vendor
+The system workflow runs `tools/sepolicy_compile_audit.py` against the extracted system/vendor
 split CIL before EROFS rebuild. It prefers the exact VINTF
 `kernel-sepolicy-version`; if the source pair does not provide one, it compiles at the explicitly
 labelled fallback version 31. The A31 4.14.186 source baseline declares
-`POLICYDB_VERSION_MAX=31`. A fallback result is diagnostic (`PASS_ASSUMED_POLICY_VERSION`),
-not an exact FCM pass. The workflow records the complete compile report as
-`sepolicy-compile-report.json`; a failed compile, missing required input, timeout, or policy
-version above 31 blocks the build. The first fresh run containing this new gate is required before
-its result can be called validated.
+`POLICYDB_VERSION_MAX=31`. A fallback result is diagnostic
+(`PASS_ASSUMED_POLICY_VERSION`), not an exact FCM pass.
+
+**First real compile attempt (run #45) did not reach a policy verdict.** Ubuntu 24.04 supplied
+`secilc 3.5`, which rejected the Android 17 CIL construct `permissionx ... (nlmsg ...)` at
+`plat_sepolicy.cil:16415` with `Unknown permissionx kind, nlmsg`. This is a host-compiler
+language-version limitation, not proof that the A31 kernel rejects the policy. The run correctly
+blocked the image rebuild and uploaded the failure report; no new `system.img` was produced by
+that run.
+
+The workflow now builds a pinned **SELinux userspace 3.11** `libsepol` + `secilc` from official
+release source archives (SHA-256 verified before build), then uses that compiler for the same
+policy-version-31 compile. This version includes the `nlmsg` CIL syntax. The AOSP policy change
+introducing `nlmsg` explicitly retains the legacy netlink permissions for kernels below 6.13 and
+uses the new extended-permission rules for kernels 6.13 and later; therefore the presence of
+`nlmsg` syntax alone must not be treated as an automatic 4.14 blocker. A successful host compile
+still does **not** prove that the resulting policy can be loaded by this exact A31 kernel. The
+workflow records `sepolicy-compile-report.json`; compile failure, missing required input, timeout,
+or policy version above 31 blocks the image build. The first run using the pinned 3.11 compiler
+must complete before this gate can be called validated.
 
 ### Remaining blockers — do not paper over them
 
@@ -802,3 +817,8 @@ release metadata checks for exact asset name, declared size and pinned SHA-256 b
 This changes only the transport/authentication path; it does not relax source integrity checks.
 The corrected workflow is run #46; its completion is required before this intake correction and
 the new split-policy compile gate can be counted as CI-verified.
+
+
+SELinux references used for this gate: [SELinuxProject 3.11 release](https://github.com/SELinuxProject/selinux/releases/tag/3.11),
+[CIL permissionx syntax](https://github.com/SELinuxProject/selinux/blob/main/secilc/docs/cil_class_and_permission_statements.md),
+and [AOSP netlink xperm compatibility change](https://android.googlesource.com/platform/system/sepolicy/+/dd25127cc939a280a70091701691141a9aab584d).
