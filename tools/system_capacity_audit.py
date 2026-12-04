@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,13 @@ def lp_metadata_values(lp_report: dict[str, Any]) -> dict[str, Any]:
     allocated = group.get("allocated_partition_bytes")
     if not positive_int(allocated):
         raise ValueError("LP metadata report has no valid group allocation")
+    computed_group_headroom = max(0, group["maximum_size_bytes"] - allocated)
+    reported_group_headroom = group.get("remaining_within_group_bytes")
+    if reported_group_headroom is not None and reported_group_headroom != computed_group_headroom:
+        raise ValueError("LP metadata group headroom does not match maximum_size minus allocation")
+    total_allocated = capacity.get("total_allocated_partition_bytes")
+    if not positive_int(total_allocated):
+        raise ValueError("LP metadata report has no total allocated partition size")
     backing = lp_report.get("backing_block_device")
     if not isinstance(backing, dict):
         raise ValueError("LP metadata report has no backing block device metadata")
@@ -56,6 +64,12 @@ def lp_metadata_values(lp_report: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("LP metadata report has no valid alignment") from exc
     if not positive_int(alignment):
         raise ValueError("LP metadata alignment must be positive")
+    super_size = backing.get("size_bytes")
+    if not positive_int(super_size):
+        raise ValueError("LP metadata report has no valid super backing size")
+    super_sha = (lp_report.get("input") or {}).get("sha256")
+    if not isinstance(super_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", super_sha):
+        raise ValueError("LP metadata report has no valid super image SHA-256")
     return {
         "verified": True,
         "system_partition_limit_bytes": system["size_bytes"],
@@ -64,11 +78,11 @@ def lp_metadata_values(lp_report: dict[str, Any]) -> dict[str, Any]:
         "super_group_allocated_partition_bytes": allocated,
         "system_partition_group_headroom_bytes": max(0, group["maximum_size_bytes"] - allocated),
         "super_partition_alignment_bytes": alignment,
-        "super_partition_size_bytes": backing.get("size_bytes"),
-        "super_allocated_partition_bytes": capacity.get("total_allocated_partition_bytes"),
+        "super_partition_size_bytes": super_size,
+        "super_allocated_partition_bytes": total_allocated,
         "super_unallocated_bytes": capacity.get("unallocated_backing_bytes_upper_bound"),
         "lp_metadata_slot": lp_report.get("metadata_slot"),
-        "lp_super_image_sha256": (lp_report.get("input") or {}).get("sha256"),
+        "lp_super_image_sha256": super_sha,
         "stock_lp_resize_permission_established": capacity.get("resize_permission_established") is True,
     }
 
