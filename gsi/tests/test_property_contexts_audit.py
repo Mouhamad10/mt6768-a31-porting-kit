@@ -15,10 +15,10 @@ class PropertyContextsAuditTests(unittest.TestCase):
             root = pathlib.Path(td)
             p = root / "vendor_property_contexts"
             p.write_text(
-                "vendor.demo exact u:object_r:vendor_demo_prop:s0\n"
-                "vendor.demo exact u:object_r:other_prop:s0\n"
-                "vendor.demo. prefix u:object_r:vendor_demo_prefix:s0\n"
-                "vendor.demo.feature exact u:object_r:feature_prop:s0\n"
+                "vendor.demo u:object_r:vendor_demo_prop:s0 exact string\n"
+                "vendor.demo u:object_r:other_prop:s0 exact string\n"
+                "vendor.demo. u:object_r:vendor_demo_prefix:s0\n"
+                "vendor.demo.feature u:object_r:feature_prop:s0 exact string\n"
             )
             report = MODULE.audit(root)
             self.assertIn("vendor.demo", report["conflicting_exact_contexts"])
@@ -30,10 +30,10 @@ class PropertyContextsAuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
             (root / "system_property_contexts").write_text(
-                "init.svc.vendor.wvkprov_server_hal prefix u:object_r:system_prop:s0\n"
+                "init.svc.vendor.wvkprov_server_hal u:object_r:system_prop:s0 prefix\n"
             )
             (root / "vendor_property_contexts").write_text(
-                "init.svc.vendor.wvkprov_server_hal prefix u:object_r:vendor_prop:s0\n"
+                "init.svc.vendor.wvkprov_server_hal u:object_r:vendor_prop:s0 prefix\n"
             )
             report = MODULE.audit(root)
             rows = report["duplicate_prefix_keys"]["init.svc.vendor.wvkprov_server_hal"]
@@ -52,12 +52,28 @@ class PropertyContextsAuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
             (root / "vendor_property_contexts").write_text(
-                "init.svc.demo prefix u:object_r:demo_prop:s0\n"
-                "init.svc.demo prefix u:object_r:demo_prop:s0\n"
+                "init.svc.demo u:object_r:demo_prop:s0 prefix\n"
+                "init.svc.demo u:object_r:demo_prop:s0 prefix\n"
             )
             report = MODULE.audit(root)
             self.assertIn("init.svc.demo", report["duplicate_prefix_keys"])
             self.assertNotIn("init.svc.demo", report["conflicting_prefix_contexts"])
+
+    def test_aosp_default_prefix_and_exact_type_are_parsed_correctly(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "plat_property_contexts").write_text(
+                "ro.vendor. u:object_r:vendor_prop:s0\n"
+                "ro.vendor.build u:object_r:build_prop:s0 exact string\n"
+            )
+            report = MODULE.audit(root)
+            rows = {row["key"]: row for row in report["rules"]}
+            self.assertEqual("prefix", rows["ro.vendor."]["mode"])
+            self.assertEqual("exact", rows["ro.vendor.build"]["mode"])
+            self.assertEqual("u:object_r:build_prop:s0", rows["ro.vendor.build"]["context"])
+            self.assertEqual(["string"], rows["ro.vendor.build"]["extra"])
+            self.assertEqual(1, len(report["explicit_prefix_exact_overlap_candidates"]))
+            self.assertEqual([], report["parse_errors"])
 
     def test_comments_and_malformed_lines(self):
         with tempfile.TemporaryDirectory() as td:
