@@ -2,14 +2,14 @@ import hashlib, pathlib, struct, tempfile, unittest, zipfile, zlib, subprocess, 
 
 TOOL = pathlib.Path(__file__).resolve().parents[1] / "framework_dex_audit.py"
 
-def make_dex(version="039"):
+def make_dex(version="039", container_tail=0):
     header_size = 0x78 if version == "041" else 0x70
-    data = bytearray(header_size)
+    data = bytearray(header_size + container_tail)
     data[:8] = f"dex\n{version}\0".encode("ascii")
-    struct.pack_into("<III", data, 32, len(data), header_size, 0x12345678)
+    struct.pack_into("<III", data, 32, header_size, header_size, 0x12345678)
     if version == "041": struct.pack_into("<II", data, 0x70, len(data), 0)
-    data[12:32] = hashlib.sha1(data[32:]).digest()
-    struct.pack_into("<I", data, 8, zlib.adler32(data[12:]) & 0xffffffff)
+    data[12:32] = hashlib.sha1(data[32:header_size]).digest()
+    struct.pack_into("<I", data, 8, zlib.adler32(data[12:header_size]) & 0xffffffff)
     return bytes(data)
 
 class FrameworkDexAuditTests(unittest.TestCase):
@@ -45,6 +45,19 @@ class FrameworkDexAuditTests(unittest.TestCase):
             import json
             item=json.loads(out.read_text())["dex_files"][0]
             self.assertEqual(0x78,item["expected_header_size"])
+            self.assertEqual("valid",item["status"])
+
+
+    def test_dex_041_container_size_can_exceed_first_dex_file_size(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); (root/"system").mkdir()
+            (root/"system/classes.dex").write_bytes(make_dex("041", container_tail=64))
+            out=pathlib.Path(td)/"report.json"; proc=self.run_audit(root,out)
+            self.assertEqual(0,proc.returncode,proc.stdout+proc.stderr)
+            import json
+            item=json.loads(out.read_text())["dex_files"][0]
+            self.assertEqual(0x78+64,item["container_size"])
+            self.assertEqual(0x78,item["file_size"])
             self.assertEqual("valid",item["status"])
 
     def test_corrupt_dex_is_reported_and_returns_failure(self):
