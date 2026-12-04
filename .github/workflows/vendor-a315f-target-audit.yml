@@ -13,10 +13,10 @@ on:
       - "tools/sepolicy_compile_audit.py"
   workflow_dispatch:
     inputs:
-      gsi_url:
-        description: "RAW GSI system image URL"
+      system_image_run_id:
+        description: "GitHub Actions run ID that produced the verified a31-system-image artifact"
         required: true
-        default: "https://pixeldrain.com/api/file/TsrGCVBL?download"
+        default: "47299303600"
       label:
         description: "Artifact label"
         required: true
@@ -59,21 +59,33 @@ jobs:
           sudo fsck.erofs --extract=work/vendor/vendor-a315f-root work/vendor/vendor-a315f.erofs.img
           test -d work/vendor/vendor-a315f-root/etc/selinux
 
-      - name: Download and extract the selected RAW GSI
-        env:
-          GSI_URL: ${{ inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}
+      - name: Download verified A31 EROFS system image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: a31-system-image
+          path: work/system-image-artifact
+          repository: Mouhamad10/mt6768-a31-porting-kit
+          run-id: ${{ inputs.system_image_run_id || '47299303600' }}
+          github-token: ${{ github.token }}
+      - name: Download system build forensic reports
+        uses: actions/download-artifact@v4
+        with:
+          name: a31-filesystem-verification
+          path: work/system-build-report
+          repository: Mouhamad10/mt6768-a31-porting-kit
+          run-id: ${{ inputs.system_image_run_id || '47299303600' }}
+          github-token: ${{ github.token }}
+      - name: Verify and extract final EROFS system image
         run: |
           set -euo pipefail
           mkdir -p work/system-root
-          curl -fL --retry 8 --retry-all-errors --retry-delay 8 \
-            --connect-timeout 40 --max-time 1800 --max-filesize 17179869184 \
-            --progress-bar -o work/gsi.src "$GSI_URL"
-          python3 tools/gsi_extract.py work/gsi.src work/normalized --max-bytes 17179869184
-          test -s work/normalized/system.img
-          test "$(blkid -p -s TYPE -o value work/normalized/system.img)" = "ext4"
-          sha256sum work/gsi.src > work/gsi-source.sha256
-          sha256sum work/normalized/system.img > work/system-input.sha256
-          sudo mount -o loop,ro work/normalized/system.img work/system-root
+          cp work/system-image-artifact/system.img work/system.img
+          test -s work/system.img
+          sha256sum work/system.img | tee work/system-image.sha256
+          echo "${{ inputs.system_image_run_id || '47299303600' }}" > work/system-image-run-id.txt
+          test -s work/system-build-report/erofs-rebuild-report.json
+          sudo fsck.erofs --extract=work/system-root work/system.img
+          test -d work/system-root/system/etc/selinux
 
       - name: Run A31 pair, ELF, property-context and VINTF audits
         run: |
@@ -107,8 +119,7 @@ jobs:
           set -e
           sudo chown "$USER":"$USER" work/vintf-static-comparison.json \
             work/sepolicy-compile-audit.json work/vintf-audit.exit-code work/sepolicy-compile.exit-code
-          sudo umount work/system-root
-          echo "The EROFS vendor source was audited read-only and was not rebuilt or modified."
+          echo "The final EROFS system image and vendor source were audited read-only; neither image was modified."
 
       - name: Publish exact source image and forensic reports
         if: always()
@@ -130,7 +141,8 @@ jobs:
             work/vintf-audit.exit-code
             work/sepolicy-compile-audit.json
             work/sepolicy-compile.exit-code
-            work/gsi-source.sha256
-            work/system-input.sha256
+            work/system-image.sha256
+            work/system-image-run-id.txt
+            work/system-build-report/**
           if-no-files-found: warn
           retention-days: 14
