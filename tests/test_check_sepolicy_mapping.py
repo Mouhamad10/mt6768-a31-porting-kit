@@ -65,9 +65,9 @@ class MappingInspectionTests(unittest.TestCase):
     @mock.patch.object(mapping.subprocess, "run")
     def test_ext4_existing_directory_returns_mapping_names(self, run, _which):
         run.side_effect = [
-            mock.Mock(returncode=0, stdout="Filesystem UUID: abc\\n", stderr=""),
-            mock.Mock(returncode=0, stdout="Inode: 12\\nType: directory\\n", stderr=""),
-            mock.Mock(returncode=0, stdout="  13 100644 (1) 0 0 1024 31.0.cil\\n", stderr=""),
+            mock.Mock(returncode=0, stdout="Filesystem UUID: abc\n", stderr=""),
+            mock.Mock(returncode=0, stdout="Inode: 12\nType: directory\n", stderr=""),
+            mock.Mock(returncode=0, stdout="  13 100644 (1) 0 0 1024 31.0.cil\n", stderr=""),
         ]
         self.assertEqual(mapping.list_mapping_ext4(pathlib.Path("system.img")), ["31.0.cil"])
 
