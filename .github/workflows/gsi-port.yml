@@ -559,7 +559,7 @@ jobs:
                 "property_conflicts=",len(r["property_conflicts"]))
           PY
 
-      - name: Unmount verified A31 vendor reference
+      - name: Unmount SM-A315G comparison-only vendor donor
         if: always() && steps.normalize.outputs.processable == 'true'
         run: |
           if mountpoint -q work/vendor-root; then sudo umount work/vendor-root; fi
