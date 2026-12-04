@@ -50,7 +50,13 @@ def main():
     ap.add_argument("--vendor-root",required=True,type=Path)
     ap.add_argument("--system-root",required=True,type=Path)
     ap.add_argument("--target-model",default="SM-A315F")
-    ap.add_argument("--kernel",default="4.14.186")
+    ap.add_argument("--kernel",default="4.14.357")
+    ap.add_argument("--kernel-bpf-backport",default="5.15",
+                    help="Reported BPF backport baseline; operator-supplied unless independently verified")
+    ap.add_argument("--kernel-evidence",default="operator_supplied_unverified",
+                    choices=("operator_supplied_unverified","source_verified","device_verified"))
+    ap.add_argument("--kernel-test-status",default="not_tested",
+                    choices=("not_tested","openwrt_only","android_device_tested"))
     ap.add_argument("--report",required=True,type=Path)
     a=ap.parse_args()
     v=a.vendor_root.resolve(strict=True); s=a.system_root.resolve(strict=True)
@@ -84,6 +90,9 @@ def main():
             if p.is_file() and (p.name.endswith(".apex") or p.name.endswith(".capex") or "_compressed.apex" in p.name):
                 apex_files.append(p.name)
     vndk_apex=any(x=="com.android.vndk.v31.apex" for x in apex_files)
+    vndk_apex_versions=sorted({int(m.group(1)) for x in apex_files
+                               if (m:=re.fullmatch(r"com\\.android\\.vndk\\.v(\\d+)\\.apex",x))})
+    vndk32_apex_present="com.android.vndk.v32.apex" in apex_files
     vendor_vndk_apex_name=f"com.android.vndk.v{vndk_num}.apex" if vndk_num is not None else None
     vendor_vndk_apex_present=(vendor_vndk_apex_name in apex_files) if vendor_vndk_apex_name else None
     compressed_apex=[x for x in apex_files if x.endswith(".capex") or "_compressed.apex" in x]
@@ -211,8 +220,17 @@ def main():
                                    "vndk_apex_present":vendor_vndk_apex_present},
                        "action":action})
     if sdk_num and sdk_num>=37 and a.kernel.startswith("4.14"):
-        review.append({"id":"android17_kernel_compatibility","severity":"critical_review","evidence":{"sdk":sdk_num,"kernel":a.kernel},
-                       "action":"Audit netbpfload, BPF objects and epoll_pwait2. Historical A315G SDK37 patches are not reusable without exact SHA-256, ELF build-id, architecture and expected instruction bytes."})
+        review.append({"id":"android17_kernel_bpf_compatibility","severity":"review_required",
+                       "evidence":{"sdk":sdk_num,"kernel_base":a.kernel,
+                                   "reported_bpf_backport":a.kernel_bpf_backport,
+                                   "kernel_evidence":a.kernel_evidence,
+                                   "kernel_test_status":a.kernel_test_status},
+                       "action":"Do not infer BPF capability from the 4.14 base version alone. The reported 5.15 BPF backport must be verified against the exact A31 Android kernel source/config/patches; OpenWrt-only evidence is not proof of the Android boot kernel. Run the actual System BPF objects through that kernel's verifier. Check epoll_pwait2 syscall support separately; a BPF backport does not imply syscall 441 was backported."})
+        if a.kernel_evidence=="operator_supplied_unverified":
+            review.append({"id":"kernel_bpf_backport_unverified","severity":"medium",
+                           "evidence":{"reported_bpf_backport":a.kernel_bpf_backport,
+                                       "kernel_test_status":a.kernel_test_status},
+                           "action":"User reports an OpenWrt 4.14.357 tree with BPF 5.15; A31 Android runtime has not been tested. Keep this as an explicit lead, not a verified runtime capability."})
     if required_mapping and not mapping_present:
         review.append({"id":"selinux_mapping_missing","severity":"high","evidence":{"vendor_policy_version":vendor_policy_version,"required_mapping":required_mapping,"system_mapping_files":mapping_files},
                        "action":"Do not copy mappings blindly; validate split-policy inputs and secilc compilation."})
@@ -237,7 +255,10 @@ def main():
 
     report={
       "schema":"a31-vendor-gsi-pair-assessment-v1",
-      "target":{"model":a.target_model,"kernel":a.kernel},
+      "target":{"model":a.target_model,"kernel":a.kernel,
+                "reported_bpf_backport":a.kernel_bpf_backport,
+                "kernel_evidence":a.kernel_evidence,
+                "kernel_test_status":a.kernel_test_status},
       "system":{"sdk":sdk,"fingerprint":sys_fp,"vndk":first(sp,"ro.vndk.version"),
                 "property_file_count":len({x["file"] for rows in sp.values() for x in rows}),
                 "build_property_files":sorted({x["file"] for rows in sp.values() for x in rows})},
@@ -249,6 +270,9 @@ def main():
       "selinux":{"vendor_plat_sepolicy_vers":vendor_policy_version,"required_mapping":required_mapping,"mapping_present":mapping_present,"mapping_files":mapping_files},
       "apex":{"count":len(apex_files),"files":apex_files,"compressed":compressed_apex,
                "vndk_v31_apex_present":vndk_apex,
+               "vndk_apex_versions_present":vndk_apex_versions,
+               "vndk_v32_apex_present":vndk32_apex_present,
+               "vndk_v32_role":"not_required_for_vendor_vndk_31; compatibility payload for Vendor VNDK 32 devices",
                "vendor_vndk_apex_name":vendor_vndk_apex_name,
                "vendor_vndk_apex_present":vendor_vndk_apex_present},
       "kernel_sensitive_files":watch_files,
