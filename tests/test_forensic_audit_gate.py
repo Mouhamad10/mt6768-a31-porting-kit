@@ -171,7 +171,7 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertTrue(any("capacity cannot be certified" in x for x in report["blockers"]))
 
     def test_missing_vendor_bridge_fails_closed(self):
-        sepolicy, pair, vintf, _ = fixtures()
+        sepolicy, pair, vintf, _, capacity = fixtures()
         report = gate.assess(sepolicy, pair, vintf, {}, capacity)
         self.assertFalse(report["audit_execution_passed"])
         self.assertFalse(report["ci_gate_passed"])
@@ -179,21 +179,21 @@ class ForensicAuditGateTests(unittest.TestCase):
                             for x in report["blockers"]))
 
     def test_vendor_bridge_property_read_errors_fail_execution(self):
-        sepolicy, pair, vintf, _ = fixtures()
+        sepolicy, pair, vintf, _, capacity = fixtures()
         bridge = bridge_fixture(read_errors={"system": ["system/build.prop"], "vendor": []})
         report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertFalse(report["audit_execution_passed"])
         self.assertEqual(report["vendor_bridge"]["property_read_error_count"], 1)
 
     def test_vendor_bridge_mutations_fail_readonly_audit(self):
-        sepolicy, pair, vintf, _ = fixtures()
+        sepolicy, pair, vintf, _, capacity = fixtures()
         bridge = bridge_fixture(mutations=[{"path": "vendor/build.prop"}])
         report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertFalse(report["audit_execution_passed"])
         self.assertEqual(report["vendor_bridge"]["mutation_count"], 1)
 
     def test_vendor_bridge_property_conflicts_fail_compatibility_gate(self):
-        sepolicy, pair, vintf, _ = fixtures()
+        sepolicy, pair, vintf, _, capacity = fixtures()
         bridge = bridge_fixture(conflicts=["ro.product.device"])
         report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertTrue(report["audit_execution_passed"])
@@ -203,7 +203,7 @@ class ForensicAuditGateTests(unittest.TestCase):
     def test_cli_writes_json_and_markdown_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            policy, pair, vintf, bridge = fixtures(policy_status="FAIL_ASSUMED_POLICY_VERSION",
+            policy, pair, vintf, bridge, capacity = fixtures(policy_status="FAIL_ASSUMED_POLICY_VERSION",
                                                     assumed=True, returncode=255, output_size=0)
             capacity = capacity_fixture()
             for name, data in (("policy", policy), ("pair", pair), ("vintf", vintf), ("bridge", bridge), ("capacity", capacity)):
