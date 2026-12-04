@@ -43,7 +43,12 @@ class TargetProfileTests(unittest.TestCase):
         self.assertEqual(6794772480, profile["super_partition_size_bytes"])
         self.assertEqual(593920000, profile["super_unallocated_bytes"])
         self.assertIn("A315FXXS5DXB1", profile["capacity_source"])
-        self.assertIn("not_verified_group_maximum_size_not_captured", profile["system_partition_resize_status"])
+        self.assertEqual("main", profile["system_partition_group"])
+        self.assertEqual(6790578176, profile["system_partition_group_maximum_size_bytes"])
+        self.assertEqual(6200852480, profile["super_group_allocated_partition_bytes"])
+        self.assertEqual(589725696, profile["super_group_headroom_bytes"])
+        self.assertEqual(1048576, profile["super_partition_alignment_bytes"])
+        self.assertIn("live_device_LP_metadata_not_verified", profile["system_partition_resize_status"])
 
     def test_a315f_stock_vendor_reference_is_exact_target_variant(self):
         profile = PROFILES["profiles"]["SM-A315F"]["stock_vendor_reference"]
