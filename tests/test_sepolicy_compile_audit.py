@@ -126,6 +126,26 @@ class SepolicyCompileAuditTests(unittest.TestCase):
         self.assertEqual(features["active_nlmsg_xperm_rule_count"],1)
         self.assertTrue(any(x["feature"]=="inline_nlmsg_xperm_rule" for x in features["evidence"]))
 
+    def test_permissionx_declaration_and_allowx_reference_can_be_split_across_cil_files(self):
+        plat=self.system/"system/etc/selinux/plat_sepolicy.cil"
+        vendor=self.vendor/"etc/selinux/vendor_sepolicy.cil"
+        plat.write_text("(permissionx route_messages (nlmsg netlink_route_socket (0x12)))\n")
+        vendor.write_text("(allowx domain_a domain_b socket_class route_messages)\n")
+        _,_,_,files,_,_=audit.build_inputs(self.system,self.vendor)
+        features=audit.scan_cil_features(files)
+        self.assertEqual(features["active_nlmsg_xperm_rule_count"],1)
+        self.assertTrue(any(item["path"]==str(vendor) and item["feature"]=="xperm_rule"
+                            for item in features["evidence"]))
+
+    def test_ioctl_xperm_is_not_misclassified_as_nlmsg(self):
+        path=self.system/"system/etc/selinux/plat_sepolicy.cil"
+        path.write_text("(permissionx ioctl_commands (ioctl (0x5401)))\n"
+                        "(allowx domain_a domain_b file ioctl_commands)\n")
+        _,_,_,files,_,_=audit.build_inputs(self.system,self.vendor)
+        features=audit.scan_cil_features(files)
+        self.assertTrue(features["ioctl_xperm"])
+        self.assertEqual(features["active_nlmsg_xperm_rule_count"],0)
+
     def test_netlink_xperm_policycap_alone_is_not_mislabeled_as_active_use(self):
         path=self.system/"system/etc/selinux/plat_sepolicy.cil"
         path.write_text("(policycap netlink_xperm)\\n")
