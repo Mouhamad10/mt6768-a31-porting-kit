@@ -127,7 +127,7 @@ def main():
                     dex_count += 1
                 except OSError as exc:
                     report["archive_errors"].append({"path": rel(path, root), "error": str(exc)})
-        if suffix in (".prop", ".rc", ".xml", ".txt", ".config"):
+        if suffix in (".prop", ".rc", ".xml", ".txt", ".config", ".prof"):
             try:
                 if path.stat().st_size > MAX_TEXT_BYTES:
                     continue
