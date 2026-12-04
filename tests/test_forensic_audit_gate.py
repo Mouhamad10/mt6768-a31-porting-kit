@@ -80,7 +80,7 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertFalse(report["ci_gate_passed"])
         self.assertEqual(report["vintf"]["parse_error_count"], 1)
 
-    def test_policycap_without_active_nlmsg_rule_is_review_warning_not_failure(self):
+    def test_policycap_without_active_nlmsg_rule_blocks_until_verified(self):
         sepolicy, pair, vintf = fixtures(policy_status="TARGET_KERNEL_FEATURE_UNVERIFIED", assumed=True)
         sepolicy["target_kernel_feature_compatible"] = None
         sepolicy["cil_features"] = {
