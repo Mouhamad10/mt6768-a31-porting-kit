@@ -154,7 +154,7 @@ jobs:
           test -n "$PAYLOAD_BIN" || { echo "::error::payload-dumper-go archive did not contain the expected binary"; exit 1; }
           sudo install -m 0755 "$PAYLOAD_BIN" /usr/local/bin/payload-dumper-go
 
-      - name: Download and extract exact SM-A315F Lumi vendor policy reference
+      - name: Download and extract pinned Lumi donor vendor policy reference (fingerprint checked; A315G/A315F mismatch retained)
         run: |
           set -euo pipefail
           mkdir -p work/vendor-root work/vendor-source
@@ -553,7 +553,8 @@ jobs:
           tar -xzf "$ROOT/libsepol-3.11.tar.gz" -C "$ROOT/src"
           tar -xzf "$ROOT/secilc-3.11.tar.gz" -C "$ROOT/src"
           SEPOL_DIR="$(find "$ROOT/src" -type f -path '*/src/Makefile' -print -quit | sed 's#/src/Makefile$##')"
-          SECILC_MAKEFILE="$(find "$ROOT/src" -type f -path '*/secilc*/Makefile' -print -quit)"
+          # Match only the project-root Makefile; the broader pattern can select secilc/docs/Makefile.
+          SECILC_MAKEFILE="$(find "$ROOT/src" -type f -path '*/secilc/Makefile' -print -quit)"
           SECILC_DIR="$(dirname "$SECILC_MAKEFILE")"
           test -n "$SEPOL_DIR" && test -f "$SEPOL_DIR/src/Makefile"
           test -n "$SECILC_DIR" && test -f "$SECILC_DIR/Makefile"
