@@ -128,10 +128,19 @@ def repair(system_root: Path, apply: bool = False, backup_dir: Path | None = Non
         "schema": "a31-default-permissions-xml-repair-v1",
         "system_root": str(root),
         "mode": "apply" if apply else "dry_run",
-        "read_only": not apply,
+        "read_only": True,
         "mutations": [],
+        "rollbacks": [],
         "files": [],
     }
+    planned = []
+    blocker_statuses = {
+        "BLOCKED", "HASH_MISMATCH_REVIEW_REQUIRED", "PATCH_PRECONDITION_FAILED",
+        "POSTCONDITION_FAILED", "SEMANTIC_DIFF",
+    }
+
+    # Preflight every candidate before changing either file. A mismatch in one
+    # file must never leave the other file partially repaired.
     for relative, spec in REPAIRS.items():
         candidate = root / relative
         if not candidate.exists() and not candidate.is_symlink():
@@ -170,48 +179,96 @@ def repair(system_root: Path, apply: bool = False, backup_dir: Path | None = Non
         if exception_packages(original) != exception_packages(patched):
             report["files"].append({"path": relative, "status": "SEMANTIC_DIFF", "reason": "exception package list changed"})
             continue
-        new_hash = digest(patched)
         row = {
-            "path": relative, "status": "WOULD_REPAIR" if not apply else "APPLIED",
-            "source_sha256": source_hash, "output_sha256": new_hash,
+            "path": relative, "status": "WOULD_REPAIR",
+            "source_sha256": source_hash, "output_sha256": digest(patched),
             "source_size_bytes": len(original), "output_size_bytes": len(patched),
             "permission_node_count": len(permission_nodes(patched)),
             "exception_packages": [x.decode("utf-8", "replace") for x in exception_packages(patched)],
             "change": spec["kind"],
         }
-        if apply:
-            backup_root = backup_dir.resolve()
-            backup_path = backup_root / relative
-            if backup_path.exists() or backup_path.is_symlink():
-                row["status"] = "BACKUP_EXISTS_BLOCKED"
-                row["reason"] = str(backup_path)
-                report["files"].append(row)
-                continue
-            backup_path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, backup_path, follow_symlinks=False)
-            try:
-                _atomic_write(path, patched, path)
-                actual = path.read_bytes()
-                if digest(actual) != new_hash or not parse_xml(actual)[0]:
-                    raise RuntimeError("post-write hash/XML verification failed")
-                report["mutations"].append({"path": relative, "backup": str(backup_path), "source_sha256": source_hash, "output_sha256": new_hash})
-            except Exception as exc:
-                _atomic_write(path, original, path)
-                row["status"] = "ROLLED_BACK"
-                row["reason"] = str(exc)
-                report["files"].append(row)
-                continue
-        report["files"].append(row)
-    statuses = [x["status"] for x in report["files"]]
-    if any(s in ("BLOCKED", "PATCH_PRECONDITION_FAILED", "POSTCONDITION_FAILED", "SEMANTIC_DIFF", "BACKUP_EXISTS_BLOCKED", "ROLLED_BACK") for s in statuses):
+        planned.append({"path": path, "relative": relative, "original": original, "patched": patched, "row": row})
+
+    if any(row["status"] in blocker_statuses for row in report["files"]):
         report["status"] = "REVIEW_REQUIRED"
-    elif any(s == "HASH_MISMATCH_REVIEW_REQUIRED" for s in statuses):
-        report["status"] = "REVIEW_REQUIRED"
-    elif any(s in ("WOULD_REPAIR", "APPLIED") for s in statuses):
-        report["status"] = "DRY_RUN_READY" if not apply else "REPAIRS_APPLIED"
-    else:
+        return report
+
+    if not apply:
+        report["files"].extend(item["row"] for item in planned)
+        report["status"] = "DRY_RUN_READY" if planned else "NO_CHANGES"
+        return report
+
+    if not planned:
         report["status"] = "NO_CHANGES"
-    report["read_only"] = len(report["mutations"]) == 0
+        return report
+
+    backup_root = backup_dir.resolve()
+    if backup_dir.is_symlink():
+        report["status"] = "REVIEW_REQUIRED"
+        report["files"].append({"status": "BLOCKED", "reason": "backup directory must not be a symlink"})
+        return report
+    backup_paths = []
+    for item in planned:
+        backup_path = backup_root / item["relative"]
+        if backup_path.exists() or backup_path.is_symlink():
+            report["status"] = "REVIEW_REQUIRED"
+            report["files"].append({"path": item["relative"], "status": "BACKUP_EXISTS_BLOCKED", "reason": str(backup_path)})
+            return report
+        backup_paths.append(backup_path)
+
+    # Create every backup before the first mutation.
+    try:
+        for item, backup_path in zip(planned, backup_paths):
+            backup_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(item["path"], backup_path, follow_symlinks=False)
+            if digest(backup_path.read_bytes()) != digest(item["original"]):
+                raise RuntimeError(f"backup verification failed: {item['relative']}")
+    except Exception as exc:
+        report["status"] = "REVIEW_REQUIRED"
+        report["files"].append({"status": "BACKUP_FAILED", "reason": str(exc)})
+        return report
+
+    applied = []
+    try:
+        for item, backup_path in zip(planned, backup_paths):
+            _atomic_write(item["path"], item["patched"], item["path"])
+            actual = item["path"].read_bytes()
+            if digest(actual) != item["row"]["output_sha256"] or not parse_xml(actual)[0]:
+                raise RuntimeError(f"post-write verification failed: {item['relative']}")
+            applied.append(item)
+            item["row"]["status"] = "APPLIED"
+            report["mutations"].append({
+                "path": item["relative"], "backup": str(backup_path),
+                "source_sha256": item["row"]["source_sha256"],
+                "output_sha256": item["row"]["output_sha256"],
+            })
+    except Exception as exc:
+        rollback_errors = []
+        for item in reversed(planned):
+            try:
+                current_hash = digest(item["path"].read_bytes())
+                if current_hash != item["row"]["source_sha256"]:
+                    _atomic_write(item["path"], item["original"], item["path"])
+                    if digest(item["path"].read_bytes()) != item["row"]["source_sha256"]:
+                        raise RuntimeError("rollback hash verification failed")
+                    report["rollbacks"].append({"path": item["relative"], "status": "ROLLED_BACK"})
+            except Exception as rollback_exc:
+                rollback_errors.append({"path": item["relative"], "error": str(rollback_exc)})
+        report["mutations"] = []
+        report["status"] = "ROLLBACK_FAILED" if rollback_errors else "ROLLED_BACK"
+        if rollback_errors:
+            report["rollback_errors"] = rollback_errors
+        report["failure_reason"] = str(exc)
+        report["read_only"] = not bool(report["rollbacks"])
+        for item in planned:
+            if item["row"]["status"] == "APPLIED":
+                item["row"]["status"] = "ROLLED_BACK"
+        report["files"].extend(item["row"] for item in planned)
+        return report
+
+    report["files"].extend(item["row"] for item in planned)
+    report["status"] = "REPAIRS_APPLIED"
+    report["read_only"] = False
     return report
 
 def main() -> int:
@@ -230,7 +287,7 @@ def main() -> int:
         return 2
     args.report.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps({"status": result["status"], "files": result["files"], "mutations": result["mutations"]}, indent=2))
-    return 0 if result["status"] != "FAIL" else 2
+    return 2 if result["status"] in ("FAIL", "REVIEW_REQUIRED", "ROLLBACK_FAILED", "ROLLED_BACK") else 0
 
 if __name__ == "__main__":
     raise SystemExit(main())
