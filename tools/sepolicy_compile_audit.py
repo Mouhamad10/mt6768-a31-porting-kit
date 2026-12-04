@@ -95,8 +95,8 @@ def scan_cil_features(files):
         re.S,
     )
     policycap_pattern = re.compile(r"[(]\s*policycap\s+netlink_xperm\b")
-    nlmsg_token_pattern = re.compile(r"\\bnlmsg\\b")
-    xperm_rule_pattern = re.compile(r"[(]\\s*(allowx|auditallowx|dontauditx|neverallowx)\\b")
+    nlmsg_token_pattern = re.compile(r"(?<![A-Za-z0-9_])nlmsg(?![A-Za-z0-9_])")
+    xperm_rule_pattern = re.compile(r"[(][ \t\r\n]*(allowx|auditallowx|dontauditx|neverallowx)(?![A-Za-z0-9_])")
     for path in files:
         try:
             source = path.read_text(errors="replace")
