@@ -1095,3 +1095,10 @@ The SDK 37 product matrix requires `com.google.android.moseyservice / IMoseyServ
 
 No System files were changed for this correction. The Vendor-only source/namespace/implementation blocker and exact requirements are documented in [docs/mosey-hal-source-gap.md](docs/mosey-hal-source-gap.md). The next source integration must either obtain permission and finish/adapt the Pixel namespace implementation, or provide the actual SDK 37 Android-namespace AIDL contract and compatible implementation. A VINTF-only declaration or no-op Binder stub is not counted as a completed HAL.
 
+
+
+### Vendor-only first-stage fstab patch — 2026-12-04
+
+The user confirmed that Product is removed from the A31 target layout and asked that Vendor be the only partition modified. A dedicated workflow now rebuilds the authentic SM-A315F FUS Vendor ext4 image after deleting the exact `product /product` entry from `/etc/fstab.mt6768`. The patch script changes no other fstab line, AVB flag, mount option, encryption setting, System image, LP metadata or kernel. The output must pass ext4 verification and prove that the Vendor mount remains while no Product mount remains. This is a Vendor-image filesystem patch, not a boot test.
+
+The audit gate now treats System image capacity as informational only, per operator direction. It still reports the stock FUS capacity evidence and keeps `flash_ready=false`; capacity no longer blocks the Vendor compatibility CI gate. The actual device logical System size is not being certified in this workflow.
