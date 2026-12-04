@@ -33,6 +33,7 @@ on:
         description: "Artifact label"
         required: true
         default: "oneui95-a315f-fus-xmlfix"
+      # A caller-supplied resized-device System limit overrides the stock FUS System size only; FUS group geometry remains reference-only.
       system_partition_limit_bytes:
         description: "Optional exact target logical System size in bytes after device-specific repartition; overrides stock FUS System size only"
         required: false
