@@ -42,8 +42,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work/vendor-source
-          curl -fL --retry 6 --retry-all-errors --retry-delay 5 \\
-            https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz \\
+          curl -fL --retry 6 --retry-all-errors --retry-delay 5 \
+            https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz \
             -o work/vendor-source/vendor_a31_lumi.img.gz
           test -s work/vendor-source/vendor_a31_lumi.img.gz
           echo "5b04a1d931a461ed946fa07e6f7aef771f127253b629ce499dfe92883b267ef0  work/vendor-source/vendor_a31_lumi.img.gz" | sha256sum -c -
@@ -73,7 +73,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work/vendor-root work/system-root
-          sudo e2fsck -f -y work/vendor.img
+          fsck_ext4() { sudo e2fsck -f -y "$1" || { rc=$?; [ "$rc" -eq 1 ] || return "$rc"; }; }
+          fsck_ext4 work/vendor.img
           sudo mount -o loop,rw work/vendor.img work/vendor-root
           sudo mount -o loop,ro work/normalized/system.img work/system-root
           cleanup() {
@@ -87,7 +88,7 @@ jobs:
           sudo chown "$USER":"$USER" work/vendor-gsi-bridge-report.json
           cleanup
           trap - EXIT
-          sudo e2fsck -f -y work/vendor.img
+          fsck_ext4 work/vendor.img
           sha256sum work/vendor.img > work/vendor-output.sha256
           sha256sum work/vendor-original.img > work/vendor-original.sha256
 
