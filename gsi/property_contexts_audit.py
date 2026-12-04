@@ -25,18 +25,33 @@ def parse_file(path, root):
             rows.append({"file": path.relative_to(root).as_posix(),
                          "line": number, "raw": raw, "parse_error": "fewer than 2 fields"})
             continue
-        key = cols[0]
-        if len(cols) > 2 and cols[1] in ("prefix", "exact"):
-            mode = cols[1]
-            context_index = 2
-        else:
-            # Legacy format: <property> <context> [optional type]
-            mode = "exact"
-            context_index = 1
+        # AOSP property_contexts grammar:
+        #   <property> <selinux_context> [exact] [type [enum values...]]
+        # Prefix is the default when the optional "exact" token is absent.
+        # Do not interpret the SELinux context as a match mode: doing so
+        # silently misclassified every canonical AOSP entry as exact.
+        key, context = cols[0], cols[1]
+        tail = cols[2:]
+        exact_positions = [i for i, token in enumerate(tail) if token == "exact"]
+        prefix_positions = [i for i, token in enumerate(tail) if token == "prefix"]
+        if exact_positions and prefix_positions:
+            rows.append({"file": path.relative_to(root).as_posix(),
+                         "line": number, "raw": raw,
+                         "parse_error": "both exact and prefix match modes specified"})
+            continue
+        if len(exact_positions) > 1 or len(prefix_positions) > 1:
+            rows.append({"file": path.relative_to(root).as_posix(),
+                         "line": number, "raw": raw,
+                         "parse_error": "duplicate match mode token"})
+            continue
+        mode = "exact" if exact_positions else "prefix"
+        mode_pos = exact_positions[0] if exact_positions else (
+            prefix_positions[0] if prefix_positions else None
+        )
+        extra = tail[:mode_pos] + tail[mode_pos + 1:] if mode_pos is not None else tail
         rows.append({
             "file": path.relative_to(root).as_posix(), "line": number,
-            "key": key, "mode": mode, "context": cols[context_index],
-            "extra": cols[context_index + 1:],
+            "key": key, "mode": mode, "context": context, "extra": extra,
         })
     return rows
 
