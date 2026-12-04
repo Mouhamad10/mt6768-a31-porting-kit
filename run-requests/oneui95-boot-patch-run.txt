@@ -1,0 +1,4 @@
+One UI 9.5 Android 17 GSI source: https://gofile.io/d/sOsXGKKg
+Target: Samsung Galaxy A31 SM-A315F / MT6768
+Requested operation: boot-only compatibility pass, EROFS LZ4HC level 12, density 420, 5995782144-byte system partition capacity gate.
+Boot compatibility mode: legacy-bpf-stopgap only. Do not perform unverified fstab or SELinux edits.
