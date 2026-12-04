@@ -279,7 +279,7 @@ def compare_abi(requester, provider):
             and requester.get(key) != provider.get(key)}
 
 
-def build_report(system, vendor, errors, apex_trees=None):
+def build_report(system, vendor, errors, apex_trees=None, vendor_identity=None, vendor_role='unspecified'):
     apex_trees = apex_trees or []
     apex_records = [item for row in apex_trees for item in row["tree"]["elf"]]
     all_records = system["elf"] + (vendor["elf"] if vendor else []) + apex_records
@@ -338,6 +338,9 @@ def build_report(system, vendor, errors, apex_trees=None):
         "system_root": system["root"],
         "vendor_root": vendor["root"] if vendor else None,
         "vendor_tree_supplied": vendor is not None,
+        "vendor_tree_identity": vendor_identity,
+        "vendor_tree_role": vendor_role,
+        "vendor_tree_is_target_match": vendor is not None and vendor_role == "target-match",
         "elf_count": len(all_records),
         "apex_payload_count": len(apex_trees),
         "apex_payload_elf_count": len(apex_records),
@@ -364,6 +367,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("system_tree", help="Extracted system-side tree")
     parser.add_argument("--vendor-tree", help="Optional matching stock A31 vendor/odm tree")
+    parser.add_argument("--vendor-identity", help="Human-readable vendor image identity/fingerprint")
+    parser.add_argument("--vendor-role", choices=("unspecified", "target-match", "comparison-only"),
+                        default="unspecified", help="Whether vendor is the exact target or only a comparison donor")
     parser.add_argument("--scan-apex-payloads", action="store_true",
                         help="mount flat APEX payload images read-only and include their ELF providers")
     parser.add_argument("--output", default="hal-elf-linker-audit.json")
@@ -372,7 +378,7 @@ def main():
     system = scan_tree(args.system_tree, "system", errors)
     vendor = scan_tree(args.vendor_tree, "vendor", errors) if args.vendor_tree else None
     apex_trees = scan_apex_payloads(args.system_tree, errors) if args.scan_apex_payloads else []
-    report = build_report(system, vendor, errors, apex_trees)
+    report = build_report(system, vendor, errors, apex_trees, args.vendor_identity, args.vendor_role)
     pathlib.Path(args.output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"output": args.output, "elf_count": report["elf_count"],
                       "dependency_summary": report["dependency_summary"],
@@ -381,6 +387,8 @@ def main():
                       "vintf_hal_count": len(report["vintf_hals"]),
                       "init_service_count": len(report["init_services"]),
                       "vendor_tree_supplied": report["vendor_tree_supplied"],
+                      "vendor_tree_identity": report["vendor_tree_identity"],
+                      "vendor_tree_role": report["vendor_tree_role"],
                       "error_count": len(errors),
                       "runtime_compatibility": report["runtime_compatibility"]}, indent=2))
 
