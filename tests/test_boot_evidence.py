@@ -9,10 +9,10 @@ from boot_evidence import extract
 class EvidenceTests(unittest.TestCase):
     def test_extract_order_and_types(self):
         log = (
-            "boot ok\\n"
-            "avc: denied { read }\\n"
-            "Fatal signal 11 (SIGSEGV)\\n"
-            "Kernel panic - not syncing: test\\n"
+            "boot ok\n"
+            "avc: denied { read }\n"
+            "Fatal signal 11 (SIGSEGV)\n"
+            "Kernel panic - not syncing: test\n"
         )
         result = extract(log)
         self.assertEqual(result["event_count"], 3)
@@ -24,22 +24,22 @@ class EvidenceTests(unittest.TestCase):
 
     def test_pid_clustering(self):
         result = extract(
-            "Service foo pid 123 exited with status 1\\n"
-            "Service foo pid 999 exited with status 1\\n"
+            "Service foo pid 123 exited with status 1\n"
+            "Service foo pid 999 exited with status 1\n"
         )
         self.assertEqual(len(result["clusters"]), 1)
         self.assertEqual(result["clusters"][0]["count"], 2)
 
     def test_limits_excerpt(self):
-        result = extract("CANNOT LINK EXECUTABLE: library missing\\n")
+        result = extract("CANNOT LINK EXECUTABLE: library missing\n")
         self.assertEqual(result["events"][0]["type"], "linker_missing")
         self.assertTrue(result["limitations"])
 
     def test_max_events_keeps_clusters_consistent(self):
         log = (
-            "avc: denied { read }\\n"
-            "Kernel panic - not syncing: first\\n"
-            "Fatal signal 11 (SIGSEGV)\\n"
+            "avc: denied { read }\n"
+            "Kernel panic - not syncing: first\n"
+            "Fatal signal 11 (SIGSEGV)\n"
         )
         result = extract(log, max_events=1)
         self.assertEqual(result["event_count"], 1)
@@ -50,7 +50,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertTrue(result["truncated"])
 
     def test_max_events_exact_limit_is_not_truncated(self):
-        result = extract("avc: denied\\n", max_events=1)
+        result = extract("avc: denied\n", max_events=1)
         self.assertEqual(result["event_count"], 1)
         self.assertNotIn("truncated", result)
 
