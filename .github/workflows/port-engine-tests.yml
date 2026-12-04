@@ -36,6 +36,11 @@ jobs:
           "$BIN" -h >/dev/null 2>&1
       - name: Unit tests
         run: python3 -m unittest discover -s tests -v
+      - name: Legacy bpfloader boot stopgap tests
+        run: |
+          python3 -m py_compile tools/bpfloader_boot_patch.py
+          python3 -m unittest discover -s tests -p 'test_bpfloader_boot_patch.py' -v
+          python3 tools/bpfloader_boot_patch.py --help >/dev/null
       - name: Compressed APEX and DEX 041 repair tests
         run: |
           python3 -m py_compile tools/apex_flatten.py tools/framework_dex_audit.py
