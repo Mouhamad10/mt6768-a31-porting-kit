@@ -59,6 +59,27 @@ class TargetedCompatEvidenceTests(unittest.TestCase):
         self.assertEqual(raw, result["files"][0]["raw_text"])
         self.assertEqual(evidence.sha256(path), result["files"][0]["sha256"])
 
+    def test_missing_vendor_users_and_groups_are_matched_to_donor_verified_ids(self):
+        rc = self.system / "system/etc/init/vendor-services.rc"
+        rc.parent.mkdir(parents=True)
+        rc.write_text(
+            "service vendor.dsms /vendor/bin/dsms\n"
+            "    user vendor_dsms\n"
+            "    group vendor_dsms\n"
+            "service vendor.knox /vendor/bin/knox\n"
+            "    user vendor_knoxcore\n"
+            "    group vendor_knoxcore\n"
+        )
+        etc = self.vendor / "etc"
+        etc.mkdir(parents=True)
+        (etc / "passwd").write_text("root:x:0:0::/:/bin/sh\n")
+        (etc / "group").write_text("root:x:0:\n")
+        result = evidence.vendor_account_reference_evidence(self.system, self.vendor)
+        self.assertEqual(["vendor_dsms", "vendor_knoxcore"], result["missing_vendor_users"])
+        self.assertEqual(["vendor_dsms", "vendor_knoxcore"], result["missing_vendor_groups"])
+        self.assertEqual(5031, result["known_samsung_id_candidates"]["vendor_dsms"]["uid"])
+        self.assertEqual(5250, result["known_samsung_id_candidates"]["vendor_knoxcore"]["gid"])
+
     def test_mosey_vintf_declaration_is_not_misreported_as_runtime_service(self):
         manifest = self.vendor / "etc/vintf/manifest/manifest_mosey.xml"
         manifest.parent.mkdir(parents=True)
