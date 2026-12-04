@@ -113,6 +113,9 @@ def inventory(root, parse_errors=None):
                             "instance_type": "exact", "transport": transport,
                             "version": version, "versions": versions, "format": fmt,
                             "optional": optional, "matrix_type": matrix_type,
+                            "matrix_level": doc.attrib.get("level") if root_tag == "compatibility-matrix" else None,
+                            "manifest_target_level": doc.attrib.get("target-level") if root_tag == "manifest" else None,
+                            "manifest_type": doc.attrib.get("type") if root_tag == "manifest" else None,
                             "file": str(path.relative_to(root)), "root": root_tag,
                         })
             # Legacy HIDL manifests may place fqname directly under <hal>.
@@ -133,6 +136,9 @@ def inventory(root, parse_errors=None):
                         "instance_type": "exact", "transport": transport,
                         "version": fq_version or version, "versions": [fq_version or version] if (fq_version or version) else versions,
                         "format": fmt, "optional": optional, "matrix_type": matrix_type,
+                        "matrix_level": doc.attrib.get("level") if root_tag == "compatibility-matrix" else None,
+                        "manifest_target_level": doc.attrib.get("target-level") if root_tag == "manifest" else None,
+                        "manifest_type": doc.attrib.get("type") if root_tag == "manifest" else None,
                         "file": str(path.relative_to(root)), "root": root_tag,
                     })
     return items
