@@ -134,6 +134,7 @@ jobs:
           sudo python3 tools/sepolicy_compile_audit.py \
             --system-root work/system-root --vendor-root work/vendor/vendor-a315f-root \
             --fallback-kernel-policy-version 31 --target-kernel-policy-max 31 \
+            --target-kernel-nlmsg-xperm unsupported \
             --report work/sepolicy-compile-audit.json --timeout 600
           echo "$?" > work/sepolicy-compile.exit-code
           set -e
