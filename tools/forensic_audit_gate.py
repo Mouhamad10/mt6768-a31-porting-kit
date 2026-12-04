@@ -70,7 +70,11 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
     blockers: list[str] = []
     warnings: list[str] = []
     if sepolicy.get("target_kernel_feature_compatible") is False:
-        blockers.append("The policy requests netlink_xperm (through a CIL policycap and/or nlmsg xperm), but the target kernel lacks support.")
+        blockers.append("The scanned CIL contains nlmsg extended-permission use, but the target kernel lacks netlink_xperm support.")
+    cil_features = sepolicy.get("cil_features", {})
+    if (cil_features.get("netlink_xperm_policycap") and not cil_features.get("nlmsg_xperm")
+            and cil_features.get("nlmsg_token_count", 0) == 0):
+        warnings.append("The CIL declares policycap netlink_xperm, but no active nlmsg permission token/rule was detected; target-kernel dependency remains unproven.")
     if not host_compile_passed:
         blockers.append("Host secilc compilation did not produce a valid policy binary.")
     elif not policy_valid:
