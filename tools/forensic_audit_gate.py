@@ -160,7 +160,7 @@ def assess(
         warnings.append(
             "The System image exceeds the stock/current logical System limit by "
             f"{capacity_oversize if isinstance(capacity_oversize, int) else max(0, capacity_size - capacity_limit)} bytes. "
-            "The report records any stock-group resize candidate for reference, but capacity is not a CI compatibility blocker."
+            "The report records any stock-group resize candidate for reference, but capacity is not a CI compatibility blocker and this is not flash permission."
         )
     elif not capacity_fits:
         warnings.append(
