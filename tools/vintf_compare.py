@@ -22,7 +22,7 @@ def _fqname_parts(value):
     return match.group(2), match.group(3), match.group(1)
 
 
-def inventory(root, parse_errors=None):
+def inventory(root, parse_errors=None, root_metadata=None):
     root = pathlib.Path(root)
     if not root.is_dir():
         raise FileNotFoundError(f"VINTF tree does not exist or is not a directory: {root}")
@@ -42,6 +42,14 @@ def inventory(root, parse_errors=None):
             })
             continue
         root_tag = doc.tag.split("}")[-1]
+        if root_metadata is not None and root_tag in ("manifest", "compatibility-matrix"):
+            root_metadata.append({
+                "file": str(path.relative_to(root)),
+                "root": root_tag,
+                "type": doc.attrib.get("type"),
+                "target_level": doc.attrib.get("target-level"),
+                "level": doc.attrib.get("level"),
+            })
         matrix_type = doc.attrib.get("type") if root_tag == "compatibility-matrix" else None
         if root_tag == "compatibility-matrix" and matrix_type not in ("framework", "device"):
             errors.append({"file": str(path.relative_to(root)), "error_type": "UnknownMatrixType", "error": f"unsupported compatibility-matrix type: {matrix_type!r}"})
@@ -245,13 +253,15 @@ def _assess_matrix_requirements(requirements, provider_manifest):
     }
 
 
-def matrix_compatibility(target_entries, donor_entries, parse_errors):
+def matrix_compatibility(target_entries, donor_entries, parse_errors, target_root_metadata=None, donor_root_metadata=None):
     all_target_framework = [x for x in target_entries if x.get("root") == "compatibility-matrix" and x.get("matrix_type") == "framework"]
     donor_device = [x for x in donor_entries if x.get("root") == "compatibility-matrix" and x.get("matrix_type") == "device"]
     target_manifest = [x for x in target_entries if x.get("root") == "manifest"]
     donor_manifest = [x for x in donor_entries if x.get("root") == "manifest"]
-    target_levels = sorted({str(x.get("manifest_target_level")) for x in donor_manifest if x.get("manifest_target_level") not in (None, "")})
-    available_levels = sorted({str(x.get("matrix_level")) for x in all_target_framework if x.get("matrix_level") not in (None, "")})
+    donor_root_metadata = donor_root_metadata or []
+    target_root_metadata = target_root_metadata or []
+    target_levels = sorted({str(x.get("target_level")) for x in donor_root_metadata if x.get("root") == "manifest" and x.get("target_level") not in (None, "")})
+    available_levels = sorted({str(x.get("level")) for x in target_root_metadata if x.get("root") == "compatibility-matrix" and x.get("type") == "framework" and x.get("level") not in (None, "")})
     target_level = target_levels[0] if len(target_levels) == 1 else None
     if target_level is not None:
         target_framework = [x for x in all_target_framework if x.get("matrix_level") in (None, "", target_level)]
@@ -296,8 +306,10 @@ def matrix_compatibility(target_entries, donor_entries, parse_errors):
 
 def compare(target, donor):
     parse_errors = {"target": [], "donor": []}
-    t = inventory(target, parse_errors["target"])
-    d = inventory(donor, parse_errors["donor"])
+    target_root_metadata = []
+    donor_root_metadata = []
+    t = inventory(target, parse_errors["target"], target_root_metadata)
+    d = inventory(donor, parse_errors["donor"], donor_root_metadata)
     keys = lambda x: (x["package"], x["interface"], x["instance"])
     tmap = {keys(x): x for x in t}
     dmap = {keys(x): x for x in d}
@@ -323,7 +335,9 @@ def compare(target, donor):
         "donor_only_entries": missing,
         "target_only_entries": target_only,
         "shared_entries": shared,
-        "matrix_compatibility": matrix_compatibility(t, d, parse_errors),
+        "matrix_compatibility": matrix_compatibility(t, d, parse_errors, target_root_metadata, donor_root_metadata),
+        "target_root_metadata": target_root_metadata,
+        "donor_root_metadata": donor_root_metadata,
         "parse_errors": parse_errors,
         "comparison_complete": complete,
         "assessment": (
