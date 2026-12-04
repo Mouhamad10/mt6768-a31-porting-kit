@@ -66,6 +66,15 @@ class PropertyContextRepairTests(unittest.TestCase):
         self.assertIn("not declared",json.loads(self.report.read_text())["reason"])
         self.assertIn("wvkprov_prop",(self.system/"system/system_ext/etc/selinux/system_ext_property_contexts").read_text())
 
+    def test_blocks_when_vendor_read_allow_is_missing(self):
+        (self.vendor/"etc/selinux/vendor_sepolicy.cil").write_text("(type vendor_wvkprov_prop)\\n")
+        result=self.run_repair(apply=True)
+        self.assertEqual(result.returncode,2)
+        report=json.loads(self.report.read_text())
+        self.assertIn("no bsd_31_0 read allow rule",report["reason"])
+        self.assertIn("init.svc.vendor.wvkprov_server_hal",
+                      (self.system/"system/system_ext/etc/selinux/system_ext_property_contexts").read_text())
+
     def test_no_conflict_is_noop(self):
         (self.system/"system/system_ext/etc/selinux/system_ext_property_contexts").write_text("init.svc.other u:object_r:other_prop:s0 prefix\n")
         result=self.run_repair(apply=True)
