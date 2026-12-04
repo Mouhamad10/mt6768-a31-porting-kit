@@ -5,6 +5,10 @@ on:
     branches: [vendor-lumi-gsi-bridge]
     paths:
       - ".github/workflows/vendor-lumi-gsi-bridge.yml"
+  pull_request:
+    branches: [a31-erofs-forensic-audit]
+    paths:
+      - ".github/workflows/vendor-lumi-gsi-bridge.yml"
   workflow_dispatch:
     inputs:
       gsi_url:
@@ -69,7 +73,7 @@ jobs:
 
       - name: Mount both filesystems and apply evidence-gated vendor bridge
         env:
-          APPLY: ${{ github.event_name == 'push' || inputs.apply_vendor_patches }}
+          APPLY: ${{ github.event_name != 'workflow_dispatch' || inputs.apply_vendor_patches }}
         run: |
           set -euo pipefail
           mkdir -p work/vendor-root work/system-root
