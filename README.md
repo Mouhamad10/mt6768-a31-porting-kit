@@ -771,7 +771,10 @@ that run.
 
 The workflow now builds a pinned **SELinux userspace 3.11** `libsepol` + `secilc` from official
 release source archives (SHA-256 verified before build), then uses that compiler for the same
-policy-version-31 compile. This version includes the `nlmsg` CIL syntax. The AOSP policy change
+policy-version-31 compile. The pinned source digests are `libsepol-3.11.tar.gz` =
+`79f3d2c88f44b7eb5cf54d9792e03232297e17f97a179163f2750099a00f164d` and
+`secilc-3.11.tar.gz` =
+`1fb7de005d35ae0ac6ff8f8fc955d08a15b5c1a67e961b97ef987576af0db11a`. This version includes the `nlmsg` CIL syntax. The AOSP policy change
 introducing `nlmsg` explicitly retains the legacy netlink permissions for kernels below 6.13 and
 uses the new extended-permission rules for kernels 6.13 and later; therefore the presence of
 `nlmsg` syntax alone must not be treated as an automatic 4.14 blocker. A successful host compile
