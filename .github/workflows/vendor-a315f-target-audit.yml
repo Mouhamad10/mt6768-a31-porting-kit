@@ -59,10 +59,15 @@ jobs:
           assert asset.get("digest")=="sha256:b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d"
           assert asset.get("size")==457768960
           PY
-          curl -fLsS -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/octet-stream" --retry 6 --retry-all-errors --retry-delay 5 \
+          if ! curl -fLsS -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/octet-stream" --retry 3 --retry-all-errors --retry-delay 5 \
             https://api.github.com/repos/Mouhamad10/oneos-a31/releases/assets/773549377 \
-            -o work/vendor/vendor-a315f.erofs.img
+            -o work/vendor/vendor-a315f.erofs.img; then
+            echo "GitHub asset API failed; trying the public release download URL."
+            curl -fL --retry 6 --retry-all-errors --retry-delay 8 \
+              https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-erofs-v1/vendor_a31_mlxmm_erofs.img \
+              -o work/vendor/vendor-a315f.erofs.img
+          fi
           echo "b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d  work/vendor/vendor-a315f.erofs.img" | sha256sum -c -
           mkdir -p work/vendor/vendor-a315f-root
           fsck.erofs --extract=work/vendor/vendor-a315f-root work/vendor/vendor-a315f.erofs.img
