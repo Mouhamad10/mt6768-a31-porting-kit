@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Evidence-first Android HAL / ELF dependency / linker-namespace audit.
+
+Read-only. Static dependency presence is not proof of Android linker loadability.
+"""
+import argparse
+import collections
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import xml.etree.ElementTree as ET
+
+MAX_CONFIG_BYTES = 4 * 1024 * 1024
+MAX_XML_BYTES = 8 * 1024 * 1024
+MAX_FILES = 200000
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def readelf(path, flag):
+    result = subprocess.run(
+        ["readelf", flag, str(path)], text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, timeout=30,
+    )
+    if result.returncode:
+        raise RuntimeError("readelf " + flag + " failed: " + result.stderr.strip())
+    return result.stdout
+
+
+def elf_record(path, root, partition):
+    rel = path.relative_to(root).as_posix()
+    dynamic = readelf(path, "-d")
+    header = readelf(path, "-h")
+    needed = re.findall(r"\(NEEDED\).*?\[(.*?)\]", dynamic)
+    soname_match = re.search(r"\(SONAME\).*?\[(.*?)\]", dynamic)
+    machine = re.search(r"^\s*Machine:\s*(.+)$", header, re.M)
+    elf_class = re.search(r"^\s*Class:\s*(.+)$", header, re.M)
+    endian = re.search(r"^\s*Data:\s*(.+)$", header, re.M)
+    return {
+        "partition": partition, "path": rel,
+        "soname": soname_match.group(1) if soname_match else path.name,
+        "needed": needed,
+        "machine": machine.group(1).strip() if machine else None,
+        "elf_class": elf_class.group(1).strip() if elf_class else None,
+        "endianness": endian.group(1).strip() if endian else None,
+        "sha256": sha256(path),
+    }
+
+
+def parse_linker_configs(root, partition, errors):
+    rows = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        if not (path.name.startswith("ld.config") or path.name.endswith("linker.config.json")):
+            continue
+        try:
+            if path.stat().st_size > MAX_CONFIG_BYTES:
+                errors.append({"path": path.relative_to(root).as_posix(),
+                               "error": "linker config exceeds size limit"})
+                continue
+            content = path.read_text(errors="replace")
+            props = {}
+            for line_no, line in enumerate(content.splitlines(), 1):
+                value = line.strip()
+                if not value or value.startswith("#") or "=" not in value:
+                    continue
+                key, val = value.split("=", 1)
+                key, val = key.strip(), val.strip()
+                if key.startswith("namespace.") or key in ("dir.system", "dir.vendor", "dir.product", "dir.odm"):
+                    props.setdefault(key, []).append({"value": val, "line": line_no})
+            rows.append({"partition": partition, "path": path.relative_to(root).as_posix(),
+                         "sha256": sha256(path), "namespace_properties": props})
+        except OSError as exc:
+            errors.append({"path": path.relative_to(root).as_posix(), "error": str(exc)})
+    return rows
+
+
+def parse_vintf(root, partition, errors):
+    hals = []
+    for path in sorted(root.rglob("*.xml")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        rel = path.relative_to(root).as_posix().lower()
+        if not any(token in rel for token in ("vintf", "manifest", "compatibility_matrix")):
+            continue
+        try:
+            if path.stat().st_size > MAX_XML_BYTES:
+                errors.append({"path": str(path), "error": "VINTF XML exceeds size limit"})
+                continue
+            tree = ET.parse(path)
+            for hal in tree.findall(".//hal"):
+                name = (hal.findtext("name") or "").strip()
+                transport = (hal.findtext("transport") or "").strip()
+                versions = [(x.text or "").strip() for x in hal.findall("version")]
+                interfaces = []
+                for interface in hal.findall("interface"):
+                    iname = (interface.findtext("name") or "").strip()
+                    instances = [(x.text or "").strip() for x in interface.findall("instance")]
+                    if iname:
+                        interfaces.append({"name": iname, "instances": instances})
+                fqnames = [(x.text or "").strip() for x in hal.findall("fqname")]
+                if name or interfaces or fqnames:
+                    hals.append({"partition": partition, "file": path.relative_to(root).as_posix(),
+                                 "format": hal.get("format"), "name": name,
+                                 "transport": transport, "versions": versions,
+                                 "interfaces": interfaces, "fqnames": fqnames})
+        except (OSError, ET.ParseError) as exc:
+            errors.append({"path": path.relative_to(root).as_posix(), "error": "VINTF parse: " + str(exc)})
+    return hals
+
+
+def parse_init_services(root, partition, errors):
+    services = []
+    for path in sorted(root.rglob("*.rc")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            content = path.read_text(errors="replace")
+            for match in re.finditer(r"(?m)^\s*service\s+(\S+)\s+(\S+)", content):
+                executable = match.group(2)
+                if executable.startswith("/"):
+                    services.append({"partition": partition,
+                                     "file": path.relative_to(root).as_posix(),
+                                     "line": content[:match.start()].count("\n") + 1,
+                                     "name": match.group(1), "executable": executable})
+        except OSError as exc:
+            errors.append({"path": path.relative_to(root).as_posix(), "error": str(exc)})
+    return services
+
+
+def scan_tree(root, partition, errors):
+    root = pathlib.Path(root).resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError(str(root) + " is not a directory")
+    files = sorted(root.rglob("*"))
+    if len(files) > MAX_FILES:
+        raise ValueError(str(root) + " exceeds file scan limit")
+    elf = []
+    for path in files:
+        if not path.is_file() or path.is_symlink() or path.suffix == ".so" or "/bin/" in path.as_posix():
+            if not path.is_file() or path.is_symlink():
+                continue
+        try:
+            with path.open("rb") as stream:
+                if stream.read(4) != b"\x7fELF":
+                    continue
+            elf.append(elf_record(path, root, partition))
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            errors.append({"partition": partition, "path": path.relative_to(root).as_posix(),
+                           "error": str(exc)})
+    return {
+        "root": str(root), "elf": elf,
+        "linker_configs": parse_linker_configs(root, partition, errors),
+        "vintf_hals": parse_vintf(root, partition, errors),
+        "init_services": parse_init_services(root, partition, errors),
+    }
+
+
+def compare_abi(requester, provider):
+    keys = ("machine", "elf_class", "endianness")
+    return {key: {"requester": requester.get(key), "provider": provider.get(key)}
+            for key in keys if requester.get(key) and provider.get(key)
+            and requester.get(key) != provider.get(key)}
+
+
+def build_report(system, vendor, errors):
+    all_records = system["elf"] + (vendor["elf"] if vendor else [])
+    providers = collections.defaultdict(list)
+    for item in all_records:
+        providers[item["soname"]].append(item)
+        providers[pathlib.Path(item["path"]).name].append(item)
+
+    dependencies = []
+    for requester in all_records:
+        for needed in requester["needed"]:
+            candidates = providers.get(needed, [])
+            # Deduplicate providers that matched both SONAME and basename.
+            unique = {(x["partition"], x["path"]): x for x in candidates}
+            candidates = sorted(unique.values(), key=lambda x: (x["partition"], x["path"]))
+            if not candidates:
+                status = "not_assessed_without_vendor_tree" if requester["partition"] == "system" and vendor is None else "unresolved_in_scanned_trees"
+                dependencies.append({"requester_partition": requester["partition"],
+                                     "requester": requester["path"], "needed": needed,
+                                     "status": status, "providers": []})
+                continue
+            provider_rows = []
+            for provider in candidates:
+                diffs = compare_abi(requester, provider)
+                provider_rows.append({"partition": provider["partition"], "path": provider["path"],
+                                      "abi_differences": diffs,
+                                      "static_candidate": not bool(diffs)})
+            status = "abi_mismatch_candidate" if all(x["abi_differences"] for x in provider_rows) else "provider_candidate_found"
+            dependencies.append({"requester_partition": requester["partition"],
+                                 "requester": requester["path"], "needed": needed,
+                                 "status": status, "providers": provider_rows})
+
+    elf_by_path = {(x["partition"], "/" + x["path"]): x for x in all_records}
+    service_links = []
+    for tree in (system, vendor):
+        if not tree:
+            continue
+        for service in tree["init_services"]:
+            item = dict(service)
+            item["elf_match"] = elf_by_path.get((service["partition"], service["executable"]))
+            item["binary_status"] = "ELF_inventory_match" if item["elf_match"] else "binary_not_found_in_scanned_tree"
+            service_links.append(item)
+
+    return {
+        "schema": "a31-hal-elf-linker-audit-v1",
+        "system_root": system["root"],
+        "vendor_root": vendor["root"] if vendor else None,
+        "vendor_tree_supplied": vendor is not None,
+        "elf_count": len(all_records),
+        "elf": all_records,
+        "dependency_edges": dependencies,
+        "dependency_summary": dict(collections.Counter(x["status"] for x in dependencies)),
+        "linker_configs": system["linker_configs"] + (vendor["linker_configs"] if vendor else []),
+        "vintf_hals": system["vintf_hals"] + (vendor["vintf_hals"] if vendor else []),
+        "init_services": service_links,
+        "errors": errors,
+        "interpretation": [
+            "A provider candidate is inventory evidence only; it does not prove linker namespace visibility, symbol availability, version-script compatibility, or successful dlopen.",
+            "Unresolved dependencies without a vendor tree are not classified as missing from the device.",
+            "Linker namespace properties are preserved as evidence; this tool does not emulate Android linkerconfig.",
+            "VINTF declarations and init service commands are inventoried, not validated against a running device or servicemanager.",
+            "No files are modified and no libraries are copied, replaced, stripped, or deleted.",
+        ],
+        "runtime_compatibility": "NOT ASSESSED",
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("system_tree", help="Extracted system-side tree")
+    parser.add_argument("--vendor-tree", help="Optional matching stock A31 vendor/odm tree")
+    parser.add_argument("--output", default="hal-elf-linker-audit.json")
+    args = parser.parse_args()
+    errors = []
+    system = scan_tree(args.system_tree, "system", errors)
+    vendor = scan_tree(args.vendor_tree, "vendor", errors) if args.vendor_tree else None
+    report = build_report(system, vendor, errors)
+    pathlib.Path(args.output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({"output": args.output, "elf_count": report["elf_count"],
+                      "dependency_summary": report["dependency_summary"],
+                      "vintf_hal_count": len(report["vintf_hals"]),
+                      "init_service_count": len(report["init_services"]),
+                      "vendor_tree_supplied": report["vendor_tree_supplied"],
+                      "error_count": len(errors),
+                      "runtime_compatibility": report["runtime_compatibility"]}, indent=2))
+
+
+if __name__ == "__main__":
+    main()
