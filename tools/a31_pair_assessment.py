@@ -16,10 +16,11 @@ def digest(path: Path) -> str:
 
 def properties(root: Path):
     out={}
-    for p in root.rglob("build.prop"):
-        if p.is_symlink() or not p.is_file(): continue
+    for p in root.rglob("*.prop"):
         try:
-            for no,line in enumerate(p.read_text(errors="replace").splitlines(),1):
+            resolved=p.resolve(strict=True)
+            if not resolved.is_relative_to(root) or not resolved.is_file(): continue
+            for no,line in enumerate(resolved.read_text(errors="replace").splitlines(),1):
                 line=line.strip()
                 if not line or line.startswith("#") or "=" not in line: continue
                 k,v=line.split("=",1)
@@ -182,8 +183,12 @@ def main():
     report={
       "schema":"a31-vendor-gsi-pair-assessment-v1",
       "target":{"model":a.target_model,"kernel":a.kernel},
-      "system":{"sdk":sdk,"fingerprint":sys_fp,"vndk":first(sp,"ro.vndk.version")},
-      "vendor":{"fingerprint":vendor_fp,"vndk":vndk,"api_level":first(vp,"ro.vendor.api_level"),"variant_detected":vendor_variant},
+      "system":{"sdk":sdk,"fingerprint":sys_fp,"vndk":first(sp,"ro.vndk.version"),
+                "property_file_count":len({x["file"] for rows in sp.values() for x in rows}),
+                "build_property_files":sorted({x["file"] for rows in sp.values() for x in rows})},
+      "vendor":{"fingerprint":vendor_fp,"vndk":vndk,"api_level":first(vp,"ro.vendor.api_level"),"variant_detected":vendor_variant,
+                "property_file_count":len({x["file"] for rows in vp.values() for x in rows}),
+                "build_property_files":sorted({x["file"] for rows in vp.values() for x in rows})},
       "variant_mismatch":variant_mismatch,
       "system_sdk_vs_vendor_vndk":{"system_sdk":sdk_num,"vendor_vndk":vndk_num,"gap":sdk_num-vndk_num if sdk_num is not None and vndk_num is not None else None,"classification":"review_only"},
       "selinux":{"vendor_plat_sepolicy_vers":vendor_policy_version,"required_mapping":required_mapping,"mapping_present":mapping_present,"mapping_files":mapping_files},
