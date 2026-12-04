@@ -137,7 +137,7 @@ def platform_gid_evidence(system_root: Path, vendor_root: Path) -> dict[str, Any
 
 def c2_default0_evidence(vendor_root: Path) -> dict[str, Any]:
     manifest_files = []
-    for base in (vendor_root / "etc/vintf", vendor_root / "etc/vintf/manifest"):
+    for base in (vendor_root / "etc/vintf",):
         if base.exists():
             for p in base.rglob("*.xml"):
                 text = safe_text(p)
@@ -149,7 +149,7 @@ def c2_default0_evidence(vendor_root: Path) -> dict[str, Any]:
                         "text": text[:12000],
                     })
     rc_files = []
-    for base in (vendor_root / "etc/init", vendor_root / "etc"):
+    for base in (vendor_root / "etc",):
         if base.exists():
             for p in base.rglob("*.rc"):
                 if "c2" in p.name.lower() or "codec" in p.name.lower():
