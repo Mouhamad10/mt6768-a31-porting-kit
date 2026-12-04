@@ -1076,3 +1076,22 @@ The exact-pair audit completed its full read-only execution and uploaded artifac
 
 Artifact contents include the exact Vendor image, VINTF comparison, pair assessment, targeted compatibility evidence, System/Vendor tree audits, capacity report, SELinux compile report and forensic summary. Use the artifact from [workflow run 47409709942](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47409709942) for line-by-line re-analysis.
 
+
+
+### Corrected A31 kernel evidence and VNDK 32 interpretation — 2026-12-04
+
+The earlier audit's hard-coded `4.14.186` kernel value was wrong for the A31 profile and has been removed from the audit workflow. The user clarified the relevant distinction:
+
+- **A31:** OpenWrt kernel tree `4.14.357` with a reported BPF `5.15` backport. The A31 Android boot/runtime has not been tested with this kernel.
+- **A41:** separate device, kernel `4.14.186` with BPF `5.4`. Do not use this as the A31 kernel baseline.
+- The audit now records the A31 kernel base, reported BPF backport, evidence level and test status separately. The backport is marked operator-supplied/unverified and OpenWrt-only until the exact Android kernel source/config/patches or a device test proves it. A 4.14 base version alone must not be used to declare the BPF stack unsupported; equally, a BPF 5.15 backport does not prove the entire Android 17 BPF object set loads. Verify each object against the actual Android kernel verifier.
+- `epoll_pwait2` syscall support remains a separate check. A BPF backport does not imply Linux syscall 441 was backported.
+
+The audit now inventories all versioned VNDK APEX filenames. The exact A315F Vendor reports `ro.vndk.version=31`; the matching `com.android.vndk.v31.apex` is present in the GSI. The GSI also contains `com.android.vndk.v32.apex`, but **VNDK 32 is not the matching runtime payload for this Vendor 31 image**. It is relevant when a Vendor declares VNDK 32; its presence does not replace or upgrade the required VNDK 31 payload. VNDK was deprecated for newly built Android 15+ devices, but legacy VNDK APEX versions remain relevant for older vendor images. The current audit records VNDK 32 presence as inventory evidence only; it does not claim its payload ABI has been validated.
+
+### Mosey HAL: exact service contract and Vendor-only source requirement
+
+The SDK 37 product matrix requires `com.google.android.moseyservice / IMoseyService / default`. The public Mosey Extended / Quick Share project documents a different service name: `com.google.pixel.service.IService/default`, and says its `mosey_server` binary is sourced separately from a Pixel 10 Vendor image rather than supplied as source. It is therefore not a drop-in implementation of the required AIDL HAL. Adding only a VINTF declaration or a no-op Binder stub would hide the static mismatch without implementing the framework contract.
+
+No System files were changed for this correction. The exact interface/source blocker and Vendor-only integration requirements are documented in [docs/mosey-hal-source-gap.md](docs/mosey-hal-source-gap.md). A real Vendor implementation requires the matching SDK 37 AIDL source + build metadata + implementation, or a donor Vendor binary bundle whose descriptor, init rc, SELinux contexts/policy and runtime dependencies match this exact interface.
+
