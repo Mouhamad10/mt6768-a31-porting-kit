@@ -9,6 +9,10 @@ name: Port GSI for A31 (SM-A315F)
 # - those come from the stock A31 vendor or a different GSI variant. The recipe grows as tweaks
 # are proven on-device; see docs/06-gsi-porting.md.
 
+concurrency:
+  group: a31-gsi-port-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [a31-erofs-forensic-audit]
@@ -140,7 +144,7 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
                       /opt/hostedtoolcache/CodeQL /usr/local/share/boost /opt/az 2>/dev/null || true
-          sudo docker image prune -af 2>/dev/null || true
+          timeout 30s sudo docker image prune -af 2>/dev/null || true
           df -h / | tail -1
 
       - name: Install tools
