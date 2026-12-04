@@ -52,6 +52,20 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertFalse(report["ci_gate_passed"])
         self.assertTrue(any("Split SELinux" in x for x in report["blockers"]))
 
+    def test_vintf_grouped_empty_parse_errors_are_zero(self):
+        sepolicy, pair, vintf = fixtures()
+        vintf["parse_errors"] = {"target": [], "donor": []}
+        report = gate.assess(sepolicy, pair, vintf)
+        self.assertTrue(report["ci_gate_passed"])
+        self.assertEqual(report["vintf"]["parse_error_count"], 0)
+
+    def test_vintf_grouped_parse_errors_fail_gate(self):
+        sepolicy, pair, vintf = fixtures()
+        vintf["parse_errors"] = {"target": [{"file": "bad.xml"}], "donor": []}
+        report = gate.assess(sepolicy, pair, vintf)
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertEqual(report["vintf"]["parse_error_count"], 1)
+
     def test_variant_mismatch_is_reported_without_hiding_audit_completion(self):
         report = gate.assess(*fixtures(variant_mismatch=True))
         self.assertEqual(report["status"], "AUDIT_COMPLETE_WITH_COMPATIBILITY_BLOCKERS")
