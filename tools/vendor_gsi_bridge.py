@@ -187,7 +187,10 @@ def main() -> int:
                 else:
                     media_action = "eligible_dry_run"
                     media_reason = "Exact GSI property reference and valid donor XML found; rerun with --apply to copy."
-            except (ET.ParseError, OSError, ValueError, RuntimeError) as exc:
+            except ET.ParseError as exc:
+                media_action = "blocked"
+                media_reason = f"Donor XML is malformed; no vendor mutation was attempted: {exc}"
+            except (OSError, ValueError, RuntimeError) as exc:
                 media_action = "blocked"
                 media_reason = f"Validated vendor patch transaction failed: {exc}"
                 if args.apply:
