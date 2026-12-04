@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Summarize A31 forensic audit reports and fail CI on incomplete/failed policy validation.
+
+A green audit workflow means the required static checks completed. It does not mean
+the GSI is bootable, flash-ready, or compatible with the target vendor.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+
+def load_json(path: Path) -> dict[str, Any]:
+    with path.open("r", encoding="utf-8") as stream:
+        value = json.load(stream)
+    if not isinstance(value, dict):
+        raise ValueError(f"{path}: expected a JSON object")
+    return value
+
+
+def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]) -> dict[str, Any]:
+    policy_status = str(sepolicy.get("status", "MISSING"))
+    returncode = sepolicy.get("returncode")
+    output_size = sepolicy.get("output_policy_size", 0)
+    assumed = bool(sepolicy.get("kernel_version_assumed", False))
+    compatible = sepolicy.get("target_kernel_policy_compatible")
+
+    host_compile_passed = returncode == 0 and isinstance(output_size, int) and output_size > 0
+    if policy_status == "PASS":
+        policy_result = "PASS_EXACT_FCM"
+    elif policy_status == "PASS_ASSUMED_POLICY_VERSION":
+        policy_result = "PASS_ASSUMED_VERSION"
+    elif policy_status == "TARGET_KERNEL_FEATURE_INCOMPATIBLE" and host_compile_passed:
+        policy_result = "HOST_COMPILE_PASS_TARGET_FEATURE_INCOMPATIBLE"
+    elif policy_status == "TARGET_KERNEL_FEATURE_UNVERIFIED" and host_compile_passed:
+        policy_result = "HOST_COMPILE_PASS_TARGET_FEATURE_UNVERIFIED"
+    elif policy_status == "TARGET_KERNEL_INCOMPATIBLE" and host_compile_passed:
+        policy_result = "HOST_COMPILE_PASS_POLICY_VERSION_INCOMPATIBLE"
+    else:
+        policy_result = "HOST_COMPILE_FAIL" if not host_compile_passed else "TARGET_COMPATIBILITY_FAIL"
+
+    target_feature_compatible = sepolicy.get("target_kernel_feature_compatible") is True
+    policy_valid = (
+        policy_result in ("PASS_EXACT_FCM", "PASS_ASSUMED_VERSION")
+        and target_feature_compatible
+        and host_compile_passed
+        and compatible is True
+    )
+
+    parse_errors = vintf.get("parse_errors", [])
+    if isinstance(parse_errors, list):
+        parse_error_count = len(parse_errors)
+    elif isinstance(parse_errors, dict):
+        # vintf_compare.py reports parse errors grouped by source tree.
+        parse_error_count = sum(
+            len(items) if isinstance(items, list) else int(bool(items))
+            for items in parse_errors.values()
+        )
+    else:
+        parse_error_count = int(bool(parse_errors))
+    vintf_complete = vintf.get("comparison_complete") is True and parse_error_count == 0
+
+    target = pair.get("target") if isinstance(pair.get("target"), dict) else {}
+    system = pair.get("system") if isinstance(pair.get("system"), dict) else {}
+    vendor = pair.get("vendor") if isinstance(pair.get("vendor"), dict) else {}
+    variant_mismatch = pair.get("variant_mismatch") is True
+    target_identity_valid = (
+        target.get("model") == "SM-A315F"
+        and str(target.get("kernel", "")) == "4.14.186"
+    )
+    pair_assessment_complete = (
+        all(isinstance(pair.get(key), dict) and bool(pair.get(key))
+            for key in ("target", "system", "vendor"))
+        and isinstance(pair.get("variant_mismatch"), bool)
+        and target_identity_valid
+    )
+
+    blockers: list[str] = []
+    if not pair_assessment_complete:
+        blockers.append("A31 pair assessment is missing or incomplete; target/system/vendor identity cannot be verified.")
+    warnings: list[str] = []
+    if sepolicy.get("target_kernel_feature_compatible") is False:
+        blockers.append("The scanned CIL contains active nlmsg extended-permission rules, but the target kernel lacks netlink_xperm support.")
+    elif sepolicy.get("target_kernel_feature_compatible") is None:
+        blockers.append("Target SELinux feature compatibility is unverified: netlink_xperm/nlmsg is declared, but active nlmsg allowx references were not proven.")
+    cil_features = sepolicy.get("cil_features", {})
+    if ((cil_features.get("netlink_xperm_policycap") or cil_features.get("nlmsg_xperm")
+            or cil_features.get("nlmsg_token_count", 0) > 0)
+            and cil_features.get("active_nlmsg_xperm_rule_count", 0) == 0):
+        warnings.append("The CIL declares netlink_xperm/nlmsg policy features, but no active allowx-family rule was detected; target-kernel dependency remains unproven.")
+    if not host_compile_passed:
+        blockers.append("Host secilc compilation did not produce a valid policy binary.")
+    elif not policy_valid:
+        blockers.append("Host compilation completed, but SELinux target-kernel compatibility validation failed.")
+    if assumed:
+        warnings.append("SELinux policy version 31 was used as an explicit fallback; exact FCM validation is absent.")
+    if not vintf_complete:
+        blockers.append(f"VINTF comparison is incomplete or has parse errors ({parse_error_count}).")
+    if variant_mismatch:
+        blockers.append("Vendor fingerprint/model indicates a cross-variant mismatch; do not treat this pair as A315F-compatible.")
+
+    # A variant mismatch is a compatibility blocker, but not an audit-execution
+    # failure: this workflow is intended to detect and report such findings.
+    execution_failed = not host_compile_passed or not vintf_complete or not pair_assessment_complete
+    compatibility_gate_passed = policy_valid and pair_assessment_complete and not variant_mismatch
+    if execution_failed:
+        overall = "AUDIT_FAILED"
+    elif not compatibility_gate_passed:
+        overall = "AUDIT_COMPLETE_WITH_COMPATIBILITY_BLOCKERS"
+    elif warnings:
+        overall = "AUDIT_COMPLETE_WITH_ASSUMPTIONS"
+    else:
+        overall = "AUDIT_COMPLETE"
+
+    return {
+        "schema": "a31-forensic-audit-gate-v1",
+        "status": overall,
+        "ci_gate_passed": not execution_failed and compatibility_gate_passed,
+        "audit_execution_passed": not execution_failed,
+        "compatibility_gate_passed": compatibility_gate_passed,
+        "pair_assessment_complete": pair_assessment_complete,
+        "target_identity_valid": target_identity_valid,
+        "selinux": {
+            "result": policy_result,
+            "host_compile_passed": host_compile_passed,
+            "source_status": policy_status,
+            "kernel_sepolicy_version": sepolicy.get("kernel_sepolicy_version"),
+            "kernel_version_assumed": assumed,
+            "target_kernel_policy_max": sepolicy.get("target_kernel_policy_max"),
+            "target_kernel_policy_compatible": compatible,
+            "returncode": returncode,
+            "output_policy_size": output_size,
+            "target_kernel_feature_compatible": sepolicy.get("target_kernel_feature_compatible"),
+            "cil_features": sepolicy.get("cil_features", {}),
+            "unsupported_policy_features": sepolicy.get("unsupported_policy_features", []),
+            "reason": sepolicy.get("reason"),
+            "stderr_tail": (sepolicy.get("stderr") or "")[-3000:],
+        },
+        "vintf": {
+            "comparison_complete": vintf.get("comparison_complete") is True,
+            "parse_error_count": parse_error_count,
+            "donor_only_entry_count": len(vintf.get("donor_only_entries", []))
+            if isinstance(vintf.get("donor_only_entries", []), list) else None,
+            "assessment": vintf.get("assessment"),
+        },
+        "pair": {
+            "target_model": target.get("model"),
+            "kernel": target.get("kernel"),
+            "system_sdk": system.get("sdk"),
+            "vendor_vndk": vendor.get("vndk"),
+            "vendor_fingerprint": vendor.get("fingerprint"),
+            "variant_mismatch": variant_mismatch,
+            "boot_compatibility": pair.get("boot_compatibility", "NOT_ASSESSED"),
+            "flash_readiness": pair.get("flash_readiness", "NOT_ASSESSED"),
+        },
+        "blockers": blockers,
+        "warnings": warnings,
+        "important_boundary": (
+            "Static audit success is not proof of Android boot, runtime HAL registration, "
+            "hardware operation, partition fit, or flash readiness."
+        ),
+    }
+
+
+def markdown_report(report: dict[str, Any]) -> str:
+    policy, vintf, pair = report["selinux"], report["vintf"], report["pair"]
+    lines = [
+        "## A31 forensic audit result", "",
+        f"**Overall:** `{report['status']}`",
+        f"**Audit execution:** `{'PASS' if report['audit_execution_passed'] else 'FAIL'}`",
+        f"**Compatibility gate:** `{'PASS' if report['compatibility_gate_passed'] else 'FAIL'}`",
+        f"**A31 pair assessment:** `{'COMPLETE' if report['pair_assessment_complete'] else 'INCOMPLETE'}`", "",
+        "### Split SELinux policy",
+        f"- Result: `{policy['result']}` (source status: `{policy['source_status']}`)",
+        f"- Host secilc compile: `{'PASS' if policy['host_compile_passed'] else 'FAIL'}`",
+        f"- Kernel policy version: `{policy['kernel_sepolicy_version']}`; assumed: `{policy['kernel_version_assumed']}`",
+        f"- A31 maximum: `{policy['target_kernel_policy_max']}`; compatible: `{policy['target_kernel_policy_compatible']}`",
+        f"- secilc return code: `{policy['returncode']}`; output bytes: `{policy['output_policy_size']}`",
+        f"- Target-kernel feature compatibility: `{policy['target_kernel_feature_compatible']}`",
+        f"- Unsupported policy features: `{policy['unsupported_policy_features']}`",
+        f"- CIL feature evidence: `{policy['cil_features'].get('evidence', [])[:12]}`",
+        f"- Reason: {policy['reason'] or 'not provided'}", "",
+        "### Vendor / GSI pairing",
+        f"- Target: `{pair['target_model']}`; kernel: `{pair['kernel']}`",
+        f"- System SDK: `{pair['system_sdk']}`; Vendor VNDK: `{pair['vendor_vndk']}`",
+        f"- Vendor fingerprint: `{pair['vendor_fingerprint']}`",
+        f"- Cross-variant mismatch: `{pair['variant_mismatch']}`",
+        f"- Boot compatibility: `{pair['boot_compatibility']}`; flash readiness: `{pair['flash_readiness']}`", "",
+        "### VINTF static comparison",
+        f"- Complete: `{vintf['comparison_complete']}`; parse errors: `{vintf['parse_error_count']}`",
+        f"- Donor-only entries: `{vintf['donor_only_entry_count']}`",
+    ]
+    if report["blockers"]:
+        lines += ["", "### Compatibility / execution blockers"] + [f"- {item}" for item in report["blockers"]]
+    if report["warnings"]:
+        lines += ["", "### Warnings"] + [f"- {item}" for item in report["warnings"]]
+    lines += ["", f"> {report['important_boundary']}"]
+    if policy["stderr_tail"]:
+        lines += ["", "<details><summary>secilc diagnostic tail</summary>", "", "\x60\x60\x60text",
+                  policy["stderr_tail"], "\x60\x60\x60", "</details>"]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sepolicy", type=Path, required=True)
+    parser.add_argument("--pair", type=Path, required=True)
+    parser.add_argument("--vintf", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--summary", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        report = assess(load_json(args.sepolicy), load_json(args.pair), load_json(args.vintf))
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        print(f"A31 forensic audit gate: {exc}", file=sys.stderr)
+        return 2
+    rendered = markdown_report(report)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if args.summary:
+        args.summary.parent.mkdir(parents=True, exist_ok=True)
+        args.summary.write_text(rendered, encoding="utf-8")
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as stream:
+            stream.write(rendered)
+    print(rendered)
+    return 0 if report["ci_gate_passed"] else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

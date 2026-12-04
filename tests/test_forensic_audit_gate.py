@@ -1,0 +1,145 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import forensic_audit_gate as gate
+
+
+def fixtures(policy_status="PASS", assumed=False, returncode=0, output_size=4096,
+             compatible=True, vintf_complete=True, parse_errors=None, variant_mismatch=False):
+    sepolicy = {
+        "status": policy_status, "returncode": returncode, "output_policy_size": output_size,
+        "kernel_version_assumed": assumed, "kernel_sepolicy_version": "31",
+        "target_kernel_policy_max": 31, "target_kernel_policy_compatible": compatible,
+        "target_kernel_feature_compatible": True,
+        "reason": "fixture", "stderr": "",
+    }
+    pair = {
+        "target": {"model": "SM-A315F", "kernel": "4.14.186"},
+        "system": {"sdk": 37},
+        "vendor": {"vndk": 31, "fingerprint": "samsung/a31nsxx/a31:12/A315GXXU5DXJ1"},
+        "variant_mismatch": variant_mismatch, "boot_compatibility": "NOT_ASSESSED",
+        "flash_readiness": "NOT_ASSESSED",
+    }
+    vintf = {
+        "comparison_complete": vintf_complete, "parse_errors": parse_errors or [],
+        "donor_only_entries": [{}, {}, {}], "assessment": "static XML inventory comparison only",
+    }
+    return sepolicy, pair, vintf
+
+
+class ForensicAuditGateTests(unittest.TestCase):
+    def test_exact_success_passes(self):
+        report = gate.assess(*fixtures())
+        self.assertEqual(report["status"], "AUDIT_COMPLETE")
+        self.assertTrue(report["ci_gate_passed"])
+        self.assertEqual(report["selinux"]["result"], "PASS_EXACT_FCM")
+
+    def test_assumed_version_is_not_mislabeled_exact(self):
+        report = gate.assess(*fixtures(policy_status="PASS_ASSUMED_POLICY_VERSION", assumed=True))
+        self.assertEqual(report["status"], "AUDIT_COMPLETE_WITH_ASSUMPTIONS")
+        self.assertTrue(report["ci_gate_passed"])
+        self.assertEqual(report["selinux"]["result"], "PASS_ASSUMED_VERSION")
+        self.assertTrue(any("explicit fallback" in x for x in report["warnings"]))
+
+    def test_kernel_feature_mismatch_fails_ci_gate(self):
+        sepolicy, pair, vintf = fixtures()
+        sepolicy["status"] = "TARGET_KERNEL_FEATURE_INCOMPATIBLE"
+        sepolicy["returncode"] = 0
+        sepolicy["output_policy_size"] = 4096
+        sepolicy["target_kernel_feature_compatible"] = False
+        sepolicy["unsupported_policy_features"] = ["netlink_xperm_policycap"]
+        report = gate.assess(sepolicy, pair, vintf)
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertTrue(report["selinux"]["host_compile_passed"])
+        self.assertEqual(report["selinux"]["result"], "HOST_COMPILE_PASS_TARGET_FEATURE_INCOMPATIBLE")
+        self.assertTrue(any("netlink_xperm" in x for x in report["blockers"]))
+
+    def test_failed_assumed_compile_fails_ci_gate(self):
+        report = gate.assess(*fixtures(policy_status="FAIL_ASSUMED_POLICY_VERSION",
+                                       assumed=True, returncode=255, output_size=0))
+        self.assertEqual(report["status"], "AUDIT_FAILED")
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertTrue(any("Host secilc compilation" in x for x in report["blockers"]))
+
+    def test_vintf_grouped_empty_parse_errors_are_zero(self):
+        sepolicy, pair, vintf = fixtures()
+        vintf["parse_errors"] = {"target": [], "donor": []}
+        report = gate.assess(sepolicy, pair, vintf)
+        self.assertTrue(report["ci_gate_passed"])
+        self.assertEqual(report["vintf"]["parse_error_count"], 0)
+
+    def test_vintf_grouped_parse_errors_fail_gate(self):
+        sepolicy, pair, vintf = fixtures()
+        vintf["parse_errors"] = {"target": [{"file": "bad.xml"}], "donor": []}
+        report = gate.assess(sepolicy, pair, vintf)
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertEqual(report["vintf"]["parse_error_count"], 1)
+
+    def test_policycap_without_active_nlmsg_rule_blocks_until_verified(self):
+        sepolicy, pair, vintf = fixtures(policy_status="TARGET_KERNEL_FEATURE_UNVERIFIED", assumed=True)
+        sepolicy["target_kernel_feature_compatible"] = None
+        sepolicy["cil_features"] = {
+            "netlink_xperm_policycap": True, "nlmsg_xperm": False,
+            "active_nlmsg_xperm_rule_count": 0,
+        }
+        report = gate.assess(sepolicy, pair, vintf)
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertTrue(report["selinux"]["host_compile_passed"])
+        self.assertEqual(report["selinux"]["result"], "HOST_COMPILE_PASS_TARGET_FEATURE_UNVERIFIED")
+        self.assertTrue(any("active nlmsg allowx references were not proven" in x for x in report["blockers"]))
+
+    def test_missing_pair_assessment_fails_closed(self):
+        sepolicy, pair, vintf = fixtures()
+        pair.pop("vendor")
+        report = gate.assess(sepolicy, pair, vintf)
+        self.assertFalse(report["audit_execution_passed"])
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertFalse(report["pair_assessment_complete"])
+        self.assertTrue(any("pair assessment is missing or incomplete" in x for x in report["blockers"]))
+
+    def test_variant_mismatch_fails_compatibility_gate_but_completes_audit(self):
+        report = gate.assess(*fixtures(variant_mismatch=True))
+        self.assertEqual(report["status"], "AUDIT_COMPLETE_WITH_COMPATIBILITY_BLOCKERS")
+        self.assertTrue(report["audit_execution_passed"])
+        self.assertFalse(report["compatibility_gate_passed"])
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertEqual(report["pair"]["flash_readiness"], "NOT_ASSESSED")
+
+    def test_wrong_target_model_or_kernel_fails_pair_identity_gate(self):
+        sepolicy, pair, vintf = fixtures()
+        pair["target"]["model"] = "SM-A315G"
+        report = gate.assess(sepolicy, pair, vintf)
+        self.assertFalse(report["pair_assessment_complete"])
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertFalse(report["target_identity_valid"])
+
+    def test_vintf_parse_errors_fail_gate(self):
+        report = gate.assess(*fixtures(parse_errors=[{"file": "broken.xml"}]))
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertEqual(report["vintf"]["parse_error_count"], 1)
+
+    def test_cli_writes_json_and_markdown_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy, pair, vintf = fixtures(policy_status="FAIL_ASSUMED_POLICY_VERSION",
+                                           assumed=True, returncode=255, output_size=0)
+            for name, data in (("policy", policy), ("pair", pair), ("vintf", vintf)):
+                (root / f"{name}.json").write_text(json.dumps(data))
+            cmd = [sys.executable, str(Path(gate.__file__)),
+                   "--sepolicy", str(root / "policy.json"), "--pair", str(root / "pair.json"),
+                   "--vintf", str(root / "vintf.json"), "--output", str(root / "summary.json"),
+                   "--summary", str(root / "summary.md")]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            saved = json.loads((root / "summary.json").read_text())
+            self.assertEqual(saved["status"], "AUDIT_FAILED")
+            self.assertIn("Split SELinux policy", (root / "summary.md").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -77,6 +77,33 @@
         "source_path": "security/selinux/include/security.h",
         "status": "verified_in_public_kernel_source",
         "note": "The GSI kernel-sepolicy-version from its FCM must be <=31 for this kernel baseline; the split CIL compile audit is a separate check."
+      },
+      "kernel_selinux_capabilities": {
+        "nlmsg_xperm_supported": false,
+        "status": "verified_absent_in_checked_target_kernel_source",
+        "evidence": [
+          {
+            "repository": "SN-Abdullah-Al-Noman/SM-A315F",
+            "ref": "A315FXXS5DXB1",
+            "path": "security/selinux/ss/services.c",
+            "blob_sha": "7c980a5c79ba715f586ba42e06cbf2300a330c45",
+            "observations": [
+              "selinux_policycap_names contains only network_peer_controls, open_perms, extended_socket_class, always_check_network, cgroup_seclabel, nnp_nosuid_transition (source lines 72-78)",
+              "services_compute_xperms_decision handles only AVTAB_XPERMS_IOCTLFUNCTION and AVTAB_XPERMS_IOCTLDRIVER; all other xperm kinds reach BUG() (source lines 975-989)",
+              "No netlink_xperm or AVC_EXT_NLMSG implementation is present in this source file."
+            ]
+          },
+          {
+            "repository": "SN-Abdullah-Al-Noman/SM-A315F",
+            "ref": "A315FXXS5DXB1",
+            "path": "security/selinux/ss/policydb.c",
+            "blob_sha": "a896f1c0b628c80b66438b41ed3173145510bea3",
+            "observations": [
+              "Policy capability bitmaps are serialized/deserialized, but no netlink_xperm capability implementation is present in this file."
+            ]
+          }
+        ],
+        "note": "The legacy selinux_nlmsg_init()/nlmsgtab path is not the newer nlmsg extended-permission implementation. Upstream nlmsg xperms require kernel 6.13+ and netlink_xperm; the checked A31 4.14.186 source does not provide it. Host secilc support cannot add this kernel feature."
       }
     },
     "SM-A315G": {

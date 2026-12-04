@@ -11,6 +11,18 @@ on:
       - "gsi/property_contexts_audit.py"
       - "tools/vintf_compare.py"
       - "tools/sepolicy_compile_audit.py"
+      - "tools/forensic_audit_gate.py"
+  pull_request:
+    branches: [vendor-lumi-gsi-bridge]
+    paths:
+      - ".github/workflows/vendor-a315f-target-audit.yml"
+      - "tools/a31_pair_assessment.py"
+      - "tools/vendor_gsi_bridge.py"
+      - "tools/system_tree_audit.py"
+      - "gsi/property_contexts_audit.py"
+      - "tools/vintf_compare.py"
+      - "tools/sepolicy_compile_audit.py"
+      - "tools/forensic_audit_gate.py"
   workflow_dispatch:
     inputs:
       system_image_run_id:
@@ -26,6 +38,10 @@ permissions:
   contents: read
   actions: read
 
+concurrency:
+  group: a31-vendor-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   audit:
     runs-on: ubuntu-24.04
@@ -38,7 +54,15 @@ jobs:
       - name: Install EROFS, ext4 and ELF tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs binutils curl gzip python3 secilc
+          sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs binutils curl gzip python3
+          # Ubuntu 24.04's secilc 3.5 only understands ioctl permissionx.
+          # Android 17 CIL can contain nlmsg permissionx; use the signed Ubuntu
+          # 26.10 (stonking) SELinux 3.11 packages with the matching libsepol.
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu stonking main universe" | sudo tee /etc/apt/sources.list.d/selinux-stonking.list
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y --no-install-recommends "libsepol2=3.11-1" "secilc=3.11-1"
+          test "$(dpkg-query -W -f='${Version}' libsepol2)" = "3.11-1"
+          test "$(dpkg-query -W -f='${Version}' secilc)" = "3.11-1"
 
       - name: Download previously verified A315F-labelled Lumi vendor artifact
         uses: actions/download-artifact@v4
@@ -111,15 +135,33 @@ jobs:
           sudo python3 tools/vintf_compare.py work/system-root work/vendor/vendor-a315f-root \
             --output work/vintf-static-comparison.json > work/vintf-audit.log 2>&1
           echo "$?" > work/vintf-audit.exit-code
+          set -e
+          python3 - <<'PY'
+          import json
+          profile=json.load(open("gsi/target_profiles.json"))["profiles"]["SM-A315F"]
+          if profile["kernel_selinux_capabilities"]["nlmsg_xperm_supported"] is not False:
+              raise SystemExit("A315F target profile no longer verifies netlink_xperm as unsupported; review kernel evidence before changing the gate")
+          PY
+          set +e
           sudo python3 tools/sepolicy_compile_audit.py \
             --system-root work/system-root --vendor-root work/vendor/vendor-a315f-root \
             --fallback-kernel-policy-version 31 --target-kernel-policy-max 31 \
+            --target-kernel-nlmsg-xperm unsupported \
             --report work/sepolicy-compile-audit.json --timeout 600
           echo "$?" > work/sepolicy-compile.exit-code
           set -e
           sudo chown "$USER":"$USER" work/vintf-static-comparison.json \
             work/sepolicy-compile-audit.json work/vintf-audit.exit-code work/sepolicy-compile.exit-code
           echo "The final EROFS system image and vendor source were audited read-only; neither image was modified."
+
+      - name: Summarize and enforce forensic audit result
+        if: always() && hashFiles('work/sepolicy-compile-audit.json') != '' && hashFiles('work/a31-pair-assessment.json') != '' && hashFiles('work/vintf-static-comparison.json') != ''
+        run: |
+          python3 tools/forensic_audit_gate.py \
+            --sepolicy work/sepolicy-compile-audit.json \
+            --pair work/a31-pair-assessment.json \
+            --vintf work/vintf-static-comparison.json \
+            --output work/forensic-audit-summary.json
 
       - name: Publish exact source image and forensic reports
         if: always()
@@ -141,6 +183,7 @@ jobs:
             work/vintf-audit.exit-code
             work/sepolicy-compile-audit.json
             work/sepolicy-compile.exit-code
+            work/forensic-audit-summary.json
             work/system-image.sha256
             work/system-image-run-id.txt
             work/system-build-report/**
