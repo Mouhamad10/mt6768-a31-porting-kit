@@ -25,7 +25,11 @@ class HalElfLinkerAuditTests(unittest.TestCase):
                                                   "libcamera.so", ["libvendorcam.so"])])
         vendor = self.tree("vendor", [self.record("vendor", "lib64/libvendorcam.so",
                                                   "libvendorcam.so", [])])
-        report = mod.build_report(system, vendor, [])
+        report = mod.build_report(system, vendor, [], vendor_identity="SM-A315G/A315GXXU5DXJ1",
+                                  vendor_role="comparison-only")
+        self.assertFalse(report["vendor_tree_is_target_match"])
+        self.assertEqual("comparison-only", report["vendor_tree_role"])
+        self.assertEqual("SM-A315G/A315GXXU5DXJ1", report["vendor_tree_identity"])
         edge = report["dependency_edges"][0]
         self.assertEqual("provider_candidate_found", edge["status"])
         self.assertEqual("vendor", edge["providers"][0]["partition"])
