@@ -590,6 +590,9 @@ Both compression modes remain supported; the GSI workflow defaults to LZ4HC leve
 
 
 ## A31 boot-compatibility repairs
+- The ELF dependency map now mounts each flat APEX payload read-only and includes its internal ELF providers; this prevents APEX-resident runtime/ICU/stats/tethering libraries from being misreported as absent.
+- A split SELinux CIL compile gate is wired against the A31 policy ceiling (31); it reports exact-FCM or explicitly assumed-version results and never edits CIL automatically.
+
 
 **Vendor provenance:** the Lumi image mounted by the workflow is an SM-A315G (A315GXXU5DXJ1) comparison donor, not the target SM-A315F A315FXXS5DXB1 vendor. Its ELF providers are useful for comparative analysis only; the workflow marks it `comparison-only` and does not claim exact vendor compatibility. Do not flash it as an SM-A315F vendor image.
 
