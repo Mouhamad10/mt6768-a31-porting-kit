@@ -1008,3 +1008,15 @@ AOSP match-rule corrections applied after checking the current official VINTF sp
 - HAL version matching uses the provider's supported upper version against the matrix's minimum requested version; the matrix upper bound is informational. Multiple matrix versions are OR alternatives; required interface instances are checked individually.
 - For System SDK 36+ (Android 16 and later), `optional="true"` is not honored by VINTF. This target is SDK 37, so those HAL entries are treated as required. If System SDK cannot be read, optional entries are also treated as required (fail closed).
 - The result remains HAL-only static coverage. Kernel, SEPolicy, VNDK, System SDK matrix, AVB and runtime service registration are explicitly listed as unassessed; a HAL match is not a full `checkvintf` pass.
+
+
+### Rebuilt System image with exact SM-A315F Vendor — Run 47398086048
+
+- Build workflow: [A31 GSI Port Engine run 47398086048](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47398086048) — completed successfully.
+- Vendor source: Samsung FUS, model SM-A315F, firmware `A315FXXS5DXB1`, region ILP; Vendor image SHA-256 `c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6`. No A315G donor used for this build.
+- Output: EROFS `system.img`, LZ4HC level 12, 4,556,623,872 bytes; SHA-256 `c6085c0dd06b1b69e365be860df0bdb88c506e90e5cda6eafcba6f6e5acda8f4`.
+- `fsck.erofs`: PASS. Metadata verification: 8,147 expected entries, zero missing, zero extra, zero changed. System tree audit: 7,266 files, 2,160 ELF objects, zero audit errors.
+- Exact-hash default-permissions repairs applied to `default-permissions-com.samsung.android.simagent.xml` and `default-permissions-com.samsung.petservice.xml`. Both backups were created; both outputs parse as XML; permission-node counts and exception package names were preserved.
+- WVKPROV duplicate-prefix repair applied to System `system_ext_property_contexts`; Vendor `vendor_wvkprov_prop`, BSD read allow and service binary were verified and left untouched. Post-audit: zero duplicate/conflicting prefixes and zero parse errors.
+- Vendor LP extraction: PASS. Stock FUS System partition is 4,282,175,488 bytes; rebuilt image is 274,448,384 bytes larger. The `main` LP group has 589,725,696 bytes of reported headroom, but resize permission is **not established** and this is not proof of the live phone's active LP metadata.
+- The build is a verified host image build, not a boot test. No flashing was performed. `boot_compatibility` and `flash_readiness` remain NOT_ASSESSED.
