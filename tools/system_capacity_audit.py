@@ -102,14 +102,21 @@ def assess(
     profile_data: dict[str, Any],
     model: str = "SM-A315F",
     lp_report: dict[str, Any] | None = None,
+    system_partition_limit_bytes: int | None = None,
 ) -> dict[str, Any]:
     profiles = profile_data.get("profiles", {})
     profile = profiles.get(model, {}) if isinstance(profiles, dict) else {}
     image_size = image.stat().st_size
     lp_values = lp_metadata_values(lp_report) if lp_report is not None else {}
-    limit = lp_values.get("system_partition_limit_bytes", profile.get("system_partition_limit_bytes"))
+    operator_limit_supplied = system_partition_limit_bytes is not None
+    if operator_limit_supplied and not positive_int(system_partition_limit_bytes):
+        raise ValueError("operator-supplied System partition limit must be a positive integer")
+    profile_limit = lp_values.get("system_partition_limit_bytes", profile.get("system_partition_limit_bytes"))
+    limit = system_partition_limit_bytes if operator_limit_supplied else profile_limit
     verified = (
-        lp_values.get("verified") is True
+        positive_int(limit)
+        if operator_limit_supplied
+        else lp_values.get("verified") is True
         if lp_report is not None
         else profile.get("capacity_verified") is True and positive_int(limit)
     )
@@ -130,7 +137,8 @@ def assess(
     alignment = lp_values.get("super_partition_alignment_bytes", profile.get("super_partition_alignment_bytes"))
     group_name = lp_values.get("system_partition_group", profile.get("system_partition_group"))
     group_data_verified = (
-        positive_int(group_max) and positive_int(group_allocated)
+        not operator_limit_supplied
+        and positive_int(group_max) and positive_int(group_allocated)
         and positive_int(alignment) and group_name is not None
     )
     resize_target = None
@@ -150,6 +158,8 @@ def assess(
             resize_status = "STOCK_GROUP_HEADROOM_SUFFICIENT_LIVE_DEVICE_CONFIRMATION_REQUIRED"
         else:
             resize_status = "INSUFFICIENT_STOCK_GROUP_HEADROOM"
+    elif operator_limit_supplied:
+        resize_status = "NOT_CALCULATED_OPERATOR_LIMIT_DOES_NOT_AUTHORIZE_RESIZE"
     else:
         resize_status = "NOT_VERIFIED_GROUP_METADATA_OR_PARTITION_CAPACITY"
 
@@ -161,11 +171,28 @@ def assess(
         "system_image_size_bytes": image_size,
         "system_image_sha256": sha256_file(image),
         "capacity_verified": verified,
+        "capacity_evidence_level": (
+            "operator_supplied_not_independently_verified" if operator_limit_supplied
+            else "exact_fus_lp_metadata" if lp_report is not None
+            else "target_profile_reference"
+        ),
+        "capacity_verification_scope": (
+            "Operator-supplied logical System partition size; no live lpdump/blockdev evidence is attached."
+            if operator_limit_supplied else
+            "Exact Samsung FUS firmware LP metadata reference; not a live-device measurement."
+            if lp_report is not None else
+            "Static target profile reference."
+        ),
+        "lp_reference_system_partition_limit_bytes": profile_limit if operator_limit_supplied else None,
         "system_partition_limit_bytes": limit if positive_int(limit) else None,
         "fits_current_system_partition": fits,
         "oversize_bytes": oversize,
         "headroom_bytes": headroom,
-        "capacity_source": "Samsung FUS lpdump report" if lp_report is not None else profile.get("capacity_source"),
+        "capacity_source": (
+            "operator_supplied_system_partition_limit_bytes" if operator_limit_supplied
+            else "Samsung FUS lpdump report" if lp_report is not None
+            else profile.get("capacity_source")
+        ),
         "firmware_build": profile.get("vendor_base"),
         "super_partition_size_bytes": lp_values.get("super_partition_size_bytes", profile.get("super_partition_size_bytes")),
         "super_allocated_partition_bytes": lp_values.get("super_allocated_partition_bytes", profile.get("super_allocated_partition_bytes")),
@@ -200,7 +227,8 @@ def main() -> int:
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--target-profile", type=Path, required=True)
     parser.add_argument("--model", default="SM-A315F")
-    parser.add_argument("--lp-report", type=Path, help="Exact Samsung FUS super-extraction-report.json")
+    parser.add_argument("--lp-report", type=Path, help="Exact Samsung FUS super-extraction-report.json (stock reference geometry)")
+    parser.add_argument("--system-partition-limit-bytes", type=int, help="Exact operator-supplied target logical System size in bytes; overrides only the current System limit, not LP group geometry")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
@@ -217,7 +245,7 @@ def main() -> int:
             lp_report = json.loads(args.lp_report.read_text(encoding="utf-8"))
             if not isinstance(lp_report, dict):
                 raise ValueError("LP report root must be an object")
-        report = assess(args.image, profile_data, args.model, lp_report)
+        report = assess(args.image, profile_data, args.model, lp_report, args.system_partition_limit_bytes)
     except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
         parser.error(str(exc))
     args.output.parent.mkdir(parents=True, exist_ok=True)
