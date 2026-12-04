@@ -145,6 +145,7 @@ jobs:
             file vendor/vendor.img
             exit 1
           fi
+          cp firmware/super-work/super-extracted/super-extraction-report.json vendor/super-extraction-report.json
           python3 - <<'PY'
           import hashlib, json, pathlib
           root=pathlib.Path("vendor/vendor-root")
@@ -170,6 +171,8 @@ jobs:
           if not any("A315FXXS5DXB1" in v for v in fingerprints+all_values):
               raise SystemExit("Extracted vendor properties do not prove exact A315FXXS5DXB1 build")
           selected=next((v for v in fingerprints if "A315FXXS5DXB1" in v), fingerprints[0] if fingerprints else None)
+          lp_report=json.loads(pathlib.Path("vendor/super-extraction-report.json").read_text())
+          lp_partitions={item["name"]:item["size_bytes"] for item in lp_report["available_partitions"]}
           result={
               "schema":"a31-stock-vendor-provenance-v1",
               "source":"Samsung FUS via pinned SamLoader 2.2.0",
@@ -185,6 +188,15 @@ jobs:
               "ap_package_name":pathlib.Path("ap-package-name.txt").read_text().strip(),
               "ap_package_sha256":sha256("firmware/AP_A315F.tar.md5"),
               "extraction_method":pathlib.Path("vendor-extraction-method.txt").read_text().strip(),
+              "super_lp_metadata":{
+                  "metadata_slot":lp_report["metadata_slot"],
+                  "backing_block_device":lp_report["backing_block_device"],
+                  "system_partition_size_bytes":lp_partitions.get("system"),
+                  "vendor_partition_size_bytes":lp_partitions.get("vendor"),
+                  "product_partition_size_bytes":lp_partitions.get("product"),
+                  "odm_partition_size_bytes":lp_partitions.get("odm"),
+                  "capacity_analysis":lp_report.get("capacity_analysis",{}),
+              },
               "imei_or_serial_used":False,
               "flashing_performed":False
           }
@@ -209,6 +221,7 @@ jobs:
             vendor/vendor.img
             vendor/vendor-source.sha256
             vendor/vendor-provenance.json
+            vendor/super-extraction-report.json
             vendor-filesystem.txt
             vendor-extraction-method.txt
             a315f-fus-history.txt
@@ -233,5 +246,6 @@ jobs:
             ap-package-name.txt
             vendor/vendor-provenance.json
             vendor/vendor-source.sha256
+            vendor/super-extraction-report.json
           if-no-files-found: warn
           retention-days: 14
