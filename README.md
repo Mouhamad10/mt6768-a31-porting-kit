@@ -640,8 +640,12 @@ not proof of an A315F-equivalent vendor.
 | Selected archive member | `system.img` |
 | Normalized input filesystem | EXT4 |
 | Normalized system image SHA-256 | `1cd493bd43fedaa7932c7d9b6825e90b28752049c9040d1a494f3687c1661a39` |
-| Android SDK | `37` |
-| Observed system product model property | `ro.product.system.model=SM-S948B` |
+| Android SDK | `37` (`ro.build.version.sdk=37`) |
+| One UI version property | `ro.build.version.oneui=90500` (One UI 9.5) |
+| Incremental build | `S948BXXU6ZZKN` |
+| Namespaced build fingerprint | `samsung/m3qxxx/qssi_64:17/CP4A.261205.008/S948BXXU6ZZKN:user/release-keys` (`ro.system.build.fingerprint` and `ro.product.build.fingerprint`) |
+| Security patch property | `2026-11-05` |
+| Observed system/product model properties | `ro.product.system.model=SM-S948B`; `ro.product.product.model=SM-S948B` |
 | Output | EROFS `system.img` |
 | EROFS encoder | LZ4HC level 12 |
 | Output size | 4,556,623,872 bytes |
@@ -651,10 +655,7 @@ not proof of an A315F-equivalent vendor.
 | Exact A31 system logical-partition capacity | NOT ASSESSED (no verified byte limit supplied) |
 | Physical A31 boot test | NOT PERFORMED |
 
-The source is the intended One UI 9.5 system input, but the workflow did **not** recover a
-`ro.build.fingerprint` from its build-property inventory. Do not treat the source's model property
-alone as proof of a complete build identity. Keep the intake hashes above attached to every report
-and artifact reference.
+The source identity is now positively confirmed from the extracted properties: `ro.build.version.oneui=90500`, SDK 37, incremental `S948BXXU6ZZKN`, and the namespaced Samsung fingerprint shown above. The unnamespaced `ro.build.fingerprint` key itself is absent; the system and product namespaced fingerprints are present and agree. This is a Samsung SM-S948B/qssi_64 donor system, not an A31-built system image. Keep the intake hashes above attached to every report and artifact reference.
 
 **Actions run:** [System port run #43](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47363714599)
 and [Lumi/vendor bridge run #22](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47363714563).
