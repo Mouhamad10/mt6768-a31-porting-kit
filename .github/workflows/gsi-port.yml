@@ -497,7 +497,7 @@ jobs:
             --target-model SM-A315F --kernel 4.14.186 \
             --report a31-pair-assessment.json
           set +e
-          sudo python3 ../kit/tools/vintf_compare.py sysroot vendor-root \
+          python3 ../kit/tools/vintf_compare.py sysroot vendor-root \
             --output vintf-static-comparison.json > vintf-audit.log 2>&1
           echo "$?" > vintf-audit.exit-code
           set -e
