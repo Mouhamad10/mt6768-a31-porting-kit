@@ -1,7 +1,7 @@
 name: Port GSI for A31 (SM-A315F)
 
 # Manual run: Actions -> "Port GSI for A31 (SM-A315F)" -> Run workflow, provide a direct system image/archive, OTA payload, or raw/sparse super URL.
-# Current scope: bounded intake, OTA/super logical-partition extraction, ext4/EROFS tree editing, A31 density/overlay pass, rebuild and metadata verification.
+# Current scope: bounded intake, OTA/super logical-partition extraction, ext4/EROFS source-tree editing, A31 density/overlay pass, and EROFS-only system.img rebuild/verification.
 # OTA payload.bin uses pinned payload-dumper-go; raw/sparse super.img uses isolated AOSP LP tools. Separate system_ext remains gated for review.
 #
 # Honest scope: a GSI is the SYSTEM partition only, so this edits /system (density, props,
@@ -24,9 +24,6 @@ on:
       lcd_density:
         description: "A31 display density to inject (A31 is 1080x2400; 420 is a good default)"
         default: "420"
-      output_format:
-        description: "Shrink format: erofs or ext4"
-        default: "erofs"
       erofs_compression:
         description: "EROFS compression: lz4 or lz4hc"
         required: true
@@ -84,7 +81,6 @@ jobs:
         env:
           GSI_URL: ${{ github.event.inputs.gsi_url }}
           DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
-          FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
           COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
           COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
@@ -106,13 +102,9 @@ jobs:
           case "$SUPER_METADATA_SLOT" in 0|1) ;; *) echo "::error::super_metadata_slot must be 0 or 1"; exit 1 ;; esac
           case "$SUPER_PARTITION" in system|system_a|system_b) ;; *) echo "::error::only system, system_a or system_b may be ported from super.img"; exit 1 ;; esac
           D="$DENSITY"
-          F="$FORMAT"
           L="$LABEL"
           if ! [[ "$D" =~ ^[0-9]+$ ]] || [ "$D" -lt 100 ] || [ "$D" -gt 1000 ]; then
             echo "::error::density must be 100..1000"; exit 1
-          fi
-          if [ "$F" != "erofs" ] && [ "$F" != "ext4" ]; then
-            echo "::error::output_format must be erofs or ext4"; exit 1
           fi
           if [ "$COMPRESSION" != "lz4" ] && [ "$COMPRESSION" != "lz4hc" ]; then
             echo "::error::erofs_compression must be lz4 or lz4hc"; exit 1
@@ -439,7 +431,6 @@ jobs:
         if: steps.normalize.outputs.processable == 'true'
         env:
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
-          FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
           COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
           COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
@@ -447,24 +438,12 @@ jobs:
         run: |
           set -e
           cd work
-          OUT="system-a31-$LABEL"
-          FMT="$FORMAT"
+          OUT="system"
           if grep -qE "SRC=(mount|tree)$" src.txt; then
-            # Snapshot final post-recipe content and Android filesystem metadata before image construction.
+            # Snapshot final post-recipe content and Android filesystem metadata before EROFS construction.
             sudo python3 ../kit/tools/tree_metadata.py snapshot sysroot source-metadata.json
-            if [ "$FMT" = "erofs" ]; then
-              sudo python3 ../kit/tools/erofs_rebuild.py sysroot "$OUT.img" --compression "$COMPRESSION" --compression-level "$COMPRESSION_LEVEL"
-              sudo mv "$OUT.img.report.json" erofs-rebuild-report.json
-            else
-              sudo truncate -s 7G "$OUT.img"
-              sudo mkfs.ext4 -F "$OUT.img"
-              mkdir -p extroot
-              sudo mount -o loop,rw "$OUT.img" extroot
-              sudo cp -a sysroot/. extroot/
-              sudo python3 ../kit/tools/tree_metadata.py copy-root sysroot extroot
-              sudo umount extroot
-              sudo resize2fs -M "$OUT.img"
-            fi
+            sudo python3 ../kit/tools/erofs_rebuild.py sysroot "$OUT.img" --compression "$COMPRESSION" --compression-level "$COMPRESSION_LEVEL"
+            sudo mv "$OUT.img.report.json" erofs-rebuild-report.json
             if grep -q "SRC=mount$" src.txt; then sudo umount sysroot || true; fi
           else
             echo "::error::No extracted source tree to repack"; exit 1
@@ -499,12 +478,8 @@ jobs:
           echo "FINAL $OUT_SIZE_HUMAN  type: $OUTTYPE"
           # Content-level verification: mount the rebuilt image read-only and confirm the requested density survived.
           sudo mkdir -p verify-root
-          if [ "$FMT" = "erofs" ]; then
-            echo "$OUTTYPE" | grep -qi erofs || { echo "::error::expected EROFS output"; exit 1; }
-            sudo mount -t erofs -o loop,ro "$OUT.img" verify-root || { echo "::error::output EROFS mount verification failed"; exit 1; }
-          else
-            sudo mount -o loop,ro "$OUT.img" verify-root || { echo "::error::output ext4 mount verification failed"; exit 1; }
-          fi
+          echo "$OUTTYPE" | grep -qi erofs || { echo "::error::expected EROFS output"; exit 1; }
+          sudo mount -t erofs -o loop,ro "$OUT.img" verify-root || { echo "::error::output EROFS mount verification failed"; exit 1; }
           if ! sudo grep -Rqs --include=build.prop "^ro.sf.lcd_density=$LCD_DENSITY$" verify-root; then
             sudo umount verify-root || true
             echo "::error::density property missing from rebuilt image"; exit 1
@@ -528,10 +503,10 @@ jobs:
           PY
           {
             echo "## A31 image-only result"
-            echo "- Output: **$OUT.img**"
-            echo "- Filesystem: **$(cat fs.txt)**"
-            echo "- Format: **$FMT**"
-            echo "- Compression: **EROFS $COMPRESSION** when EROFS output is selected and a tree is available."
+            echo "- Output: **system.img**"
+            echo "- Source filesystem: **$(cat fs.txt)**"
+            echo "- Output filesystem: **EROFS**"
+            echo "- Compression: **$COMPRESSION** (level $COMPRESSION_LEVEL)."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload image only
