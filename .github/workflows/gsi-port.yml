@@ -158,26 +158,84 @@ jobs:
           test -n "$PAYLOAD_BIN" || { echo "::error::payload-dumper-go archive did not contain the expected binary"; exit 1; }
           sudo install -m 0755 "$PAYLOAD_BIN" /usr/local/bin/payload-dumper-go
 
-      - name: Download verified Lumi vendor artifact from this repository
+      - name: Resolve latest verified Samsung FUS A315F vendor artifact
+        id: stock_vendor
+        env:
+          GITHUB_TOKEN: \${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsSL \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts?name=a31-a315f-stock-vendor&per_page=100" \
+            -o stock-vendor-artifacts.json
+          python3 - <<'PY'
+          import json, os, pathlib
+          data=json.loads(pathlib.Path("stock-vendor-artifacts.json").read_text())
+          valid=[]
+          for item in data.get("artifacts",[]):
+              run=item.get("workflow_run") or {}
+              if item.get("name")=="a31-a315f-stock-vendor" and not item.get("expired") and run.get("head_branch")=="vendor-lumi-gsi-bridge":
+                  valid.append(item)
+          if not valid:
+              raise SystemExit("No unexpired Samsung FUS SM-A315F vendor artifact exists on vendor-lumi-gsi-bridge")
+          latest=max(valid,key=lambda x:x.get("created_at",""))
+          run_id=latest["workflow_run"]["id"]
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+              out.write(f"run_id={run_id}\n")
+              out.write(f"artifact_id={latest['id']}\n")
+          print(json.dumps({"artifact_id":latest["id"],"run_id":run_id,"created_at":latest["created_at"],"size_in_bytes":latest["size_in_bytes"]},indent=2))
+          PY
+
+      - name: Download authentic SM-A315F stock vendor artifact
         uses: actions/download-artifact@v4
         with:
-          name: a31-lumi-a315f-vendor-audit-oneui95-a315f-lumi
+          name: a31-a315f-stock-vendor
           path: work/vendor-artifact
           repository: Mouhamad10/mt6768-a31-porting-kit
-          run-id: 47299808771
-          github-token: ${{ github.token }}
+          run-id: \${{ steps.stock_vendor.outputs.run_id }}
+          github-token: \${{ github.token }}
 
-      - name: Verify and extract pinned Lumi donor vendor policy reference
+      - name: Verify exact A315F firmware provenance and extract vendor filesystem
         run: |
           set -euo pipefail
           mkdir -p work/vendor-root work/vendor-source
-          cp work/vendor-artifact/vendor/vendor-a315f.erofs.img work/vendor-source/vendor-a315f.erofs.img
-          test "$(stat -c%s work/vendor-source/vendor-a315f.erofs.img)" = "457768960"
-          echo "b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d  work/vendor-source/vendor-a315f.erofs.img" | sha256sum -c -
-          fsck.erofs --extract=work/vendor-root work/vendor-source/vendor-a315f.erofs.img
+          cp work/vendor-artifact/vendor/vendor.img work/vendor-source/vendor.img
+          cp work/vendor-artifact/vendor/vendor-provenance.json work/vendor-provenance.json
+          cp work/vendor-artifact/vendor-filesystem.txt work/vendor-filesystem.txt
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          p=json.loads(pathlib.Path("work/vendor-provenance.json").read_text())
+          image=pathlib.Path("work/vendor-source/vendor.img")
+          h=hashlib.sha256()
+          with image.open("rb") as stream:
+              for block in iter(lambda:stream.read(1024*1024),b""): h.update(block)
+          actual=h.hexdigest()
+          if p.get("model")!="SM-A315F" or p.get("vendor_variant")!="A315F":
+              raise SystemExit("Vendor artifact is not proven to be SM-A315F")
+          if p.get("firmware_version")!="A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1":
+              raise SystemExit("Vendor artifact is not the pinned A315FXXS5DXB1/ILP firmware")
+          if p.get("vendor_image_sha256")!=actual or p.get("vendor_image_size_bytes")!=image.stat().st_size:
+              raise SystemExit("Vendor image size/SHA-256 does not match provenance")
+          if "A315FXXS5DXB1" not in (p.get("vendor_fingerprint") or ""):
+              raise SystemExit("Vendor fingerprint does not prove the pinned firmware build")
+          print(json.dumps(p,indent=2))
+          PY
+          (cd work/vendor-artifact && sha256sum -c vendor/vendor-source.sha256)
+          EXPECTED_FS="$(cat work/vendor-filesystem.txt)"
+          ACTUAL_FS="$(sudo blkid -p -o value -s TYPE work/vendor-source/vendor.img || true)"
+          test "$EXPECTED_FS" = "$ACTUAL_FS" || { echo "::error::Vendor filesystem provenance mismatch: expected $EXPECTED_FS got $ACTUAL_FS"; exit 1; }
+          if [ "$ACTUAL_FS" = "ext4" ]; then
+            sudo mount -o loop,ro,noload work/vendor-source/vendor.img work/vendor-root
+          elif [ "$ACTUAL_FS" = "erofs" ]; then
+            sudo fsck.erofs --extract=work/vendor-root work/vendor-source/vendor.img
+          else
+            echo "::error::Unsupported authenticated A315F vendor filesystem: $ACTUAL_FS"
+            exit 1
+          fi
           test -s work/vendor-root/etc/selinux/vendor_property_contexts
-          sha256sum work/vendor-source/vendor-a315f.erofs.img > work/vendor-target-source.sha256
-
+          sha256sum work/vendor-source/vendor.img > work/vendor-target-source.sha256
       - name: Download GSI (GoFile resolver or direct URL)
         env:
           GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}
@@ -648,6 +706,11 @@ jobs:
               out.write(f"- Vendor policy version: **{r.get('vendor_plat_sepolicy_version')}**\\n")
               out.write(f"- Compiled inputs: **{len(r.get('policy_files',[]))}**\\n")
           PY
+
+      - name: Unmount read-only stock A315F vendor source
+        if: always()
+        run: |
+          if mountpoint -q work/vendor-root; then sudo umount work/vendor-root; fi
 
       - name: Repack image-only output
         if: steps.normalize.outputs.processable == 'true'
