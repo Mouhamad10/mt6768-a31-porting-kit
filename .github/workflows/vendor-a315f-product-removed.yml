@@ -1,0 +1,85 @@
+name: Build A315F Vendor with removed Product fstab entry
+
+on:
+  push:
+    branches: [a31-forensic-audit-gate]
+    paths:
+      - ".github/workflows/vendor-a315f-product-removed.yml"
+      - "tools/patch_vendor_fstab.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: a315f-vendor-product-fstab-patch
+  cancel-in-progress: false
+
+jobs:
+  patch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ext4 tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends e2fsprogs
+      - name: Download authentic A315F Vendor artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: a31-a315f-stock-vendor
+          path: work/source
+          repository: Mouhamad10/mt6768-a31-porting-kit
+          run-id: 47381622264
+          github-token: ${{ github.token }}
+      - name: Verify source and patch removed Product mount
+        run: |
+          set -euo pipefail
+          test -s work/source/vendor/vendor.img
+          echo "c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6  work/source/vendor/vendor.img" | sha256sum -c -
+          test "$(stat -c%s work/source/vendor/vendor.img)" = "793567232"
+          mkdir -p work/output
+          cp work/source/vendor/vendor.img work/output/vendor.img
+          sudo bash tools/patch_vendor_fstab.sh work/output/vendor.img product --mode delete
+          test -s work/output/vendor-patched.img
+          sudo mkdir -p work/check
+          sudo mount -o loop,ro,noload work/output/vendor-patched.img work/check
+          test -f work/check/etc/fstab.mt6768
+          if grep -nE '^[[:space:]]*product[[:space:]]+/product[[:space:]]' work/check/etc/fstab.*; then
+            echo "::error::A /product mount remains in Vendor fstab"
+            exit 1
+          fi
+          grep -nE '^[[:space:]]*vendor[[:space:]]+/vendor[[:space:]]' work/check/etc/fstab.* | tee work/output/vendor-fstab-verified.txt
+          cp work/check/etc/fstab.mt6768 work/output/fstab.mt6768
+          sudo umount work/check
+          sudo rmdir work/check
+          sudo e2fsck -fn work/output/vendor-patched.img
+          sha256sum work/output/vendor-patched.img | tee work/output/vendor-patched.sha256
+          {
+            echo "## A315F Vendor fstab patch"
+            echo "- Source: authentic Samsung SM-A315F FUS Vendor, firmware A315FXXS5DXB1"
+            echo "- Removed only the mandatory `product /product` fstab entry."
+            echo "- Kept Vendor, ODM, system, AVB, encryption and all other entries unchanged."
+            echo "- No System image, LP metadata, kernel, or SELinux policy was changed."
+            echo "- This is an ext4 image integrity check, not a device boot test."
+            echo
+            cat work/output/vendor-fstab-verified.txt
+            echo
+            cat work/output/vendor-sepolicy-report.txt
+            echo
+            cat work/output/vendor-patched.sha256
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload patched Vendor and verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: a31-a315f-vendor-product-removed
+          path: |
+            work/output/vendor-patched.img
+            work/output/vendor-patched.sha256
+            work/output/vendor-fstab-verified.txt
+            work/output/fstab.mt6768
+            work/output/vendor-sepolicy-report.txt
+          if-no-files-found: error
+          retention-days: 30
