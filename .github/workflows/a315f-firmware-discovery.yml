@@ -13,8 +13,17 @@ permissions:
 jobs:
   discover:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 90
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Install firmware and filesystem tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl unzip p7zip-full lz4 erofs-utils e2fsprogs \
+            android-sdk-libsparse-utils python3
+
       - name: Download pinned SamLoader client
         run: |
           set -euo pipefail
@@ -24,41 +33,180 @@ jobs:
           echo "f6029dcce75b8a66acc1975529085c53903f7cdb35505e0ac0a973f2652480ff  samloader.zip" | sha256sum -c -
           mkdir -p samloader-bin
           unzip -q samloader.zip -d samloader-bin
-          find samloader-bin -maxdepth 3 -type f -printf '%p %s bytes\n'
           BIN="$(find samloader-bin -maxdepth 3 -type f -name samloader -print -quit)"
           test -n "$BIN"
           chmod +x "$BIN"
           echo "$BIN" > samloader-bin-path.txt
           "$BIN" --help > samloader-help.txt 2>&1 || true
+          "$BIN" download --help > samloader-download-help.txt 2>&1
 
       - name: Query Samsung FUS history for exact A315F build
-        id: query
         run: |
-          set +e
+          set -euo pipefail
           BIN="$(cat samloader-bin-path.txt)"
-          "$BIN" check-update -m SM-A315F -r ILP --all > a315f-fus-history.txt 2>&1
-          RC=$?
-          echo "$RC" > a315f-fus-history.exit-code
-          set -e
+          "$BIN" check-update -m SM-A315F -r ILP --all > a315f-fus-history.txt
           python3 - <<'PY'
-          import json, pathlib, re
-          p=pathlib.Path("a315f-fus-history.txt")
-          text=p.read_text(errors="replace") if p.exists() else ""
-          matches=sorted(set(re.findall(r"A315FXXS5DXB1[^\s,;]*", text)))
+          import json, pathlib
+          text=pathlib.Path("a315f-fus-history.txt").read_text(errors="replace")
+          version="A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1"
+          if version not in text:
+              raise SystemExit("Exact A315FXXS5DXB1/ILP firmware is no longer listed by Samsung FUS")
           result={
               "model":"SM-A315F",
               "region":"ILP",
-              "requested_ap_build":"A315FXXS5DXB1",
-              "fus_query_exit_code":int(pathlib.Path("a315f-fus-history.exit-code").read_text()),
-              "exact_build_mentioned":bool(matches),
-              "matches":matches,
-              "history_excerpt":text[-12000:],
+              "firmware_version":version,
+              "exact_build_listed_by_fus":True,
               "firmware_download_performed":False,
-              "imei_or_serial_used":False,
+              "imei_or_serial_used":False
           }
-          pathlib.Path("a315f-fus-discovery.json").write_text(json.dumps(result,indent=2)+"\n")
-          print(json.dumps({k:v for k,v in result.items() if k!="history_excerpt"},indent=2))
+          pathlib.Path("a315f-fus-discovery.json").write_text(json.dumps(result,indent=2)+"\\n")
+          print(json.dumps(result,indent=2))
           PY
+
+      - name: Download exact SM-A315FXXS5DXB1 firmware from Samsung FUS
+        run: |
+          set -euo pipefail
+          BIN="$(cat samloader-bin-path.txt)"
+          VERSION="A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1"
+          mkdir -p firmware
+          "$BIN" download -m SM-A315F -r ILP -v "$VERSION" -j 8 \
+            -o firmware/SM-A315F_A315FXXS5DXB1.zip
+          test -s firmware/SM-A315F_A315FXXS5DXB1.zip
+          unzip -tq firmware/SM-A315F_A315FXXS5DXB1.zip
+          sha256sum firmware/SM-A315F_A315FXXS5DXB1.zip | tee firmware-zip.sha256
+          python3 - <<'PY'
+          import pathlib, zipfile
+          archive=pathlib.Path("firmware/SM-A315F_A315FXXS5DXB1.zip")
+          with zipfile.ZipFile(archive) as z:
+              candidates=[n for n in z.namelist() if pathlib.PurePosixPath(n).name.startswith("AP_") and n.endswith(".tar.md5")]
+              if len(candidates)!=1:
+                  raise SystemExit(f"Expected exactly one AP tar.md5, found {len(candidates)}: {candidates}")
+              name=candidates[0]
+              out=pathlib.Path("firmware/AP_A315F.tar.md5")
+              with z.open(name) as src, out.open("wb") as dst:
+                  while True:
+                      block=src.read(8*1024*1024)
+                      if not block: break
+                      dst.write(block)
+              pathlib.Path("ap-package-name.txt").write_text(name+"\\n")
+              print("Extracted AP package:",name,"bytes:",out.stat().st_size)
+          PY
+          "$BIN" verify-md5 firmware/AP_A315F.tar.md5
+          tar -tf firmware/AP_A315F.tar.md5 > ap-members.txt
+          grep -E '(^|/)(super|vendor)\\.img(\\.lz4)?$' ap-members.txt
+
+      - name: Extract the authentic A315F vendor partition
+        run: |
+          set -euo pipefail
+          mkdir -p vendor firmware/super-work
+          if grep -qxE '(^|/)super\\.img\\.lz4$' ap-members.txt; then
+            tar -xOf firmware/AP_A315F.tar.md5 super.img.lz4 > firmware/super.img.lz4
+            lz4 -d -f firmware/super.img.lz4 firmware/super.img
+            docker run --rm \
+              -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+              -v "$PWD/firmware/super.img:/super.img:ro" \
+              -v "$PWD/firmware/super-work:/output:rw" \
+              -v "$GITHUB_WORKSPACE/tools:/tools:ro" \
+              -w / \
+              alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf sh -ec '
+                apk add --no-cache android-tools-lpdump=35.0.2-r21 android-tools-lpunpack=35.0.2-r21 android-tools-simg2img=35.0.2-r21 python3
+                python3 /tools/super_image_extract.py /super.img /output/super-extracted --slot 0 --partition vendor --max-bytes 17179869184
+                chown -R "$HOST_UID:$HOST_GID" /output
+              '
+            VENDOR_REL="$(python3 -c 'import json; print(json.load(open("firmware/super-work/super-extracted/super-extraction-report.json"))["extracted_partitions"][0]["path"])')"
+            cp "firmware/super-work/super-extracted/$VENDOR_REL" vendor/vendor.img
+            echo "super.img.lz4 -> LP vendor partition" > vendor-extraction-method.txt
+          elif grep -qxE '(^|/)vendor\\.img\\.lz4$' ap-members.txt; then
+            tar -xOf firmware/AP_A315F.tar.md5 vendor.img.lz4 > firmware/vendor.img.lz4
+            lz4 -d -f firmware/vendor.img.lz4 vendor/vendor.img
+            echo "vendor.img.lz4 direct AP member" > vendor-extraction-method.txt
+          elif grep -qxE '(^|/)vendor\\.img$' ap-members.txt; then
+            tar -xOf firmware/AP_A315F.tar.md5 vendor.img > vendor/vendor.img
+            echo "vendor.img direct AP member" > vendor-extraction-method.txt
+          else
+            echo "::error::AP package contains neither super.img nor vendor.img"
+            exit 1
+          fi
+          test -s vendor/vendor.img
+          if [ "$(od -An -tx1 -N4 vendor/vendor.img | tr -d ' \\n')" = "3aff26ed" ]; then
+            simg2img vendor/vendor.img vendor/vendor.raw.img
+            mv vendor/vendor.raw.img vendor/vendor.img
+          fi
+          VENDOR_FS="$(sudo blkid -p -o value -s TYPE vendor/vendor.img || true)"
+          if [ "$VENDOR_FS" = "ext4" ]; then
+            sudo mkdir -p vendor/vendor-root
+            sudo mount -o loop,ro vendor/vendor.img vendor/vendor-root
+            echo "ext4" > vendor-filesystem.txt
+          elif [ "$VENDOR_FS" = "erofs" ]; then
+            sudo fsck.erofs --extract=vendor/vendor-root vendor/vendor.img
+            echo "erofs" > vendor-filesystem.txt
+          else
+            echo "::error::Unsupported A315F vendor filesystem: ${VENDOR_FS:-unknown}"
+            file vendor/vendor.img
+            exit 1
+          fi
+          sudo chown -R "$USER":"$USER" vendor/vendor-root
+          python3 - <<'PY'
+          import json, pathlib, re
+          root=pathlib.Path("vendor/vendor-root")
+          props={}
+          for p in root.rglob("*.prop"):
+              try:
+                  for line in p.read_text(errors="replace").splitlines():
+                      line=line.strip()
+                      if not line or line.startswith("#") or "=" not in line: continue
+                      k,v=line.split("=",1)
+                      props.setdefault(k,[]).append({"file":str(p.relative_to(root)),"value":v})
+              except OSError:
+                  pass
+          fingerprints=[x["value"] for k,vs in props.items() if "fingerprint" in k for x in vs]
+          all_values=[x["value"] for vs in props.values() for x in vs]
+          if not any("A315F" in v for v in fingerprints+all_values):
+              raise SystemExit("Extracted vendor properties do not prove SM-A315F identity")
+          if not any("A315FXXS5DXB1" in v for v in fingerprints+all_values):
+              raise SystemExit("Extracted vendor properties do not prove exact A315FXXS5DXB1 build")
+          selected=next((v for v in fingerprints if "A315FXXS5DXB1" in v), fingerprints[0] if fingerprints else None)
+          result={
+              "schema":"a31-stock-vendor-provenance-v1",
+              "source":"Samsung FUS via pinned SamLoader 2.2.0",
+              "model":"SM-A315F",
+              "region":"ILP",
+              "firmware_version":"A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1",
+              "vendor_variant":"A315F",
+              "vendor_fingerprint":selected,
+              "vendor_filesystem":pathlib.Path("vendor-filesystem.txt").read_text().strip(),
+              "vendor_image_size_bytes":pathlib.Path("vendor/vendor.img").stat().st_size,
+              "vendor_image_sha256":__import__("hashlib").sha256(pathlib.Path("vendor/vendor.img").read_bytes()).hexdigest(),
+              "firmware_zip_sha256":pathlib.Path("firmware-zip.sha256").read_text().split()[0],
+              "ap_package_name":pathlib.Path("ap-package-name.txt").read_text().strip(),
+              "ap_package_sha256":__import__("hashlib").sha256(pathlib.Path("firmware/AP_A315F.tar.md5").read_bytes()).hexdigest(),
+              "extraction_method":pathlib.Path("vendor-extraction-method.txt").read_text().strip(),
+              "imei_or_serial_used":False,
+              "flashing_performed":False
+          }
+          pathlib.Path("vendor/vendor-provenance.json").write_text(json.dumps(result,indent=2)+"\\n")
+          pathlib.Path("vendor/vendor-source.sha256").write_text(result["vendor_image_sha256"]+"  vendor.img\\n")
+          print(json.dumps(result,indent=2))
+          PY
+          if mountpoint -q vendor/vendor-root; then sudo umount vendor/vendor-root; fi
+          rm -rf firmware firmware-zip.sha256 ap-members.txt ap-package-name.txt
+
+      - name: Upload authentic A315F vendor image and provenance
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a31-a315f-stock-vendor
+          path: |
+            vendor/vendor.img
+            vendor/vendor-source.sha256
+            vendor/vendor-provenance.json
+            vendor-filesystem.txt
+            vendor-extraction-method.txt
+            a315f-fus-history.txt
+            a315f-fus-discovery.json
+            firmware-zip.sha256
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Upload Samsung FUS discovery evidence
         if: always()
@@ -68,8 +216,13 @@ jobs:
           path: |
             samloader.zip
             samloader-help.txt
+            samloader-download-help.txt
             a315f-fus-history.txt
-            a315f-fus-history.exit-code
             a315f-fus-discovery.json
+            firmware-zip.sha256
+            ap-members.txt
+            ap-package-name.txt
+            vendor/vendor-provenance.json
+            vendor/vendor-source.sha256
           if-no-files-found: warn
           retention-days: 14
