@@ -91,7 +91,7 @@ jobs:
 
       - name: Validate workflow inputs
         env:
-          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://gofile.io/d/sOsXGKKg' }}
+          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}
           DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
           COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
           COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
@@ -161,7 +161,7 @@ jobs:
 
       - name: Download GSI (GoFile resolver or direct URL)
         env:
-          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://gofile.io/d/sOsXGKKg' }}
+          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}
         run: |
           set -e
           mkdir -p work && cd work
@@ -394,48 +394,17 @@ jobs:
             sudo mount -o loop,rw system.raw sysroot || { echo "::error::RW mount failed"; exit 1; }
             echo "SRC=mount" > src.txt
           elif [ "$FS" = "erofs" ]; then
-            # Do not rely on the runner's in-kernel EROFS driver for extraction:
-            # it can reject otherwise parseable images with EFSCORRUPTED/EUCLEAN.
-            # fsck.erofs --extract scans every inode and compressed data block while
-            # extracting in userspace; a non-zero result is a hard stop (no partial port).
+            sudo mount -t erofs -o loop,ro system.raw sysroot || { echo "::error::EROFS mount failed"; exit 1; }
+            # Snapshot the original EROFS tree before copying; compare all content,
+            # ownership, modes, timestamps, hardlinks and xattrs after extraction.
+            sudo python3 ../kit/tools/tree_metadata.py snapshot sysroot erofs-source-metadata.json
             mkdir -p extracted
-            if ! sudo fsck.erofs --extract=extracted --xattrs system.raw >erofs-source-extract.log 2>&1; then
-              cat erofs-source-extract.log
-              python3 - <<'PY'
-          import hashlib,json,pathlib
-          p=pathlib.Path("system.raw");h=hashlib.sha256()
-          with p.open("rb") as stream:
-              for chunk in iter(lambda:stream.read(1024*1024),b""):h.update(chunk)
-          pathlib.Path("erofs-source-extract-report.json").write_text(json.dumps({
-              "schema":"a31-erofs-source-extract-v1","status":"FAILED",
-              "source_sha256":h.hexdigest(),
-              "method":"fsck.erofs --extract=DIR --xattrs",
-              "log":"erofs-source-extract.log",
-              "porting_status":"blocked_source_integrity_or_extraction_failure"
-          },indent=2)+"\n")
-          PY
-              echo "::error::EROFS userspace integrity scan/extraction failed; refusing to patch a partial tree."
-              exit 1
-            fi
-            test -d extracted/system || test -d extracted/vendor || test -d extracted/product || test -d extracted/apex || {
-              echo "::error::EROFS extraction produced no recognizable Android partition tree"; exit 1;
-            }
-            sudo python3 ../kit/tools/tree_metadata.py snapshot extracted erofs-source-metadata.json
+            sudo cp -a sysroot/. extracted/
+            sudo python3 ../kit/tools/tree_metadata.py copy-root sysroot extracted
+            sudo python3 ../kit/tools/tree_metadata.py compare erofs-source-metadata.json extracted --report erofs-extraction-check.json
+            sudo umount sysroot
+            sudo rm -rf sysroot
             mv extracted sysroot
-            python3 - <<'PY'
-          import hashlib,json,pathlib
-          p=pathlib.Path("system.raw");h=hashlib.sha256()
-          with p.open("rb") as stream:
-              for chunk in iter(lambda:stream.read(1024*1024),b""):h.update(chunk)
-          pathlib.Path("erofs-source-extract-report.json").write_text(json.dumps({
-              "schema":"a31-erofs-source-extract-v1","status":"PASS",
-              "source_sha256":h.hexdigest(),
-              "method":"fsck.erofs --extract=DIR --xattrs",
-              "integrity_scope":"full inode and compressed-data scan performed by fsck.erofs",
-              "metadata_snapshot":"erofs-source-metadata.json",
-              "kernel_mount_used":False
-          },indent=2)+"\n")
-          PY
             echo "SRC=tree" > src.txt
           else
             echo "::error::Unsupported filesystem; refusing unchanged-image masquerade"
