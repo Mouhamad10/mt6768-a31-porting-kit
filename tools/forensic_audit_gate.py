@@ -22,7 +22,13 @@ def load_json(path: Path) -> dict[str, Any]:
     return value
 
 
-def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]) -> dict[str, Any]:
+def assess(
+    sepolicy: dict[str, Any],
+    pair: dict[str, Any],
+    vintf: dict[str, Any],
+    bridge: dict[str, Any],
+    capacity: dict[str, Any],
+) -> dict[str, Any]:
     policy_status = str(sepolicy.get("status", "MISSING"))
     returncode = sepolicy.get("returncode")
     output_size = sepolicy.get("output_policy_size", 0)
@@ -64,6 +70,49 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
         parse_error_count = int(bool(parse_errors))
     vintf_complete = vintf.get("comparison_complete") is True and parse_error_count == 0
 
+    bridge_errors = bridge.get("property_read_errors", {})
+    if isinstance(bridge_errors, dict):
+        bridge_read_error_count = sum(
+            len(items) if isinstance(items, list) else int(bool(items))
+            for items in bridge_errors.values()
+        )
+    else:
+        bridge_read_error_count = int(bool(bridge_errors))
+    bridge_mutations = bridge.get("mutations")
+    bridge_mutation_count = len(bridge_mutations) if isinstance(bridge_mutations, list) else None
+    bridge_comparison = bridge.get("property_comparison")
+    bridge_conflict_keys = sorted(
+        key for key, value in bridge_comparison.items()
+        if isinstance(value, dict) and value.get("conflict") is True
+    ) if isinstance(bridge_comparison, dict) else []
+    vendor_bridge_complete = (
+        bridge.get("status") == "AUDIT_OR_DRY_RUN"
+        and isinstance(bridge_comparison, dict)
+        and isinstance(bridge_mutations, list)
+        and bridge_mutation_count == 0
+        and bridge_read_error_count == 0
+    )
+
+    capacity_size = capacity.get("system_image_size_bytes")
+    capacity_limit = capacity.get("system_partition_limit_bytes")
+    capacity_verified = (
+        capacity.get("capacity_verified") is True
+        and isinstance(capacity_size, int) and not isinstance(capacity_size, bool) and capacity_size > 0
+        and isinstance(capacity_limit, int) and not isinstance(capacity_limit, bool) and capacity_limit > 0
+    )
+    capacity_fits = (
+        capacity_verified
+        and capacity.get("fits_current_system_partition") is True
+        and capacity.get("status") == "PASS_FIT"
+    )
+    capacity_oversize = capacity.get("oversize_bytes")
+    resize_candidate_fits_group = capacity.get("system_partition_resize_candidate_fits_stock_group") is True
+    resize_candidate_bytes = capacity.get("system_partition_resize_candidate_bytes")
+    resize_growth_bytes = capacity.get("system_partition_resize_growth_bytes")
+    resize_group_headroom = capacity.get("system_partition_group_headroom_bytes")
+    resize_remaining_headroom = capacity.get("system_partition_group_headroom_after_resize_bytes")
+    resize_candidate_status = capacity.get("system_partition_resize_candidate_status")
+
     target = pair.get("target") if isinstance(pair.get("target"), dict) else {}
     system = pair.get("system") if isinstance(pair.get("system"), dict) else {}
     vendor = pair.get("vendor") if isinstance(pair.get("vendor"), dict) else {}
@@ -80,9 +129,42 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
     )
 
     blockers: list[str] = []
+    warnings: list[str] = []
     if not pair_assessment_complete:
         blockers.append("A31 pair assessment is missing or incomplete; target/system/vendor identity cannot be verified.")
-    warnings: list[str] = []
+    if not vendor_bridge_complete:
+        blockers.append(
+            "Vendor/System property bridge audit is incomplete: "
+            f"status={bridge.get('status')!r}, read_errors={bridge_read_error_count}, "
+            f"mutations={bridge_mutation_count!r}."
+        )
+    if bridge_conflict_keys:
+        blockers.append(
+            "Vendor/System property comparison found conflicting values for: "
+            + ", ".join(bridge_conflict_keys)
+            + "."
+        )
+    if not capacity_verified:
+        blockers.append("System image capacity cannot be certified: exact target logical system partition size is missing or invalid.")
+    elif not capacity_fits and resize_candidate_fits_group:
+        warnings.append(
+            "The System image exceeds the current logical System partition by "
+            f"{capacity_oversize if isinstance(capacity_oversize, int) else max(0, capacity_size - capacity_limit)} bytes, "
+            "but the exact stock FUS main-group metadata supports an aligned resize candidate "
+            f"of {resize_candidate_bytes} bytes (growth {resize_growth_bytes}; remaining group headroom "
+            f"{resize_remaining_headroom}). This is a conditional compatibility pass only: verify live device LP "
+            "metadata and active block-device size, perform the resize, then boot-test. This is not flash permission."
+        )
+    elif not capacity_fits:
+        blockers.append(
+            "System image exceeds the verified current target logical System partition by "
+            f"{capacity_oversize if isinstance(capacity_oversize, int) else max(0, capacity_size - capacity_limit)} bytes."
+        )
+        if resize_candidate_status == "INSUFFICIENT_STOCK_GROUP_HEADROOM":
+            blockers.append(
+                "The aligned System resize candidate exceeds the verified stock LP group headroom "
+                f"({resize_group_headroom} bytes available)."
+            )
     if sepolicy.get("target_kernel_feature_compatible") is False:
         blockers.append("The scanned CIL contains active nlmsg extended-permission rules, but the target kernel lacks netlink_xperm support.")
     elif sepolicy.get("target_kernel_feature_compatible") is None:
@@ -105,8 +187,16 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
 
     # A variant mismatch is a compatibility blocker, but not an audit-execution
     # failure: this workflow is intended to detect and report such findings.
-    execution_failed = not host_compile_passed or not vintf_complete or not pair_assessment_complete
-    compatibility_gate_passed = policy_valid and pair_assessment_complete and not variant_mismatch
+    execution_failed = (
+        not host_compile_passed or not vintf_complete
+        or not pair_assessment_complete or not vendor_bridge_complete
+    )
+    capacity_gate_passed = capacity_verified and (capacity_fits or resize_candidate_fits_group)
+    resize_required = capacity_verified and not capacity_fits and resize_candidate_fits_group
+    compatibility_gate_passed = (
+        policy_valid and pair_assessment_complete and vendor_bridge_complete
+        and not bridge_conflict_keys and not variant_mismatch and capacity_gate_passed
+    )
     if execution_failed:
         overall = "AUDIT_FAILED"
     elif not compatibility_gate_passed:
@@ -147,6 +237,39 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
             if isinstance(vintf.get("donor_only_entries", []), list) else None,
             "assessment": vintf.get("assessment"),
         },
+        "vendor_bridge": {
+            "status": bridge.get("status"),
+            "property_read_error_count": bridge_read_error_count,
+            "mutation_count": bridge_mutation_count,
+            "property_conflict_keys": bridge_conflict_keys,
+            "property_comparison_key_count": len(bridge_comparison)
+            if isinstance(bridge_comparison, dict) else None,
+        },
+        "system_capacity": {
+            "status": capacity.get("status"),
+            "capacity_verified": capacity_verified,
+            "system_image_size_bytes": capacity_size if isinstance(capacity_size, int) else None,
+            "system_partition_limit_bytes": capacity_limit if isinstance(capacity_limit, int) else None,
+            "fits_current_system_partition": capacity_fits,
+            "capacity_gate_passed": capacity_gate_passed,
+            "resize_required": resize_required,
+            "deployment_status": (
+                "REQUIRES_LP_RESIZE_AND_LIVE_METADATA_CONFIRMATION"
+                if resize_required else "CAPACITY_AUDIT_ONLY"
+            ),
+            "oversize_bytes": capacity_oversize,
+            "flash_ready": capacity.get("flash_ready") is True and capacity_fits and not resize_required,
+            "flash_readiness_status": capacity.get("flash_readiness_status"),
+            "system_partition_resize_status": capacity.get("system_partition_resize_status"),
+            "system_partition_group": capacity.get("system_partition_group"),
+            "system_partition_group_maximum_size_bytes": capacity.get("system_partition_group_maximum_size_bytes"),
+            "system_partition_group_headroom_bytes": resize_group_headroom,
+            "resize_candidate_bytes": resize_candidate_bytes,
+            "resize_growth_bytes": resize_growth_bytes,
+            "resize_candidate_fits_stock_group": resize_candidate_fits_group,
+            "group_headroom_after_resize_bytes": resize_remaining_headroom,
+            "resize_candidate_status": resize_candidate_status,
+        },
         "pair": {
             "target_model": target.get("model"),
             "kernel": target.get("kernel"),
@@ -168,6 +291,8 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
 
 def markdown_report(report: dict[str, Any]) -> str:
     policy, vintf, pair = report["selinux"], report["vintf"], report["pair"]
+    bridge = report["vendor_bridge"]
+    capacity = report["system_capacity"]
     lines = [
         "## A31 forensic audit result", "",
         f"**Overall:** `{report['status']}`",
@@ -190,6 +315,23 @@ def markdown_report(report: dict[str, Any]) -> str:
         f"- Vendor fingerprint: `{pair['vendor_fingerprint']}`",
         f"- Cross-variant mismatch: `{pair['variant_mismatch']}`",
         f"- Boot compatibility: `{pair['boot_compatibility']}`; flash readiness: `{pair['flash_readiness']}`", "",
+        "### System logical-partition capacity",
+        f"- Status: `{capacity['status']}`; verified: `{capacity['capacity_verified']}`",
+        f"- Image: `{capacity['system_image_size_bytes']}` bytes; partition: `{capacity['system_partition_limit_bytes']}` bytes",
+        f"- Fits current partition: `{capacity['fits_current_system_partition']}`; conditional capacity gate passed: `{capacity['capacity_gate_passed']}`",
+        f"- Resize required: `{capacity['resize_required']}`; deployment status: `{capacity['deployment_status']}`",
+        f"- Flash-ready: `{capacity['flash_ready']}`; readiness status: `{capacity['flash_readiness_status']}`; oversize: `{capacity['oversize_bytes']}` bytes",
+        f"- Resize status: `{capacity['system_partition_resize_status']}`",
+        f"- Stock LP group: `{capacity['system_partition_group']}`; group maximum: `{capacity['system_partition_group_maximum_size_bytes']}` bytes",
+        f"- Group headroom: `{capacity['system_partition_group_headroom_bytes']}` bytes; aligned resize candidate: `{capacity['resize_candidate_bytes']}` bytes",
+        f"- Resize growth: `{capacity['resize_growth_bytes']}` bytes; candidate fits stock group: `{capacity['resize_candidate_fits_stock_group']}`; remaining group headroom: `{capacity['group_headroom_after_resize_bytes']}` bytes",
+        f"- Resize candidate status: `{capacity['resize_candidate_status']}`",
+        "",
+        "### Vendor/System property bridge",
+        f"- Status: `{bridge['status']}`; readable: `{bridge['property_read_error_count'] == 0}`",
+        f"- Property read errors: `{bridge['property_read_error_count']}`; mutations: `{bridge['mutation_count']}`",
+        f"- Conflicting property keys: `{bridge['property_conflict_keys']}`",
+        "",
         "### VINTF static comparison",
         f"- Complete: `{vintf['comparison_complete']}`; parse errors: `{vintf['parse_error_count']}`",
         f"- Donor-only entries: `{vintf['donor_only_entry_count']}`",
@@ -210,11 +352,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sepolicy", type=Path, required=True)
     parser.add_argument("--pair", type=Path, required=True)
     parser.add_argument("--vintf", type=Path, required=True)
+    parser.add_argument("--bridge", type=Path, required=True)
+    parser.add_argument("--capacity", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--summary", type=Path)
     args = parser.parse_args(argv)
     try:
-        report = assess(load_json(args.sepolicy), load_json(args.pair), load_json(args.vintf))
+        report = assess(
+            load_json(args.sepolicy), load_json(args.pair),
+            load_json(args.vintf), load_json(args.bridge), load_json(args.capacity),
+        )
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         print(f"A31 forensic audit gate: {exc}", file=sys.stderr)
         return 2
