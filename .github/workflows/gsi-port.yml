@@ -15,6 +15,7 @@ on:
     paths:
       - .github/workflows/gsi-port.yml
       - tools/property_context_collision_repair.py
+      - tools/default_permissions_xml_repair.py
       - tools/patch_transaction.py
       - tools/a31_pair_assessment.py
       - tools/vintf_compare.py
@@ -481,6 +482,27 @@ jobs:
             sudo chown -R "$USER":"$USER" property-context-backups
           fi
 
+      - name: Apply exact-hash default-permissions XML syntax repairs
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          sudo python3 ../kit/tools/default_permissions_xml_repair.py \
+            --system-root sysroot \
+            --report default-permissions-xml-repair.json \
+            --backup-dir default-permissions-xml-backups --apply
+          sudo chown "$USER":"$USER" default-permissions-xml-repair.json
+          if [ -d default-permissions-xml-backups ]; then
+            sudo chown -R "$USER":"$USER" default-permissions-xml-backups
+          fi
+          python3 - <<'PY'
+          import json
+          report=json.load(open("default-permissions-xml-repair.json"))
+          if report.get("status") == "REVIEW_REQUIRED":
+              print("::warning::A default-permissions XML candidate did not match the pinned source hash; no unverified edit was applied.")
+          print("Default-permissions XML repair:", report.get("status"))
+          PY
+
       - name: Run read-only boot-critical system and vendor audits
         if: steps.normalize.outputs.processable == 'true'
         run: |
@@ -672,6 +694,8 @@ jobs:
             work/property-context-repair.json
             work/property-context-transaction.json
             work/property-context-backups/**
+            work/default-permissions-xml-repair.json
+            work/default-permissions-xml-backups/**
             work/vendor-target-source.sha256
             work/vendor-tree-audit.json
             work/vendor-tree-audit.txt
