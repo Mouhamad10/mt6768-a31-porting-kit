@@ -618,3 +618,5 @@ The vendor CIL declares `vendor_wvkprov_prop` and grants the `bsd_31_0` read rul
 A GitHub build completed with an EROFS `system.img` using LZ4HC level 12 (4,556,623,872 bytes); `fsck.erofs` and tree-metadata verification passed. The output is not marked flash-ready because the exact A31 system partition capacity is still unverified, and no physical-device boot test has been run.
 
 The Lumi EROFS release labelled SM-A315F still exposes A315G vendor/ODM DLKM fingerprints. Keep that cross-variant risk explicit; do not assume the release label alone proves A315F modem/HAL equivalence. The VINTF comparator was also narrowed to actual `etc/vintf` XML so unrelated Samsung configuration XML no longer creates false parse failures.
+
+The EXT4 Lumi release is treated as an A315G-fingerprint donor, not as a proven A315F target vendor. Its workflow defaults to audit-only; an explicit manual dispatch must both enable donor editing and acknowledge the cross-variant risk. The separate A315F-labelled EROFS release is also fingerprint-checked before it is used as the system-policy reference.
