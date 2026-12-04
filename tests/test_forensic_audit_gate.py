@@ -38,14 +38,14 @@ def capacity_fixture(status="PASS_FIT", image_size=1000, limit=1200, verified=Tr
         "flash_ready": False,
         "flash_readiness_status": "NOT_ESTABLISHED_CAPACITY_AUDIT_ONLY",
         "system_partition_resize_status": "not_verified",
-        "system_partition_group": "main",
-        "system_partition_group_maximum_size_bytes": 6790578176,
-        "system_partition_group_headroom_bytes": 589725696,
-        "system_partition_resize_candidate_bytes": 1048576 if image_size > limit else None,
-        "system_partition_resize_growth_bytes": 1047676 if image_size > limit else 0,
-        "system_partition_resize_candidate_fits_stock_group": True if image_size > limit else None,
-        "system_partition_group_headroom_after_resize_bytes": 588678020 if image_size > limit else None,
-        "system_partition_resize_candidate_status": "STOCK_GROUP_HEADROOM_SUFFICIENT_LIVE_DEVICE_CONFIRMATION_REQUIRED" if image_size > limit else "NOT_REQUIRED_IMAGE_FITS_CURRENT_PARTITION",
+        "system_partition_group": None,
+        "system_partition_group_maximum_size_bytes": None,
+        "system_partition_group_headroom_bytes": None,
+        "system_partition_resize_candidate_bytes": None,
+        "system_partition_resize_growth_bytes": None,
+        "system_partition_resize_candidate_fits_stock_group": None,
+        "system_partition_group_headroom_after_resize_bytes": None,
+        "system_partition_resize_candidate_status": "NOT_VERIFIED",
     }
 
 
