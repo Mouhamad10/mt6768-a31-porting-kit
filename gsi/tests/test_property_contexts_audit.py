@@ -26,6 +26,39 @@ class PropertyContextsAuditTests(unittest.TestCase):
             self.assertEqual([], report["parse_errors"])
             self.assertTrue(report["safety"]["read_only"])
 
+    def test_duplicate_prefix_rules_across_files(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "system_property_contexts").write_text(
+                "init.svc.vendor.wvkprov_server_hal prefix u:object_r:system_prop:s0\\n"
+            )
+            (root / "vendor_property_contexts").write_text(
+                "init.svc.vendor.wvkprov_server_hal prefix u:object_r:vendor_prop:s0\\n"
+            )
+            report = MODULE.audit(root)
+            rows = report["duplicate_prefix_keys"]["init.svc.vendor.wvkprov_server_hal"]
+            self.assertEqual(2, len(rows))
+            self.assertIn(
+                "init.svc.vendor.wvkprov_server_hal",
+                report["conflicting_prefix_contexts"],
+            )
+            self.assertEqual(
+                {"system_property_contexts", "vendor_property_contexts"},
+                {row["file"] for row in rows},
+            )
+            self.assertTrue(report["safety"]["read_only"])
+
+    def test_duplicate_identical_prefix_is_reported_but_not_conflicting(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "vendor_property_contexts").write_text(
+                "init.svc.demo prefix u:object_r:demo_prop:s0\\n"
+                "init.svc.demo prefix u:object_r:demo_prop:s0\\n"
+            )
+            report = MODULE.audit(root)
+            self.assertIn("init.svc.demo", report["duplicate_prefix_keys"])
+            self.assertNotIn("init.svc.demo", report["conflicting_prefix_contexts"])
+
     def test_comments_and_malformed_lines(self):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
