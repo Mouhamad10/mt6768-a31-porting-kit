@@ -36,6 +36,10 @@ jobs:
           "$BIN" -h >/dev/null 2>&1
       - name: Unit tests
         run: python3 -m unittest discover -s tests -v
+      - name: Verify guarded patch apply, post-image hashes and rollback
+        run: |
+          python3 -m unittest discover -s tests -p 'test_system_patch.py' -v
+          python3 tools/system_patch.py --help >/dev/null
       - name: System-ext merge audit CLI smoke tests
         run: |
           python3 -m py_compile tools/system_ext_merge_audit.py
