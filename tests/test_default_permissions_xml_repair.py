@@ -97,6 +97,9 @@ class DefaultPermissionsRepairTests(unittest.TestCase):
         row = next(x for x in result["files"] if x["path"].endswith("petservice.xml"))
         self.assertEqual("HASH_MISMATCH_REVIEW_REQUIRED", row["status"])
         self.assertEqual(before, self.pet.read_bytes())
+        # Preflight is all-or-nothing: the exact-hash simagent candidate is not
+        # applied when the other candidate is an unknown malformed variant.
+        self.assertEqual(SIMAGENT, self.sim.read_bytes())
 
     def test_symlink_input_is_blocked(self):
         outside = self.root / "outside.xml"
@@ -107,6 +110,7 @@ class DefaultPermissionsRepairTests(unittest.TestCase):
         row = next(x for x in result["files"] if x["path"].endswith("simagent.xml"))
         self.assertEqual("BLOCKED", row["status"])
         self.assertEqual(SIMAGENT, outside.read_bytes())
+        self.assertEqual(PETSERVICE, self.pet.read_bytes())
 
     def test_apply_requires_backup_directory(self):
         with self.assertRaises(ValueError):
