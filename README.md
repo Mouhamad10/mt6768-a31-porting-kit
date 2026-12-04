@@ -74,7 +74,7 @@ signatures and tells you which fault fired and where its fix is documented. See
 3. Added two independent fatal boot signatures: SELinux policy v29 rejecting ioctl extended-permission rules, and the duplicate wvkprov property-context prefix that prevents property-area initialization. Added focused signature-database tests.
 4. No policy rule, HAL, vendor image, or device partition is automatically modified by these diagnostics.
 
-**Validation status:** GitHub Actions was triggered for the changed workflow and signature database. Results are pending; no device boot test is claimed.
+**Verified CI:** [A31 GSI Port Engine validation run #783](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47279876351) — PASS, including all 209 unit tests, actionlint, pinned payload-dumper-go verification, real 7z exact-member extraction, synthetic AOSP sparse-super extraction for both metadata slots, EROFS LZ4/LZ4HC build/extract checks, filesystem inspection and analyzer smoke tests. [Boot signature database tests run #1](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47279876359) — PASS. [ELF audit comparison run #786](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47279876361) — PASS. No physical SM-A315F boot test is claimed.
 
 Dated entries for runs done *on the repo owner's behalf, using their vendor/GSI and their
 authorization* - not every commit, just end-to-end tool runs worth a record of what was tested
