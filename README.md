@@ -850,3 +850,13 @@ and [AOSP netlink xperm compatibility change](https://android.googlesource.com/p
 Additional epoll references: [Linux man-pages — epoll_pwait2 introduced in Linux 5.11](https://man7.org/linux/man-pages/man2/epoll_wait.2.html),
 [AOSP Bionic sys_epoll.cpp](https://android.googlesource.com/platform/bionic/+/master/libc/bionic/sys_epoll.cpp),
 and [AOSP epoll_pwait2 ENOSYS test](https://android.googlesource.com/platform/bionic/+/master/tests/sys_epoll_test.cpp).
+
+### CI follow-up — pinned SELinux compiler failure isolated (2026-12-04)
+
+- Run #49 (`47371665595`) completed intake, extracted the GSI, applied the density recipe and the hash-gated WVKProv property-context repair, and completed static System/Vendor audits. It then failed downloading SELinux 3.11 sources because that workflow revision used release tag `3.10` with 3.11 asset names (HTTP 404). No image rebuild occurred.
+- Run #50 (`47371697381`) stopped earlier because the public Lumi donor browser-download URL returned HTTP 403 after retries. The GSI and policy compiler steps were skipped.
+- Run #51 (`47372321373`) successfully downloaded and hash-verified both official SELinux 3.11 source archives and built `libsepol.a`. It then failed during Makefile discovery: the wildcard `*/secilc*/Makefile` selected `secilc/docs/Makefile`, so make ran in the documentation directory and reported `No rule to make target 'secilc'`. This was a workflow path-selection bug, not a source, compiler, or policy incompatibility.
+- Workflow correction committed as `7f2b46137d3cfb73e7b6d04184fa29e500a0ba48`: discovery now matches only `*/secilc/Makefile`, excluding the nested docs Makefile. The step label was corrected too: the pinned Lumi donor is not an exact A315F vendor. Its assessment fingerprint reports variant A315G while the System target is A315F; the mismatch remains a review item, not silently reconciled.
+- Run #51 did not reach `secilc` linking, split-policy compilation, EROFS rebuild, or image verification. The Makefile-selection correction requires a fresh CI run. Do not call the SELinux gate validated until that run builds and executes the 3.11 compiler and its policy report is inspected.
+
+The 3.11 source archive digests were confirmed against official SELinuxProject 3.11 release metadata: `libsepol-3.11.tar.gz` SHA-256 `79f3d2c88f44b7eb5cf54d9792e03232297e17f97a179163f2750099a00f164d`, and `secilc-3.11.tar.gz` SHA-256 `1fb7de005d35ae0ac6ff8f8fc955d08a15b5c1a67e961b97ef987576af0db11a`.
