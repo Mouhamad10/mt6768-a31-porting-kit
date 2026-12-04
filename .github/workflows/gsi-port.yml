@@ -10,9 +10,6 @@ name: Port GSI for A31 (SM-A315F)
 # are proven on-device; see docs/06-gsi-porting.md.
 
 on:
-  push:
-    branches: [main]
-    paths: [.github/workflows/gsi-port.yml]
   workflow_dispatch:
     inputs:
       gsi_url:
@@ -434,6 +431,22 @@ jobs:
             echo '{"stages":[{"stage":"all","status":"skipped","reason":"image passthrough or mount unavailable"}]}' > dist-compat-report.json
           fi
 
+      - name: Flatten compressed APEX payloads for A31
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          sudo python3 ../kit/tools/apex_flatten.py sysroot \
+            --backup-dir apex-original-backups \
+            --output apex-flatten-report.json \
+            --apply
+          sudo chown "$USER":"$USER" apex-flatten-report.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open("apex-flatten-report.json"))
+          print("APEX flatten:",r["status"],"replaced=",len(r["applied"]),"candidates=",len(r["candidates"]))
+          PY
+
       - name: Download and mount verified SM-A315F Lumi vendor reference
         if: steps.normalize.outputs.processable == 'true'
         run: |
@@ -657,6 +670,7 @@ jobs:
             work/system-tree-audit.json
             work/system-tree-audit.txt
             work/hal-elf-linker-audit.json
+            work/apex-flatten-report.json
             work/vendor-reference.json
             work/erofs-source-metadata.json
             work/erofs-extraction-check.json
