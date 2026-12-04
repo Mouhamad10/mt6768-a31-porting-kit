@@ -572,3 +572,8 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 ### Framework / DEX / ART audit (Stage 4 companion)
 
 The main GSI workflow now emits `framework-dex-audit.json` alongside the 20-stage compatibility report. The read-only audit validates DEX magic/version, header, size, checksum and signature; inventories framework JARs and ART ODEX/VDEX/OAT/ART candidates; scans bounded text configs for framework JAR references; and records malformed archive/DEX evidence. It does not patch binaries or prove ART/runtime compatibility. See [docs/framework-dex-audit.md](docs/framework-dex-audit.md).
+
+
+### HAL / ELF / Android Linker audit (Stage 5)
+
+The GSI workflow now publishes `hal-elf-linker-audit.json`: ELF `DT_NEEDED` dependency edges, candidate providers, ABI evidence, linker namespace configuration, VINTF HAL declarations and init service executable references. The GSI-only pipeline intentionally does not invent a matching vendor tree; vendor-side dependencies are marked unassessed until the exact SM-A315F stock vendor/odm tree is supplied. See [docs/hal-elf-linker-audit.md](docs/hal-elf-linker-audit.md).
