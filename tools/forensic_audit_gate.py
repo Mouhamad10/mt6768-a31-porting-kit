@@ -146,19 +146,21 @@ def assess(
         )
     if not capacity_verified:
         blockers.append("System image capacity cannot be certified: exact target logical system partition size is missing or invalid.")
+    elif not capacity_fits and resize_candidate_fits_group:
+        warnings.append(
+            "The System image exceeds the current logical System partition by "
+            f"{capacity_oversize if isinstance(capacity_oversize, int) else max(0, capacity_size - capacity_limit)} bytes, "
+            "but the exact stock FUS main-group metadata supports an aligned resize candidate "
+            f"of {resize_candidate_bytes} bytes (growth {resize_growth_bytes}; remaining group headroom "
+            f"{resize_remaining_headroom}). This is a conditional compatibility pass only: verify live device LP "
+            "metadata and active block-device size, perform the resize, then boot-test. This is not flash permission."
+        )
     elif not capacity_fits:
         blockers.append(
-            "System image exceeds the verified current target logical system partition by "
+            "System image exceeds the verified current target logical System partition by "
             f"{capacity_oversize if isinstance(capacity_oversize, int) else max(0, capacity_size - capacity_limit)} bytes."
         )
-        if resize_candidate_fits_group:
-            warnings.append(
-                "The stock FUS main-group LP metadata has enough theoretical headroom for an aligned System resize "
-                f"to {resize_candidate_bytes} bytes (growth {resize_growth_bytes}; remaining group headroom "
-                f"{resize_remaining_headroom}), but the live device LP metadata and block-device size are not verified. "
-                "This is not flash permission."
-            )
-        elif resize_candidate_status == "INSUFFICIENT_STOCK_GROUP_HEADROOM":
+        if resize_candidate_status == "INSUFFICIENT_STOCK_GROUP_HEADROOM":
             blockers.append(
                 "The aligned System resize candidate exceeds the verified stock LP group headroom "
                 f"({resize_group_headroom} bytes available)."
@@ -189,9 +191,11 @@ def assess(
         not host_compile_passed or not vintf_complete
         or not pair_assessment_complete or not vendor_bridge_complete
     )
+    capacity_gate_passed = capacity_verified and (capacity_fits or resize_candidate_fits_group)
+    resize_required = capacity_verified and not capacity_fits and resize_candidate_fits_group
     compatibility_gate_passed = (
         policy_valid and pair_assessment_complete and vendor_bridge_complete
-        and not bridge_conflict_keys and not variant_mismatch and capacity_fits
+        and not bridge_conflict_keys and not variant_mismatch and capacity_gate_passed
     )
     if execution_failed:
         overall = "AUDIT_FAILED"
@@ -247,9 +251,14 @@ def assess(
             "system_image_size_bytes": capacity_size if isinstance(capacity_size, int) else None,
             "system_partition_limit_bytes": capacity_limit if isinstance(capacity_limit, int) else None,
             "fits_current_system_partition": capacity_fits,
-            "capacity_gate_passed": capacity.get("capacity_gate_passed") is True and capacity_fits,
+            "capacity_gate_passed": capacity_gate_passed,
+            "resize_required": resize_required,
+            "deployment_status": (
+                "REQUIRES_LP_RESIZE_AND_LIVE_METADATA_CONFIRMATION"
+                if resize_required else "CAPACITY_AUDIT_ONLY"
+            ),
             "oversize_bytes": capacity_oversize,
-            "flash_ready": capacity.get("flash_ready") is True and capacity_fits,
+            "flash_ready": capacity.get("flash_ready") is True and capacity_fits and not resize_required,
             "flash_readiness_status": capacity.get("flash_readiness_status"),
             "system_partition_resize_status": capacity.get("system_partition_resize_status"),
             "system_partition_group": capacity.get("system_partition_group"),
@@ -309,7 +318,8 @@ def markdown_report(report: dict[str, Any]) -> str:
         "### System logical-partition capacity",
         f"- Status: `{capacity['status']}`; verified: `{capacity['capacity_verified']}`",
         f"- Image: `{capacity['system_image_size_bytes']}` bytes; partition: `{capacity['system_partition_limit_bytes']}` bytes",
-        f"- Fits current partition: `{capacity['fits_current_system_partition']}`; capacity gate passed: `{capacity['capacity_gate_passed']}`",
+        f"- Fits current partition: `{capacity['fits_current_system_partition']}`; conditional capacity gate passed: `{capacity['capacity_gate_passed']}`",
+        f"- Resize required: `{capacity['resize_required']}`; deployment status: `{capacity['deployment_status']}`",
         f"- Flash-ready: `{capacity['flash_ready']}`; readiness status: `{capacity['flash_readiness_status']}`; oversize: `{capacity['oversize_bytes']}` bytes",
         f"- Resize status: `{capacity['system_partition_resize_status']}`",
         f"- Stock LP group: `{capacity['system_partition_group']}`; group maximum: `{capacity['system_partition_group_maximum_size_bytes']}` bytes",
