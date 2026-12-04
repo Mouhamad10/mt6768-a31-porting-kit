@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import subprocess
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -248,6 +249,63 @@ def epoll_import_evidence(system_root: Path, vendor_root: Path) -> dict[str, Any
     }
 
 
+def runtime_apex_libc_evidence(system_root: Path) -> dict[str, Any]:
+    """Inspect the actual bionic libc inside com.android.runtime.apex, not only bootstrap libc."""
+    apex = system_root / "system/apex/com.android.runtime.apex"
+    if not apex.is_file():
+        return {"status": "runtime_apex_missing"}
+    try:
+        with zipfile.ZipFile(apex) as zf:
+            info = zf.getinfo("apex_payload.img")
+            if info.file_size > 256 * 1024 * 1024:
+                return {"status": "payload_exceeds_safety_limit", "payload_bytes": info.file_size}
+            payload_bytes = zf.read("apex_payload.img")
+    except (OSError, KeyError, zipfile.BadZipFile) as exc:
+        return {"status": "payload_unreadable", "error": str(exc)}
+
+    result = {
+        "status": "payload_extracted_for_read_only_analysis",
+        "apex_sha256": sha256(apex),
+        "payload_size_bytes": len(payload_bytes),
+        "payload_sha256": hashlib.sha256(payload_bytes).hexdigest(),
+        "libc": [],
+    }
+    with tempfile.TemporaryDirectory(prefix="a31-runtime-apex-") as temp:
+        payload = Path(temp) / "apex_payload.img"
+        payload.write_bytes(payload_bytes)
+        for inner in ("/lib64/bionic/libc.so", "/lib/bionic/libc.so"):
+            output = Path(temp) / (Path(inner).parent.name + "-" + Path(inner).name)
+            try:
+                command = subprocess.run(
+                    ["debugfs", "-R", f"dump {inner} {output}", str(payload)],
+                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    timeout=20, check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                result["libc"].append({"apex_path": inner, "status": "debugfs_unavailable", "error": str(exc)})
+                continue
+            if command.returncode != 0 or not output.is_file():
+                result["libc"].append({
+                    "apex_path": inner, "status": "not_extracted",
+                    "debugfs_exit": command.returncode,
+                    "stderr": command.stderr[-1000:],
+                })
+                continue
+            symbols = readelf(output, "--dyn-syms", "--wide")
+            notes = readelf(output, "-n")
+            lines = [line.strip() for line in symbols.splitlines() if "epoll_pwait2" in line]
+            build_id = re.search(r"Build ID:\s*([0-9a-fA-F]+)", notes)
+            result["libc"].append({
+                "apex_path": inner,
+                "status": "extracted",
+                "size_bytes": output.stat().st_size,
+                "sha256": sha256(output),
+                "build_id": build_id.group(1) if build_id else None,
+                "epoll_pwait2_symbol_lines": lines,
+            })
+    return result
+
+
 def compressed_apex_evidence(system_root: Path) -> dict[str, Any]:
     root = system_root / "system/apex"
     results = []
@@ -281,6 +339,7 @@ def assess(system_root: Path, vendor_root: Path) -> dict[str, Any]:
         "c2_default0": c2_default0_evidence(vendor_root),
         "bpf": bpf_evidence(system_root),
         "epoll_pwait2": epoll_import_evidence(system_root, vendor_root),
+        "runtime_apex_libc": runtime_apex_libc_evidence(system_root),
         "compressed_apex": compressed_apex_evidence(system_root),
     }
 
