@@ -216,6 +216,19 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertFalse(report["ci_gate_passed"])
         self.assertEqual(report["system_capacity"]["oversize_bytes"], 100)
 
+    def test_operator_supplied_capacity_is_an_explicit_assumption(self):
+        sepolicy, pair, vintf, bridge, capacity = fixtures()
+        capacity["capacity_evidence_level"] = "operator_supplied_not_independently_verified"
+        capacity["capacity_verification_scope"] = "operator supplied; no live device LP report"
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
+        self.assertTrue(report["compatibility_gate_passed"])
+        self.assertEqual(
+            "operator_supplied_not_independently_verified",
+            report["system_capacity"]["capacity_evidence_level"],
+        )
+        self.assertTrue(any("operator-supplied" in x for x in report["warnings"]))
+        self.assertFalse(report["system_capacity"]["flash_ready"])
+
     def test_stock_group_headroom_is_reported_but_not_flash_permission(self):
         sepolicy, pair, vintf, bridge, _ = fixtures()
         capacity = capacity_fixture(status="BLOCKED_OVERSIZE", image_size=1300, limit=1200)
