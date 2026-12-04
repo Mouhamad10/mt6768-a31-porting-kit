@@ -88,8 +88,8 @@ jobs:
           python3 ../tools/gsi_extract.py gsi.src normalized --max-bytes 17179869184
           test -s normalized/system.img
           test "$(blkid -p -s TYPE -o value normalized/system.img)" = "ext4"
-          sha256sum work/gsi.src > work/gsi-source.sha256
-          sha256sum work/normalized/system.img > work/system-input.sha256
+          sha256sum gsi.src > gsi-source.sha256
+          sha256sum normalized/system.img > system-input.sha256
 
       - name: Mount, bridge and run read-only pair audits
         env:
