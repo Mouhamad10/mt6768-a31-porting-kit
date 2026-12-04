@@ -550,7 +550,8 @@ jobs:
           PY
           sudo chown "$USER":"$USER" property-context-audit.json system-tree-audit.json system-tree-audit.txt \
             vendor-tree-audit.json vendor-tree-audit.txt a31-pair-assessment.json \
-            vintf-static-comparison.json property-context-repair.json
+            vintf-static-comparison.json
+          if [ -f property-context-repair.json ]; then sudo chown "$USER":"$USER" property-context-repair.json; fi
           if [ -f property-context-transaction.json ]; then sudo chown "$USER":"$USER" property-context-transaction.json; fi
           python3 - <<'PY'
           import json, pathlib
