@@ -71,10 +71,12 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
     warnings: list[str] = []
     if sepolicy.get("target_kernel_feature_compatible") is False:
         blockers.append("The policy requests netlink_xperm (through a CIL policycap and/or nlmsg xperm), but the target kernel lacks support.")
-    if not policy_valid:
-        blockers.append("Split SELinux policy compilation did not produce a verified compatible policy.")
-    elif policy_result == "PASS_ASSUMED_VERSION" or assumed:
-        warnings.append("SELinux policy compiled only with an assumed fallback version; exact FCM validation is absent.")
+    if not host_compile_passed:
+        blockers.append("Host secilc compilation did not produce a valid policy binary.")
+    elif not policy_valid:
+        blockers.append("Host compilation completed, but SELinux target-kernel compatibility validation failed.")
+    if assumed:
+        warnings.append("SELinux policy version 31 was used as an explicit fallback; exact FCM validation is absent.")
     if not vintf_complete:
         blockers.append(f"VINTF comparison is incomplete or has parse errors ({parse_error_count}).")
     if variant_mismatch:
