@@ -8,19 +8,23 @@ from vintf_compare import compare
 
 
 class Tests(unittest.TestCase):
+    def make_trees(self, td):
+        target = pathlib.Path(td) / "target"
+        donor = pathlib.Path(td) / "donor"
+        (target / "etc/vintf").mkdir(parents=True)
+        (donor / "etc/vintf").mkdir(parents=True)
+        return target, donor
+
     def test_standard_child_element_manifest_and_metadata(self):
         with tempfile.TemporaryDirectory() as td:
-            target = pathlib.Path(td) / "target"
-            donor = pathlib.Path(td) / "donor"
-            target.mkdir()
-            donor.mkdir()
-            (target / "manifest.xml").write_text(
+            target, donor = self.make_trees(td)
+            (target / "etc/vintf/manifest.xml").write_text(
                 '<manifest><hal format="hidl"><name>android.hardware.foo</name>'
                 '<transport>hwbinder</transport><version>1.0</version>'
                 '<interface><name>IFoo</name><instance>default</instance></interface>'
                 '</hal></manifest>'
             )
-            (donor / "manifest.xml").write_text(
+            (donor / "etc/vintf/manifest.xml").write_text(
                 '<manifest><hal format="hidl"><name>android.hardware.foo</name>'
                 '<transport>hwbinder</transport><version>1.1</version>'
                 '<interface><name>IFoo</name><instance>default</instance></interface>'
@@ -40,16 +44,13 @@ class Tests(unittest.TestCase):
 
     def test_attribute_compatibility_and_fqname(self):
         with tempfile.TemporaryDirectory() as td:
-            target = pathlib.Path(td) / "target"
-            donor = pathlib.Path(td) / "donor"
-            target.mkdir()
-            donor.mkdir()
-            (target / "manifest.xml").write_text(
+            target, donor = self.make_trees(td)
+            (target / "etc/vintf/manifest.xml").write_text(
                 '<manifest><hal name="android.hardware.foo">'
                 '<interface name="IFoo"><instance>default</instance></interface>'
                 '</hal></manifest>'
             )
-            (donor / "manifest.xml").write_text(
+            (donor / "etc/vintf/manifest.xml").write_text(
                 '<manifest><hal name="android.hardware.foo">'
                 '<fqname>@1.0::IFoo/default</fqname></hal></manifest>'
             )
@@ -58,19 +59,26 @@ class Tests(unittest.TestCase):
             self.assertEqual(len(result["shared_entries"]), 1)
             self.assertEqual(result["shared_entries"][0]["donor"]["version"], "1.0")
 
-    def test_malformed_xml_marks_inventory_incomplete(self):
+    def test_malformed_vintf_xml_marks_inventory_incomplete(self):
         with tempfile.TemporaryDirectory() as td:
-            target = pathlib.Path(td) / "target"
-            donor = pathlib.Path(td) / "donor"
-            target.mkdir()
-            donor.mkdir()
-            (target / "bad.xml").write_text("<oops")
-            (donor / "manifest.xml").write_text("<manifest/>")
+            target, donor = self.make_trees(td)
+            (target / "etc/vintf/bad.xml").write_text("<oops")
+            (donor / "etc/vintf/manifest.xml").write_text("<manifest/>")
             result = compare(target, donor)
             self.assertFalse(result["comparison_complete"])
             self.assertEqual(len(result["parse_errors"]["target"]), 1)
             self.assertIn("bad.xml", result["parse_errors"]["target"][0]["file"])
             self.assertIn("INCOMPLETE", result["assessment"])
+
+    def test_non_vintf_malformed_xml_is_ignored(self):
+        with tempfile.TemporaryDirectory() as td:
+            target, donor = self.make_trees(td)
+            (target / "etc/ADP.xml").write_text("<not-vintf")
+            (target / "etc/vintf/manifest.xml").write_text("<manifest/>")
+            (donor / "etc/vintf/manifest.xml").write_text("<manifest/>")
+            result = compare(target, donor)
+            self.assertTrue(result["comparison_complete"])
+            self.assertEqual(result["parse_errors"], {"target": [], "donor": []})
 
     def test_missing_tree_is_rejected(self):
         with tempfile.TemporaryDirectory() as td:
