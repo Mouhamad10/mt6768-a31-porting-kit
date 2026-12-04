@@ -156,7 +156,8 @@ def markdown_report(report: dict[str, Any]) -> str:
     lines = [
         "## A31 forensic audit result", "",
         f"**Overall:** `{report['status']}`",
-        f"**CI gate:** `{'PASS' if report['ci_gate_passed'] else 'FAIL'}`", "",
+        f"**Audit execution:** `{'PASS' if report['audit_execution_passed'] else 'FAIL'}`",
+        f"**Compatibility gate:** `{'PASS' if report['compatibility_gate_passed'] else 'FAIL'}`", "",
         "### Split SELinux policy",
         f"- Result: `{policy['result']}` (source status: `{policy['source_status']}`)",
         f"- Host secilc compile: `{'PASS' if policy['host_compile_passed'] else 'FAIL'}`",
