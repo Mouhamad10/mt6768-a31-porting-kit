@@ -108,7 +108,7 @@ def scan_cil_features(files):
     )
     inline_nlmsg_rule_pattern = re.compile(
         r"[(]\s*(allowx|auditallowx|dontauditx|neverallowx)\s+"
-        r"([^\s()]+)\s+([^\s()]+)\s+[(]\s*nlmsg\b",
+        r"([^\s()]+)\s+([^\s()]+)\s+([^\s()]+)\s+[(]\s*nlmsg\b",
         re.S,
     )
     nlmsg_token_pattern = re.compile(r"(?<![A-Za-z0-9_])nlmsg(?![A-Za-z0-9_])")
