@@ -55,6 +55,34 @@ class SepolicyCompileAuditTests(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stderr+result.stdout)
         self.assertEqual(json.loads(self.report.read_text())["status"],"PASS")
 
+    def test_explicit_kernel_max_is_used_when_matrix_version_is_absent(self):
+        (self.system/"system/etc/vintf/compatibility_matrix.device.xml").unlink()
+        fake=self.root/"fake-secilc-fallback"
+        fake.write_text("#!/bin/sh\\nif [ \"$1\" = \"--version\" ]; then echo fake-secilc; exit 0; fi\\nwhile [ \"$#\" -gt 0 ]; do if [ \"$1\" = \"-o\" ]; then shift; printf 'policy-binary' > \"$1\"; exit 0; fi; shift; done\\nexit 9\\n")
+        fake.chmod(0o755)
+        cmd=[sys.executable,str(Path(audit.__file__)),"--system-root",str(self.system),
+             "--vendor-root",str(self.vendor),"--report",str(self.report),"--secilc",str(fake),
+             "--kernel-policy-max","31"]
+        result=subprocess.run(cmd,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr+result.stdout)
+        report=json.loads(self.report.read_text())
+        self.assertEqual(report["status"],"PASS")
+        self.assertEqual(report["kernel_sepolicy_version"],"31")
+        self.assertIsNone(report["matrix_kernel_sepolicy_version"])
+
+    def test_matrix_requirement_above_target_kernel_max_is_blocked(self):
+        fake=self.root/"fake-secilc-never-run"
+        fake.write_text("#!/bin/sh\\nexit 0\\n")
+        fake.chmod(0o755)
+        cmd=[sys.executable,str(Path(audit.__file__)),"--system-root",str(self.system),
+             "--vendor-root",str(self.vendor),"--report",str(self.report),"--secilc",str(fake),
+             "--kernel-policy-max","31"]
+        # The fixture matrix declares 33; A31's verified maximum is 31.
+        result=subprocess.run(cmd,capture_output=True,text=True)
+        self.assertEqual(result.returncode,2,result.stderr+result.stdout)
+        report=json.loads(self.report.read_text())
+        self.assertEqual(report["status"],"INCOMPATIBLE_MATRIX_REQUIREMENT")
+
     def test_fake_secilc_failure_is_reported(self):
         fake=self.root/"fake-secilc-fail"
         fake.write_text("#!/bin/sh\necho 'duplicate declaration' >&2\nexit 1\n")
