@@ -45,6 +45,14 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertEqual(report["selinux"]["result"], "PASS_ASSUMED_VERSION")
         self.assertTrue(any("assumed fallback" in x for x in report["warnings"]))
 
+    def test_kernel_feature_mismatch_fails_ci_gate(self):
+        sepolicy, pair, vintf = fixtures()
+        sepolicy["target_kernel_feature_compatible"] = False
+        sepolicy["unsupported_policy_features"] = ["nlmsg_xperm"]
+        report = gate.assess(sepolicy, pair, vintf)
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertTrue(any("netlink_xperm" in x for x in report["blockers"]))
+
     def test_failed_assumed_compile_fails_ci_gate(self):
         report = gate.assess(*fixtures(policy_status="FAIL_ASSUMED_POLICY_VERSION",
                                        assumed=True, returncode=255, output_size=0))
