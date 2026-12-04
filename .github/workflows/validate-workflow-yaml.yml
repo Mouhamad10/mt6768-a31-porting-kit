@@ -1,0 +1,22 @@
+name: Validate workflow YAML syntax
+
+on:
+  push:
+    branches: [vendor-lumi-gsi-bridge]
+    paths:
+      - ".github/workflows/a315f-firmware-discovery.yml"
+      - ".github/workflows/validate-workflow-yaml.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse all repository workflow YAML files
+        run: |
+          set -euo pipefail
+          ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.{yml,yaml}").sort.each { |path| YAML.parse_file(path); puts "YAML syntax OK: #{path}" }'
