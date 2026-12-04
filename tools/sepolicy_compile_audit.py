@@ -128,7 +128,7 @@ def main():
     report["policy_files"]=[{"path":str(p),"sha256":digest(p),"size":p.stat().st_size} for p in files]
     with tempfile.TemporaryDirectory(prefix="a31-sepolicy-compile-") as tmp:
         output=Path(tmp)/"compiled_sepolicy"
-        cmd=[binary,"-m","-M","true","-G","-N","-c",kernel_version,
+        cmd=[binary,"-m","-M","true","-G","-N","-c",str(kernel_version_num),
              "-o",str(output),"-f","/dev/null"]+[str(p) for p in files]
         report["command"]=cmd
         started=time.monotonic()
