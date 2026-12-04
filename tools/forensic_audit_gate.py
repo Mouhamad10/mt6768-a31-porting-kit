@@ -45,7 +45,16 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
     )
 
     parse_errors = vintf.get("parse_errors", [])
-    parse_error_count = len(parse_errors) if isinstance(parse_errors, list) else 1
+    if isinstance(parse_errors, list):
+        parse_error_count = len(parse_errors)
+    elif isinstance(parse_errors, dict):
+        # vintf_compare.py reports parse errors grouped by source tree.
+        parse_error_count = sum(
+            len(items) if isinstance(items, list) else int(bool(items))
+            for items in parse_errors.values()
+        )
+    else:
+        parse_error_count = int(bool(parse_errors))
     vintf_complete = vintf.get("comparison_complete") is True and parse_error_count == 0
 
     target = pair.get("target") if isinstance(pair.get("target"), dict) else {}
