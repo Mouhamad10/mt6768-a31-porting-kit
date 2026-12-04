@@ -68,6 +68,15 @@
         "status": "cross_variant_fingerprint_mismatch",
         "automatic_vendor_mutation_allowed": false,
         "note": "Use only as policy/compatibility evidence until the exact A315F vendor binary identity is established."
+      },
+      "kernel_selinux_policy": {
+        "maximum_policy_version": 31,
+        "xperms_ioctl_policy_version": 30,
+        "source_repository": "SN-Abdullah-Al-Noman/SM-A315F",
+        "source_ref": "A315FXXS5DXB1",
+        "source_path": "security/selinux/include/security.h",
+        "status": "verified_in_public_kernel_source",
+        "note": "The GSI kernel-sepolicy-version from its FCM must be <=31 for this kernel baseline; the split CIL compile audit is a separate check."
       }
     },
     "SM-A315G": {
