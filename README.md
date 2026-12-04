@@ -841,3 +841,12 @@ Two standard default-permission XML files remain genuine repair candidates in ru
 `default-permissions-com.samsung.android.simagent.xml` (unclosed token). The targeted
 evidence tool now captures their exact raw text, SHA-256 and parser error. No automatic
 closing tags, permission grants or deletions are applied until the raw bytes are reviewed.
+
+
+The exact-pair forensic workflow now downloads FUS run #14's `a31-a315f-stock-vendor`
+artifact (not the earlier Vendor-only artifact) and validates its
+`super-extraction-report.json` before using it. `tools/system_capacity_audit.py`
+takes that report via `--lp-report`; the System partition size, `main` group maximum,
+group allocation and alignment are therefore read from the pinned AP's LP metadata at
+audit time. The profile copy remains an offline fallback, not the authoritative CI
+capacity source. A missing, malformed or non-PASS LP report fails closed.
