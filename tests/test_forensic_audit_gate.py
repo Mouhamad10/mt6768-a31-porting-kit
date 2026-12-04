@@ -25,6 +25,20 @@ def bridge_fixture(read_errors=None, mutations=None, conflicts=None, status="AUD
     }
 
 
+def capacity_fixture(status="PASS_FIT", image_size=1000, limit=1200, verified=True):
+    fits = verified and status == "PASS_FIT" and image_size <= limit
+    return {
+        "status": status,
+        "capacity_verified": verified,
+        "system_image_size_bytes": image_size,
+        "system_partition_limit_bytes": limit,
+        "fits_current_system_partition": fits if verified else None,
+        "oversize_bytes": max(0, image_size - limit) if verified else None,
+        "flash_ready": fits,
+        "system_partition_resize_status": "not_verified",
+    }
+
+
 def fixtures(policy_status="PASS", assumed=False, returncode=0, output_size=4096,
              compatible=True, vintf_complete=True, parse_errors=None, variant_mismatch=False):
     sepolicy = {
@@ -45,7 +59,7 @@ def fixtures(policy_status="PASS", assumed=False, returncode=0, output_size=4096
         "comparison_complete": vintf_complete, "parse_errors": parse_errors or [],
         "donor_only_entries": [{}, {}, {}], "assessment": "static XML inventory comparison only",
     }
-    return sepolicy, pair, vintf, bridge_fixture()
+    return sepolicy, pair, vintf, bridge_fixture(), capacity_fixture()
 
 
 class ForensicAuditGateTests(unittest.TestCase):
@@ -63,13 +77,13 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertTrue(any("explicit fallback" in x for x in report["warnings"]))
 
     def test_kernel_feature_mismatch_fails_ci_gate(self):
-        sepolicy, pair, vintf, bridge = fixtures()
+        sepolicy, pair, vintf, bridge, capacity = fixtures()
         sepolicy["status"] = "TARGET_KERNEL_FEATURE_INCOMPATIBLE"
         sepolicy["returncode"] = 0
         sepolicy["output_policy_size"] = 4096
         sepolicy["target_kernel_feature_compatible"] = False
         sepolicy["unsupported_policy_features"] = ["netlink_xperm_policycap"]
-        report = gate.assess(sepolicy, pair, vintf, bridge)
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertFalse(report["ci_gate_passed"])
         self.assertTrue(report["selinux"]["host_compile_passed"])
         self.assertEqual(report["selinux"]["result"], "HOST_COMPILE_PASS_TARGET_FEATURE_INCOMPATIBLE")
@@ -83,36 +97,36 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertTrue(any("Host secilc compilation" in x for x in report["blockers"]))
 
     def test_vintf_grouped_empty_parse_errors_are_zero(self):
-        sepolicy, pair, vintf, bridge = fixtures()
+        sepolicy, pair, vintf, bridge, capacity = fixtures()
         vintf["parse_errors"] = {"target": [], "donor": []}
-        report = gate.assess(sepolicy, pair, vintf, bridge)
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertTrue(report["ci_gate_passed"])
         self.assertEqual(report["vintf"]["parse_error_count"], 0)
 
     def test_vintf_grouped_parse_errors_fail_gate(self):
-        sepolicy, pair, vintf, bridge = fixtures()
+        sepolicy, pair, vintf, bridge, capacity = fixtures()
         vintf["parse_errors"] = {"target": [{"file": "bad.xml"}], "donor": []}
-        report = gate.assess(sepolicy, pair, vintf, bridge)
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertFalse(report["ci_gate_passed"])
         self.assertEqual(report["vintf"]["parse_error_count"], 1)
 
     def test_policycap_without_active_nlmsg_rule_blocks_until_verified(self):
-        sepolicy, pair, vintf, bridge = fixtures(policy_status="TARGET_KERNEL_FEATURE_UNVERIFIED", assumed=True)
+        sepolicy, pair, vintf, bridge, capacity = fixtures(policy_status="TARGET_KERNEL_FEATURE_UNVERIFIED", assumed=True)
         sepolicy["target_kernel_feature_compatible"] = None
         sepolicy["cil_features"] = {
             "netlink_xperm_policycap": True, "nlmsg_xperm": False,
             "active_nlmsg_xperm_rule_count": 0,
         }
-        report = gate.assess(sepolicy, pair, vintf, bridge)
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertFalse(report["ci_gate_passed"])
         self.assertTrue(report["selinux"]["host_compile_passed"])
         self.assertEqual(report["selinux"]["result"], "HOST_COMPILE_PASS_TARGET_FEATURE_UNVERIFIED")
         self.assertTrue(any("active nlmsg allowx references were not proven" in x for x in report["blockers"]))
 
     def test_missing_pair_assessment_fails_closed(self):
-        sepolicy, pair, vintf, bridge = fixtures()
+        sepolicy, pair, vintf, bridge, capacity = fixtures()
         pair.pop("vendor")
-        report = gate.assess(sepolicy, pair, vintf, bridge)
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertFalse(report["audit_execution_passed"])
         self.assertFalse(report["ci_gate_passed"])
         self.assertFalse(report["pair_assessment_complete"])
@@ -127,9 +141,9 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertEqual(report["pair"]["flash_readiness"], "NOT_ASSESSED")
 
     def test_wrong_target_model_or_kernel_fails_pair_identity_gate(self):
-        sepolicy, pair, vintf, bridge = fixtures()
+        sepolicy, pair, vintf, bridge, capacity = fixtures()
         pair["target"]["model"] = "SM-A315G"
-        report = gate.assess(sepolicy, pair, vintf, bridge)
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertFalse(report["pair_assessment_complete"])
         self.assertFalse(report["ci_gate_passed"])
         self.assertFalse(report["target_identity_valid"])
@@ -139,9 +153,26 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertFalse(report["ci_gate_passed"])
         self.assertEqual(report["vintf"]["parse_error_count"], 1)
 
+    def test_oversize_system_image_blocks_compatibility_not_audit_execution(self):
+        sepolicy, pair, vintf, bridge, _ = fixtures()
+        capacity = capacity_fixture(status="BLOCKED_OVERSIZE", image_size=1300, limit=1200)
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
+        self.assertTrue(report["audit_execution_passed"])
+        self.assertFalse(report["compatibility_gate_passed"])
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertEqual(report["system_capacity"]["oversize_bytes"], 100)
+
+    def test_unverified_system_capacity_blocks_flash_gate(self):
+        sepolicy, pair, vintf, bridge, _ = fixtures()
+        capacity = capacity_fixture(status="CAPACITY_UNVERIFIED", verified=False)
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
+        self.assertTrue(report["audit_execution_passed"])
+        self.assertFalse(report["compatibility_gate_passed"])
+        self.assertTrue(any("capacity cannot be certified" in x for x in report["blockers"]))
+
     def test_missing_vendor_bridge_fails_closed(self):
         sepolicy, pair, vintf, _ = fixtures()
-        report = gate.assess(sepolicy, pair, vintf, {})
+        report = gate.assess(sepolicy, pair, vintf, {}, capacity)
         self.assertFalse(report["audit_execution_passed"])
         self.assertFalse(report["ci_gate_passed"])
         self.assertTrue(any("Vendor/System property bridge audit is incomplete" in x
@@ -150,21 +181,21 @@ class ForensicAuditGateTests(unittest.TestCase):
     def test_vendor_bridge_property_read_errors_fail_execution(self):
         sepolicy, pair, vintf, _ = fixtures()
         bridge = bridge_fixture(read_errors={"system": ["system/build.prop"], "vendor": []})
-        report = gate.assess(sepolicy, pair, vintf, bridge)
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertFalse(report["audit_execution_passed"])
         self.assertEqual(report["vendor_bridge"]["property_read_error_count"], 1)
 
     def test_vendor_bridge_mutations_fail_readonly_audit(self):
         sepolicy, pair, vintf, _ = fixtures()
         bridge = bridge_fixture(mutations=[{"path": "vendor/build.prop"}])
-        report = gate.assess(sepolicy, pair, vintf, bridge)
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertFalse(report["audit_execution_passed"])
         self.assertEqual(report["vendor_bridge"]["mutation_count"], 1)
 
     def test_vendor_bridge_property_conflicts_fail_compatibility_gate(self):
         sepolicy, pair, vintf, _ = fixtures()
         bridge = bridge_fixture(conflicts=["ro.product.device"])
-        report = gate.assess(sepolicy, pair, vintf, bridge)
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertTrue(report["audit_execution_passed"])
         self.assertFalse(report["compatibility_gate_passed"])
         self.assertTrue(any("ro.product.device" in x for x in report["blockers"]))
@@ -174,12 +205,13 @@ class ForensicAuditGateTests(unittest.TestCase):
             root = Path(tmp)
             policy, pair, vintf, bridge = fixtures(policy_status="FAIL_ASSUMED_POLICY_VERSION",
                                                     assumed=True, returncode=255, output_size=0)
-            for name, data in (("policy", policy), ("pair", pair), ("vintf", vintf), ("bridge", bridge)):
+            capacity = capacity_fixture()
+            for name, data in (("policy", policy), ("pair", pair), ("vintf", vintf), ("bridge", bridge), ("capacity", capacity)):
                 (root / f"{name}.json").write_text(json.dumps(data))
             cmd = [sys.executable, str(Path(gate.__file__)),
                    "--sepolicy", str(root / "policy.json"), "--pair", str(root / "pair.json"),
                    "--vintf", str(root / "vintf.json"), "--bridge", str(root / "bridge.json"),
-                   "--output", str(root / "summary.json"),
+                   "--capacity", str(root / "capacity.json"), "--output", str(root / "summary.json"),
                    "--summary", str(root / "summary.md")]
             result = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(result.returncode, 2)
