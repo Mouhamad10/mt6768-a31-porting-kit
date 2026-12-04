@@ -62,7 +62,7 @@ jobs:
             --connect-timeout 40 --max-time 1800 --max-filesize 17179869184 \
             --progress-bar -o gsi.src "$GSI_URL"
           test -s gsi.src
-          python3 tools/gsi_extract.py gsi.src normalized --max-bytes 17179869184
+          python3 ../tools/gsi_extract.py gsi.src normalized --max-bytes 17179869184
           test -s normalized/system.img
           test "$(blkid -p -s TYPE -o value normalized/system.img)" = "ext4"
 
