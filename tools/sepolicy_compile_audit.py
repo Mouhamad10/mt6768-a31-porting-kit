@@ -86,45 +86,84 @@ def build_inputs(system: Path, vendor: Path, fallback_kernel_policy_version=None
 
 
 def scan_cil_features(files):
-    """Inventory policy features that require matching target-kernel support."""
-    found = {"nlmsg_xperm": False, "ioctl_xperm": False, "netlink_xperm_policycap": False,
-             "nlmsg_token_count": 0, "xperm_rule_count": 0}
+    """Inventory declared and actively referenced SELinux extended-permission features."""
+    found = {
+        "nlmsg_xperm": False,
+        "ioctl_xperm": False,
+        "netlink_xperm_policycap": False,
+        "nlmsg_token_count": 0,
+        "xperm_rule_count": 0,
+        "active_nlmsg_xperm_rule_count": 0,
+    }
     evidence = []
+    sources = []
     permission_pattern = re.compile(
         r"[(]\s*permissionx\s+([^\s()]+)\s+[(]\s*(nlmsg|ioctl)\b",
         re.S,
     )
     policycap_pattern = re.compile(r"[(]\s*policycap\s+netlink_xperm\b")
+    rule_pattern = re.compile(
+        r"[(]\s*(allowx|auditallowx|dontauditx|neverallowx)\s+"
+        r"([^\s()]+)\s+([^\s()]+)\s+([^\s()]+)\s*[)]",
+    )
+    inline_nlmsg_rule_pattern = re.compile(
+        r"[(]\s*(allowx|auditallowx|dontauditx|neverallowx)\s+"
+        r"([^\s()]+)\s+([^\s()]+)\s+[(]\s*nlmsg\b",
+        re.S,
+    )
     nlmsg_token_pattern = re.compile(r"(?<![A-Za-z0-9_])nlmsg(?![A-Za-z0-9_])")
-    xperm_rule_pattern = re.compile(r"[(][ \t\r\n]*(allowx|auditallowx|dontauditx|neverallowx)(?![A-Za-z0-9_])")
+
     for path in files:
         try:
             source = path.read_text(errors="replace")
         except OSError:
             continue
-        # CIL comments begin with ';'. Ignore them so examples in comments do not
-        # become false positive feature requirements.
+        # CIL comments begin with ';'. Preserve newlines for stable line evidence.
         source = re.sub(r";[^\n]*", "", source)
+        sources.append((path, source))
+
+    # Declarations and references may be split across plat/vendor/system_ext CIL.
+    permission_kinds = {}
+    for path, source in sources:
         for match in permission_pattern.finditer(source):
             name, kind = match.group(1), match.group(2)
+            permission_kinds[name] = kind
             key = "nlmsg_xperm" if kind == "nlmsg" else "ioctl_xperm"
             found[key] = True
             line = source.count("\n", 0, match.start()) + 1
             evidence.append({"path": str(path), "line": line, "feature": key, "permissionx": name})
+
+    for path, source in sources:
         for match in policycap_pattern.finditer(source):
             found["netlink_xperm_policycap"] = True
             line = source.count("\n", 0, match.start()) + 1
             evidence.append({"path": str(path), "line": line, "feature": "netlink_xperm_policycap"})
+
+        for match in rule_pattern.finditer(source):
+            rule, source_type, target_type, permissionx_id = match.groups()
+            kind = permission_kinds.get(permissionx_id)
+            if kind is None:
+                kind = permission_kinds.get(permissionx_id.split(".")[-1])
+            found["xperm_rule_count"] += 1
+            if kind == "nlmsg":
+                found["active_nlmsg_xperm_rule_count"] += 1
+            line = source.count("\n", 0, match.start()) + 1
+            evidence.append({
+                "path": str(path), "line": line, "feature": "xperm_rule",
+                "rule": rule, "permissionx": permissionx_id, "kind": kind,
+            })
+
+        for match in inline_nlmsg_rule_pattern.finditer(source):
+            found["active_nlmsg_xperm_rule_count"] += 1
+            line = source.count("\n", 0, match.start()) + 1
+            evidence.append({
+                "path": str(path), "line": line, "feature": "inline_nlmsg_xperm_rule",
+                "rule": match.group(1),
+            })
+
         for match in nlmsg_token_pattern.finditer(source):
             found["nlmsg_token_count"] += 1
-            line = source.count("\n", 0, match.start()) + 1
-            evidence.append({"path": str(path), "line": line, "feature": "nlmsg_token"})
-        for match in xperm_rule_pattern.finditer(source):
-            found["xperm_rule_count"] += 1
-            line = source.count("\n", 0, match.start()) + 1
-            evidence.append({"path": str(path), "line": line, "feature": "xperm_rule", "rule": match.group(1)})
     return {**found, "evidence": evidence}
-
 
 
 def main():
@@ -197,17 +236,17 @@ def main():
     report["policy_files"]=[{"path":str(p),"sha256":digest(p),"size":p.stat().st_size} for p in files]
     cil_features=scan_cil_features(files)
     report["cil_features"]=cil_features
-    requires_nlmsg_support = cil_features["nlmsg_xperm"] or cil_features["nlmsg_token_count"] > 0
+    requires_nlmsg_support = cil_features["active_nlmsg_xperm_rule_count"] > 0
     if requires_nlmsg_support and args.target_kernel_nlmsg_xperm=="unsupported":
         report["target_kernel_feature_compatible"]=False
-        report["unsupported_policy_features"].append("nlmsg_xperm")
+        report["unsupported_policy_features"].append("active_nlmsg_xperm_rule")
     elif args.target_kernel_nlmsg_xperm=="supported":
         report["target_kernel_feature_compatible"]=True
-    elif not requires_nlmsg_support and not cil_features["netlink_xperm_policycap"]:
+    elif not requires_nlmsg_support and not cil_features["netlink_xperm_policycap"] and not cil_features["nlmsg_xperm"]:
         report["target_kernel_feature_compatible"]=True
     else:
-        # A policycap declaration without any detected nlmsg token/rule is not
-        # enough to prove that the target kernel will execute the new xperm path.
+        # A policycap/declaration without an active allowx rule is not proof of
+        # a runtime netlink_xperm dependency; retain an explicit review state.
         report["target_kernel_feature_compatible"]=None
     with tempfile.TemporaryDirectory(prefix="a31-sepolicy-compile-") as tmp:
         output=Path(tmp)/"compiled_sepolicy"
@@ -228,7 +267,7 @@ def main():
                     report["reason"]=f"Policy version {kernel_version} exceeds A31 kernel maximum {args.target_kernel_policy_max}."
                 elif report["target_kernel_feature_compatible"] is False:
                     report["status"]="TARGET_KERNEL_FEATURE_INCOMPATIBLE"
-                    report["reason"]="Policy contains nlmsg extended-permission use, but the exact target kernel does not implement netlink_xperm."
+                    report["reason"]="Active CIL nlmsg extended-permission rules require netlink_xperm, which the exact target kernel does not implement."
                 elif assumed:
                     report["status"]="PASS_ASSUMED_POLICY_VERSION"
                     report["reason"]="CIL compiled at explicit target-kernel fallback version; exact FCM version is absent."
