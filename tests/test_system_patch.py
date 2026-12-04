@@ -8,6 +8,7 @@ class PatchTest(unittest.TestCase):
    manifest=root/'rollback.json'
    subprocess.run(['python3',str(TOOL),'apply',str(root),str(patch),'--rollback-manifest',str(manifest)],check=True)
    self.assertEqual(p.read_text(),'ro.foo=new\n')
+   subprocess.run(['python3',str(TOOL),'verify',str(root),str(manifest)],check=True)
    subprocess.run(['python3',str(TOOL),'rollback',str(root),str(manifest)],check=True)
    self.assertEqual(p.read_text(),'ro.foo=old\n')
 
