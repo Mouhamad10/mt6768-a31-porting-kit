@@ -156,7 +156,7 @@ class ForensicAuditGateTests(unittest.TestCase):
         }
         report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertTrue(report["compatibility_gate_passed"])
-        self.assertTrue(any("partial coverage" in x for x in report["warnings"]))
+        self.assertTrue(any("remain unverified" in x for x in report["warnings"]))
 
     def test_missing_vintf_matrix_assessment_fails_closed(self):
         sepolicy, pair, vintf, bridge, capacity = fixtures()
