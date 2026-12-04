@@ -36,10 +36,23 @@ class TargetProfileTests(unittest.TestCase):
         self.assertTrue(any(item["path"] == "security/selinux/ss/services.c"
                             for item in feature["evidence"]))
 
-    def test_a315f_capacity_is_not_fabricated(self):
+    def test_a315f_capacity_is_verified_from_exact_firmware_lp_metadata(self):
         profile = PROFILES["profiles"]["SM-A315F"]
-        self.assertIsNone(profile["system_partition_limit_bytes"])
-        self.assertFalse(profile["capacity_verified"])
+        self.assertEqual(4282175488, profile["system_partition_limit_bytes"])
+        self.assertTrue(profile["capacity_verified"])
+        self.assertEqual(6794772480, profile["super_partition_size_bytes"])
+        self.assertEqual(593920000, profile["super_unallocated_bytes"])
+        self.assertIn("A315FXXS5DXB1", profile["capacity_source"])
+        self.assertIn("not_verified_group_maximum_size_not_captured", profile["system_partition_resize_status"])
+
+    def test_a315f_stock_vendor_reference_is_exact_target_variant(self):
+        profile = PROFILES["profiles"]["SM-A315F"]["stock_vendor_reference"]
+        self.assertEqual("A315F", profile["vendor_variant"])
+        self.assertEqual("samsung/a31xx/a31:12/SP1A.210812.016/A315FXXS5DXB1:user/release-keys",
+                         profile["vendor_fingerprint"])
+        self.assertEqual("c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6",
+                         profile["vendor_image_sha256"])
+        self.assertFalse(profile["automatic_vendor_mutation_allowed"])
 
     def test_a315g_partition_capacity_conflict_is_retained(self):
         profile = PROFILES["profiles"]["SM-A315G"]
@@ -58,6 +71,8 @@ class TargetProfileTests(unittest.TestCase):
         policy = PROFILES["policy"]
         self.assertTrue(policy["never_infer_capacity_from_output_image_size"])
         self.assertTrue(policy["flash_ready_requires_verified_capacity"])
+        self.assertTrue(policy["flash_ready_requires_image_size_le_partition_limit"])
+        self.assertTrue(policy["logical_partition_resize_requires_group_limit_verification"])
 
 
 if __name__ == "__main__":
