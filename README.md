@@ -885,3 +885,82 @@ The 3.11 source archive digests were confirmed against official SELinuxProject 3
 - Run #57 (`47375983035`) is a **system-only diagnostic candidate**, not the final A315F pair: it was built with the A315G donor but the new guard correctly skipped the WVKProv mutation and split-policy compile. Its output EROFS image was 4,556,623,872 bytes, SHA-256 `3f595cccc9230fbf27923a21731d63ce9dddf82051e95eaf648d01540af640c7`; EROFS fsck and source/output metadata comparison passed. Target partition capacity was not supplied, and boot testing was not performed. Do not treat that artifact as the final A315F port.
 - The pinned SELinux 3.11 source compiler now builds successfully in run #57. That run intentionally skipped split-policy compilation because the vendor was still A315G. The next exact A315F run will exercise the WVKProv gate and split-policy compile against the authentic A315F vendor.
 - The firmware workflow was restored to the known-good revision that completed run #4; the independent workflow YAML validator passed after the restoration (run #2, `47378466550`).
+
+
+### Exact A315F pair build #60 — verified image and repair evidence (2026-12-04)
+
+Run [#60 / 47378564396](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47378564396)
+completed successfully using the authentic Samsung FUS A315FXXS5DXB1 Vendor artifact and the
+pinned One UI 9.5 / Android 17 System intake. This is the first System image build in this
+workflow series whose Vendor variant was positively verified as **SM-A315F**, not A315G.
+
+**Output image**
+- Artifact: `a31-system-image`, ID `15863684897` (3,792,772,932-byte ZIP artifact).
+- EROFS `system.img`: 4,556,623,872 bytes.
+- Compression: LZ4HC level 12.
+- SHA-256: `8d790297213d240a870713be435646f043c34bb63d0ddf415d98aa8d3efc5cf6`.
+- `fsck.erofs`: PASS.
+- Metadata verification: PASS; 8,147 expected and actual entries, zero missing/extra/changed,
+  hard-link groups matched.
+- `intake-status.json`: `vendor_pair_status=MATCH`, `vendor_variant_detected=A315F`,
+  `post_build_verification=PASS`.
+- **Not flash-ready yet:** exact System logical-partition capacity remains null and
+  `partition_capacity_status=NOT_ASSESSED`; no A31 kernel mount or physical boot test was run.
+
+**Repairs actually applied to this image**
+1. Density: `ro.sf.lcd_density=420` in the System top-level `system/build.prop` only.
+2. WVKProv property-context collision: the exact A315F Vendor defines
+   `init.svc.vendor.wvkprov_server_hal` as
+   `u:object_r:vendor_wvkprov_prop:s0`, and its CIL declares
+   `vendor_wvkprov_prop` with a read allow for `bsd_31_0`. The conflicting System
+   `system_ext_property_contexts` prefix mapped the same key to
+   `u:object_r:wvkprov_prop:s0`. The guarded transaction removed only that System
+   duplicate (line 917); Vendor policy/context and the service binary were untouched.
+   Before/after System file SHA-256:
+   `e6aeba1154b45e7555d8e22f02789b579946f0bb370165908822a0a535e38f9c` →
+   `260be5afa57cc7d39650fb77bda8cdc4b5eced3775c03ce4207481e78b70ea57`.
+   A backup and rollback transaction were emitted. Post-audit: no duplicate/conflicting
+   property-context keys and zero parse errors.
+3. SELinux split-policy diagnostic compile: pinned SELinuxProject `secilc 3.11`
+   compiled System + exact A315F Vendor CIL successfully (`returncode=0`, output
+   2,068,981 bytes) at policy version 31, within the A31 kernel's maximum 31.
+   Status is deliberately `PASS_ASSUMED_POLICY_VERSION`: the exact FCM policy version
+   was not found and 31 was supplied as an explicit target-kernel fallback. This is
+   host compile evidence, not proof that the device kernel will load the policy.
+
+**Exact pair findings after the repair**
+- System SDK 37; A315F Vendor VNDK 31; gap 6 is classified review-only. The System
+  contains the VNDK v31 APEX; this removes one missing-component concern but does not
+  prove all runtime linker dependencies resolve.
+- Property-context cross-tree audit: 2,209 rules, zero parse errors, zero duplicate
+  exact keys, zero conflicting exact contexts, zero duplicate prefix keys and zero
+  conflicting prefix contexts. The 610 prefix/exact overlaps are explicitly
+  `overlap_candidate_not_proven_conflict`, not repair targets.
+- VINTF static inventory: 648 System entries, 107 Vendor entries, 35 shared and
+  69 Vendor-only; zero XML parse errors. Vendor-only entries are not automatically
+  missing HALs and were not merged or deleted.
+- System tree audit: 7,266 paths, 2,160 ELF files, 53 APEX, 285 APK, zero ELF/hash
+  audit errors. Vendor tree audit: 2,588 paths, 1,299 ELF files, zero ELF/hash
+  audit errors. Duplicate SONAMEs/basenames remain candidates, not proof of a broken
+  runtime load.
+- Pair assessor still flags Android 17 / Linux 4.14.186 syscall/BPF compatibility,
+  three Vendor-prefixed platform GIDs, one C2 `default0` manifest candidate and
+  logical Vendor/Product fstab mounts for further evidence. No changes were made to
+  these because the current reports do not prove the exact safe correction.
+- Vendor image remained read-only; no Vendor, Kernel, boot, modem, ODM-DLKM or firmware
+  bytes were modified.
+
+**Next validation gates**
+1. Recover the exact A315F `super` LP metadata from the same Samsung FUS AP package and
+   determine the real System logical partition size. Firmware discovery run #14
+   (`47381622264`) was started with LP extraction metadata retained.
+2. Complete forensic audit run #96 (`47380918592`) against System run #60; its
+   workflow default was corrected to use `47378564396`, not the earlier A315G-based
+   diagnostic image.
+3. Resolve only confirmed System-side blockers (including syscall 441/`epoll_pwait2`,
+   BPF userspace objects, compressed APEX activation, vendor AID/GID mappings and
+   linker namespace requirements) with exact file hashes/build IDs and regression
+   tests. Do not patch by filename resemblance or transplant offsets from another ROM.
+4. After exact capacity and static repair gates pass, test the image on the A31 and
+   collect first-stage init, linker, SELinux and HAL registration logs. Until then,
+   `NOT_BOOT_TESTED` and `NOT_FLASH_READY` remain the correct status.
