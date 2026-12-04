@@ -101,7 +101,7 @@ def assess(image: Path, profile_data: dict[str, Any], model: str = "SM-A315F") -
         "flash_ready": verified and fits is True,
         "limitations": [
             "A fit check against the current logical system partition does not prove bootability.",
-            "Unallocated super space is not treated as resize permission without LP group-limit verification.",
+            "Stock LP group headroom is only a resize candidate; live device LP metadata, active partition size, metadata slots and alignment must be checked before resizing.",
         ],
     }
 
