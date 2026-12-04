@@ -6,6 +6,8 @@ on:
     paths:
       - "tools/vendor_gsi_bridge.py"
       - "tests/test_vendor_gsi_bridge.py"
+      - "tools/patch_transaction.py"
+      - "tests/test_patch_transaction.py"
       - ".github/workflows/vendor-gsi-bridge-ci.yml"
   pull_request:
     paths:
@@ -19,5 +21,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Python syntax and unit tests
         run: |
-          python3 -m py_compile tools/vendor_gsi_bridge.py tests/test_vendor_gsi_bridge.py
+          python3 -m py_compile tools/vendor_gsi_bridge.py tools/patch_transaction.py tests/test_vendor_gsi_bridge.py tests/test_patch_transaction.py
           python3 -m unittest discover -s tests -p "test_vendor_gsi_bridge.py" -v
+          python3 -m unittest discover -s tests -p "test_patch_transaction.py" -v
