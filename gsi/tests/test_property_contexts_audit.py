@@ -56,10 +56,10 @@ class PropertyContextsAuditTests(unittest.TestCase):
             system.mkdir()
             vendor.mkdir()
             (system / "plat_property_contexts").write_text(
-                "init.svc.vendor.wvkprov_server_hal u:object_r:system_prop:s0 prefix\\n"
+                "init.svc.vendor.wvkprov_server_hal u:object_r:system_prop:s0 prefix\n"
             )
             (vendor / "vendor_property_contexts").write_text(
-                "init.svc.vendor.wvkprov_server_hal u:object_r:vendor_prop:s0 prefix\\n"
+                "init.svc.vendor.wvkprov_server_hal u:object_r:vendor_prop:s0 prefix\n"
             )
             report = MODULE.audit(system, compare_roots=[vendor])
             key = "init.svc.vendor.wvkprov_server_hal"
