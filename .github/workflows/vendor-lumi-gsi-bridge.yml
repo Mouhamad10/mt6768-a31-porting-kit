@@ -2,7 +2,7 @@ name: Bridge A31 Lumi vendor with selected GSI
 
 on:
   push:
-    branches: [vendor-lumi-gsi-bridge]
+    branches: [vendor-lumi-gsi-bridge, a31-erofs-forensic-audit]
     paths:
       - ".github/workflows/vendor-lumi-gsi-bridge.yml"
   pull_request:
@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: vendor-lumi-gsi-bridge
+          ref: ${{ github.ref_name }}
 
       - name: Install image tools
         run: |
