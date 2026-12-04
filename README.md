@@ -1025,3 +1025,8 @@ AOSP match-rule corrections applied after checking the current official VINTF sp
 ### VINTF audit CLI regression and recovery
 
 The first matrix-aware audit attempt (`47400445938`) exposed a CLI-only path-type bug: `compare()` accepted string paths, while the new SDK reader expected `pathlib.Path`. The failure occurred before matrix results were generated; it was not a device-compatibility finding. Fixed by normalizing both roots at the API boundary (commit `0833adbc5565abc1cb002539fb2dc0624b6a6b53`) and adding a string-path regression test. The audit workflow now defaults to repaired System image run `47398086048`; the replacement exact-pair audit is pending.
+
+
+### Latest CI after VINTF CLI fix — run 47401699013
+
+A31 GSI Port Engine validation completed PASS. The job ran 320 unit tests, plus additional 14-test and 26-test suites, all without failures; pinned actionlint, OTA extractor verification, system_ext merge CLI, real 7z extraction, AOSP dynamic-super round-trip (both slots), EROFS LZ4/LZ4HC build/extract, filesystem inspector and analyzer CLI smoke tests also passed. The dedicated VINTF comparison tests passed in run `47401671949`.
