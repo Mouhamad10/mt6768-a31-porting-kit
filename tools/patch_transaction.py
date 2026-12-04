@@ -211,23 +211,39 @@ def rollback(report_path: Path, target_root: Path, backup_dir: Path) -> dict[str
     if report.get("status") != "applied" or report.get("rollback") != "available":
         raise ValueError("report is not an applied transaction with available rollback")
     root = target_root.resolve(strict=True)
+    backup_root = backup_dir.resolve(strict=True)
     entries = report.get("operations", [])
+    prepared = []
+    # Validate the entire rollback set first. A stale target or damaged backup
+    # must not leave a half-restored tree.
     for entry in reversed(entries):
-        target = Path(entry["target"])
-        if not target.is_relative_to(root):
+        target_raw = Path(entry["target"])
+        if not target_raw.is_absolute() or not target_raw.is_relative_to(root):
             raise ValueError("report target escapes target-root")
+        relative = target_raw.relative_to(root).as_posix()
+        target = rooted(root, relative, must_exist=False)
         action = entry["action"]
         if action == "copy":
-            if target.exists():
-                if sha256(target) != entry["after_sha256"]:
-                    raise ValueError(f"refusing rollback: target changed since apply: {target}")
-                target.unlink()
-        else:
-            backup = Path(entry["backup"])
-            if not backup.is_relative_to(backup_dir.resolve(strict=True)) or not backup.is_file():
-                raise ValueError("missing or unsafe rollback backup")
-            if target.exists() and entry.get("after_sha256") and sha256(target) != entry["after_sha256"]:
+            if target.exists() and sha256(target) != entry["after_sha256"]:
                 raise ValueError(f"refusing rollback: target changed since apply: {target}")
+            prepared.append((action, target, None))
+            continue
+        backup = Path(entry["backup"])
+        if not backup.is_absolute() or not backup.is_relative_to(backup_root) or not backup.is_file():
+            raise ValueError("missing or unsafe rollback backup")
+        if sha256(backup) != entry["before_sha256"]:
+            raise ValueError(f"rollback backup hash mismatch: {backup}")
+        if action == "replace_text":
+            if not target.is_file() or sha256(target) != entry["after_sha256"]:
+                raise ValueError(f"refusing rollback: target changed since apply: {target}")
+        elif action == "delete":
+            if target.exists():
+                raise ValueError(f"refusing rollback: deleted target was recreated: {target}")
+        prepared.append((action, target, backup))
+    for action, target, backup in prepared:
+        if action == "copy":
+            target.unlink(missing_ok=True)
+        else:
             atomic_copy(backup, target)
     report["status"] = "rolled_back"
     report["rollback"] = "completed"
