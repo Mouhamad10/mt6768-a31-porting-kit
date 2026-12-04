@@ -224,7 +224,9 @@ def main() -> int:
         ],
         "status": "PATCHED" if mutations else ("NO_SAFE_MUTATION" if args.apply else "AUDIT_OR_DRY_RUN")
     }
-    Path(args.report).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    report["transaction_report"] = str(transaction_report) if transaction_report.is_file() else None
+    report["backup_dir"] = str(backup_dir) if backup_dir.is_dir() else None
+    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"status": report["status"], "media_profiles": media_action,
                       "fstab_findings": len(fstab), "vintf_default0_candidates": len(default0),
                       "property_conflicts": sum(x["conflict"] for x in prop_comparison.values()),
