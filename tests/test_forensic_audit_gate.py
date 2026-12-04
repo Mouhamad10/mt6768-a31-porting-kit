@@ -87,8 +87,8 @@ class ForensicAuditGateTests(unittest.TestCase):
             "active_nlmsg_xperm_rule_count": 0,
         }
         report = gate.assess(sepolicy, pair, vintf)
-        self.assertTrue(report["ci_gate_passed"])
-        self.assertTrue(any("no active allowx-family rule" in x for x in report["warnings"]))
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertTrue(any("active nlmsg allowx references were not proven" in x for x in report["blockers"]))
 
     def test_variant_mismatch_is_reported_without_hiding_audit_completion(self):
         report = gate.assess(*fixtures(variant_mismatch=True))
