@@ -63,7 +63,7 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             target, donor = self.make_trees(td)
             (target / "etc/vintf/bad.xml").write_text("<oops")
-            (donor / "etc/vintf/manifest.xml").write_text("<manifest/>")
+            (donor / "etc/vintf/manifest.xml").write_text("<manifest type="device" target-level="1"><hal format="hidl" name="android.hardware.other" version="1.0"><interface name="IOther"><instance>default</instance></interface></hal></manifest>")
             result = compare(target, donor)
             self.assertFalse(result["comparison_complete"])
             self.assertEqual(len(result["parse_errors"]["target"]), 1)
@@ -74,8 +74,8 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             target, donor = self.make_trees(td)
             (target / "etc/ADP.xml").write_text("<not-vintf")
-            (target / "etc/vintf/manifest.xml").write_text("<manifest/>")
-            (donor / "etc/vintf/manifest.xml").write_text("<manifest/>")
+            (target / "etc/vintf/manifest.xml").write_text("<manifest type="device" target-level="1"><hal format="hidl" name="android.hardware.other" version="1.0"><interface name="IOther"><instance>default</instance></interface></hal></manifest>")
+            (donor / "etc/vintf/manifest.xml").write_text("<manifest type="device" target-level="1"><hal format="hidl" name="android.hardware.other" version="1.0"><interface name="IOther"><instance>default</instance></interface></hal></manifest>")
             result = compare(target, donor)
             self.assertTrue(result["comparison_complete"])
             self.assertEqual(result["parse_errors"], {"target": [], "donor": []})
@@ -93,13 +93,13 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             target, donor = self.make_trees(td)
             (target / "etc/vintf/compatibility_matrix.xml").write_text(
-                '<compatibility-matrix version="1.0" type="framework">'
+                '<compatibility-matrix version="1.0" type="framework" level="1">'
                 '<hal format="hidl" optional="false"><name>android.hardware.foo</name>'
                 '<version>1.0-2</version><interface><name>IFoo</name>'
                 '<instance>default</instance></interface></hal></compatibility-matrix>'
             )
             (donor / "etc/vintf/manifest.xml").write_text(
-                '<manifest><hal format="hidl" name="android.hardware.foo" version="1.1">'
+                '<manifest type="device" target-level="1"><hal format="hidl" name="android.hardware.foo" version="1.1">'
                 '<interface name="IFoo"><instance>default</instance></interface></hal></manifest>'
             )
             result = compare(target, donor)
@@ -113,12 +113,12 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             target, donor = self.make_trees(td)
             (target / "etc/vintf/compatibility_matrix.xml").write_text(
-                '<compatibility-matrix type="framework"><hal format="hidl">'
+                '<compatibility-matrix type="framework" level="1"><hal format="hidl">'
                 '<name>android.hardware.foo</name><version>1.0</version>'
                 '<interface><name>IFoo</name><instance>default</instance></interface>'
                 '</hal></compatibility-matrix>'
             )
-            (donor / "etc/vintf/manifest.xml").write_text("<manifest/>")
+            (donor / "etc/vintf/manifest.xml").write_text("<manifest type="device" target-level="1"><hal format="hidl" name="android.hardware.other" version="1.0"><interface name="IOther"><instance>default</instance></interface></hal></manifest>")
             result = compare(target, donor)
             matrix = result["matrix_compatibility"]
             self.assertEqual(matrix["status"], "FAIL")
@@ -128,12 +128,12 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             target, donor = self.make_trees(td)
             (target / "etc/vintf/compatibility_matrix.xml").write_text(
-                '<compatibility-matrix type="framework"><hal format="hidl" optional="true">'
+                '<compatibility-matrix type="framework" level="1"><hal format="hidl" optional="true">'
                 '<name>android.hardware.optional</name><version>1.0</version>'
                 '<interface><name>IOptional</name><instance>default</instance></interface>'
                 '</hal></compatibility-matrix>'
             )
-            (donor / "etc/vintf/manifest.xml").write_text("<manifest/>")
+            (donor / "etc/vintf/manifest.xml").write_text("<manifest type="device" target-level="1"><hal format="hidl" name="android.hardware.other" version="1.0"><interface name="IOther"><instance>default</instance></interface></hal></manifest>")
             result = compare(target, donor)
             matrix = result["matrix_compatibility"]
             self.assertEqual(matrix["status"], "PASS_WITH_PARTIAL_COVERAGE")
@@ -144,13 +144,13 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             target, donor = self.make_trees(td)
             (target / "etc/vintf/compatibility_matrix.xml").write_text(
-                '<compatibility-matrix type="framework"><hal format="hidl">'
+                '<compatibility-matrix type="framework" level="1"><hal format="hidl">'
                 '<name>android.hardware.foo</name><version>1.0-2</version>'
                 '<interface><name>IFoo</name><instance>default</instance></interface>'
                 '</hal></compatibility-matrix>'
             )
             (donor / "etc/vintf/manifest.xml").write_text(
-                '<manifest><hal format="hidl" name="android.hardware.foo" version="1.3">'
+                '<manifest type="device" target-level="1"><hal format="hidl" name="android.hardware.foo" version="1.3">'
                 '<interface name="IFoo"><instance>default</instance></interface></hal></manifest>'
             )
             result = compare(target, donor)
@@ -180,13 +180,13 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             target, donor = self.make_trees(td)
             (target / "etc/vintf/compatibility_matrix.xml").write_text(
-                '<compatibility-matrix type="framework"><hal format="hidl">'
+                '<compatibility-matrix type="framework" level="1"><hal format="hidl">'
                 '<name>android.hardware.foo</name><version>1.0</version>'
                 '<interface><name>IFoo</name><regex-instance>foo/[0-9]+</regex-instance></interface>'
                 '</hal></compatibility-matrix>'
             )
             (donor / "etc/vintf/manifest.xml").write_text(
-                '<manifest><hal format="hidl" name="android.hardware.foo" version="1.0">'
+                '<manifest type="device" target-level="1"><hal format="hidl" name="android.hardware.foo" version="1.0">'
                 '<interface name="IFoo"><instance>foo/0</instance></interface></hal></manifest>'
             )
             result = compare(target, donor)
@@ -196,7 +196,7 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             target, donor = self.make_trees(td)
             (target / "etc/vintf/compatibility_matrix.xml").write_text("<compatibility-matrix")
-            (donor / "etc/vintf/manifest.xml").write_text("<manifest/>")
+            (donor / "etc/vintf/manifest.xml").write_text("<manifest type="device" target-level="1"><hal format="hidl" name="android.hardware.other" version="1.0"><interface name="IOther"><instance>default</instance></interface></hal></manifest>")
             result = compare(target, donor)
             self.assertFalse(result["comparison_complete"])
             self.assertEqual(result["matrix_compatibility"]["status"], "INCOMPLETE")
