@@ -10,6 +10,21 @@ class PatchTest(unittest.TestCase):
    self.assertEqual(p.read_text(),'ro.foo=new\n')
    subprocess.run(['python3',str(TOOL),'rollback',str(root),str(manifest)],check=True)
    self.assertEqual(p.read_text(),'ro.foo=old\n')
+
+ def test_post_apply_verification_detects_tampering(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td);p=root/'build.prop';p.write_text('ro.foo=old\\n')
+   patch=root/'patch.json';patch.write_text(json.dumps({'schema':'a31-system-patch-v1','operations':[{'op':'set_property','path':'build.prop','key':'ro.foo','value':'new','expected_sha256':hashlib.sha256(p.read_bytes()).hexdigest()}]}))
+   manifest=root/'rollback.json'
+   subprocess.run(['python3',str(TOOL),'apply',str(root),str(patch),'--rollback-manifest',str(manifest)],check=True)
+   p.write_text('ro.foo=unexpected\\n')
+   result=subprocess.run(['python3',str(TOOL),'verify',str(root),str(manifest)],capture_output=True)
+   self.assertNotEqual(result.returncode,0)
+   self.assertEqual(p.read_text(),'ro.foo=unexpected\\n')
+   rollback=subprocess.run(['python3',str(TOOL),'rollback',str(root),str(manifest)],capture_output=True)
+   self.assertNotEqual(rollback.returncode,0)
+   self.assertEqual(p.read_text(),'ro.foo=unexpected\\n')
+
  def test_apply_preserves_file_mode_and_owner(self):
   with tempfile.TemporaryDirectory() as td:
    root=pathlib.Path(td);p=root/'build.prop';p.write_text('x=y\n');p.chmod(0o644)
