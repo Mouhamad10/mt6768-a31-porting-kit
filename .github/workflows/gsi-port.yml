@@ -46,6 +46,14 @@ on:
         description: "Exact system image path inside ZIP/7z/TAR when archive selection is ambiguous"
         required: false
         default: ""
+      boot_compat_mode:
+        description: "Boot-only stopgap: disable bpfloader reboot_on_failure (boot can continue, but tethering/CLAT may be degraded)"
+        required: true
+        type: choice
+        options:
+          - legacy-bpf-stopgap
+          - none
+        default: legacy-bpf-stopgap
       super_metadata_slot:
         description: "LP metadata copy index (not Android active boot slot)"
         required: true
@@ -447,6 +455,24 @@ jobs:
           print("APEX flatten:",r["status"],"replaced=",len(r["applied"]),"candidates=",len(r["candidates"]))
           PY
 
+      - name: Apply guarded A31 legacy-kernel boot stopgap
+        if: steps.normalize.outputs.processable == 'true' && github.event.inputs.boot_compat_mode == 'legacy-bpf-stopgap'
+        run: |
+          set -euo pipefail
+          cd work
+          sudo python3 ../kit/tools/bpfloader_boot_patch.py sysroot --apply \
+            --backup-dir boot-patch-backups --report bpfloader-boot-patch.json
+          sudo chown "$USER":"$USER" bpfloader-boot-patch.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open("bpfloader-boot-patch.json"))
+          print("BPF boot stopgap:",r["status"])
+          if r["status"] not in ("applied","no_change"):
+              raise SystemExit("boot stopgap failed closed; inspect report")
+          if r["status"]=="applied":
+              print("WARNING: eBPF-backed tethering/CLAT may be unavailable; original init rc is backed up.")
+          PY
+
       - name: Download and mount SM-A315G Lumi comparison-only vendor donor
         if: steps.normalize.outputs.processable == 'true'
         run: |
@@ -708,6 +734,8 @@ jobs:
             work/sepolicy-compile-audit.json
             work/apex-flatten-report.json
             work/vendor-reference.json
+            work/bpfloader-boot-patch.json
+            work/boot-patch-backups/**
             work/erofs-source-metadata.json
             work/erofs-extraction-check.json
             work/erofs-rebuild-report.json
