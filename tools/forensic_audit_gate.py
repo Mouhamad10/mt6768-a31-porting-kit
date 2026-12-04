@@ -109,6 +109,8 @@ def assess(
         and capacity.get("status") == "PASS_FIT"
     )
     capacity_oversize = capacity.get("oversize_bytes")
+    capacity_evidence_level = capacity.get("capacity_evidence_level")
+    capacity_verification_scope = capacity.get("capacity_verification_scope")
     resize_candidate_fits_group = capacity.get("system_partition_resize_candidate_fits_stock_group") is True
     resize_candidate_bytes = capacity.get("system_partition_resize_candidate_bytes")
     resize_growth_bytes = capacity.get("system_partition_resize_growth_bytes")
@@ -149,6 +151,8 @@ def assess(
         )
     if not capacity_verified:
         blockers.append("System image capacity cannot be certified: exact target logical system partition size is missing or invalid.")
+    elif capacity_evidence_level == "operator_supplied_not_independently_verified":
+        warnings.append("System capacity fit uses an operator-supplied logical partition size; it is not independently verified by live lpdump/blockdev evidence. Flash readiness remains false.")
     elif not capacity_fits and resize_candidate_fits_group:
         warnings.append(
             "The System image exceeds the current logical System partition by "
@@ -262,6 +266,8 @@ def assess(
         "system_capacity": {
             "status": capacity.get("status"),
             "capacity_verified": capacity_verified,
+            "capacity_evidence_level": capacity_evidence_level,
+            "capacity_verification_scope": capacity_verification_scope,
             "system_image_size_bytes": capacity_size if isinstance(capacity_size, int) else None,
             "system_partition_limit_bytes": capacity_limit if isinstance(capacity_limit, int) else None,
             "fits_current_system_partition": capacity_fits,
