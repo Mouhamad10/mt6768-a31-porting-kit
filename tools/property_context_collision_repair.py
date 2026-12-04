@@ -88,6 +88,12 @@ def main():
         report_path.write_text(json.dumps(result,indent=2)+"\n")
         print(json.dumps({"status":result["status"],"changes":0,"report":str(report_path)},indent=2))
         return 0
+    if before["parse_errors"]:
+        result["reason"]="Property-context parser reported errors; collision repair is blocked until the complete rule set parses."
+        result["parse_errors"]=before["parse_errors"][:100]
+        report_path.parent.mkdir(parents=True,exist_ok=True)
+        report_path.write_text(json.dumps(result,indent=2)+"\\n")
+        return 2
     if len(rows)!=2:
         result["reason"]=f"Expected exactly two definitions for {KEY}; found {len(rows)}. No mutation."
         result["definitions"]=rows
