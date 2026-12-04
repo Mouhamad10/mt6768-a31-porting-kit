@@ -243,12 +243,12 @@ class EngineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); (root/"system").mkdir()
             (root/"system"/"build.prop").write_text(
-                "ro.build.version.sdk=37\\n"
-                "ro.build.version.release=17\\n"
-                "ro.build.version.security_patch=2026-11-05\\n"
-                "ro.product.system.device=m3qxxx\\n"
-                "ro.product.system.model=SM-S948B\\n"
-                "ro.system.build.fingerprint=samsung/m3qxxx/qssi_64:17/BUILD:user/release-keys\\n"
+                "ro.build.version.sdk=37\n"
+                "ro.build.version.release=17\n"
+                "ro.build.version.security_patch=2026-11-05\n"
+                "ro.product.system.device=m3qxxx\n"
+                "ro.product.system.model=SM-S948B\n"
+                "ro.system.build.fingerprint=samsung/m3qxxx/qssi_64:17/BUILD:user/release-keys\n"
             )
             data=self.run_engine(root,td)
             stage={x["stage"]:x for x in data["stages"]}["6-property-consistency"]
@@ -261,10 +261,10 @@ class EngineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); etc=root/"system"/"etc"; (etc/"default-permissions").mkdir(parents=True)
             (etc/"valid.xml").write_text("<root><item/></root>")
-            (etc/"ADP.xml").write_text("<record/>\\n<record/>")
+            (etc/"ADP.xml").write_text("<record/>\n<record/>")
             (etc/"PAICheck.xml").write_text("")
             (etc/"default-permissions"/"default-permissions-com.samsung.android.simagent.xml").write_text(
-                "<permissions>\\n<exception package=\\"com.samsung.android.simagent\\">\\n"
+                '<permissions>\n<exception package="com.samsung.android.simagent">\n'
             )
             data=self.run_engine(root,td)
             stage={x["stage"]:x for x in data["stages"]}["20-xml-wellformedness"]
