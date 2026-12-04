@@ -11,7 +11,7 @@ name: Port GSI for A31 (SM-A315F)
 
 on:
   push:
-    branches: [main, vendor-lumi-gsi-bridge]
+    branches: [main, vendor-lumi-gsi-bridge, a31-forensic-audit-gate]
     paths:
       - .github/workflows/gsi-port.yml
       - tools/property_context_collision_repair.py
@@ -39,6 +39,10 @@ on:
         description: "LZ4HC level (1-12; used only when lz4hc is selected)"
         required: true
         default: "12"
+      vendor_fus_run_id:
+        description: "GitHub Actions run ID containing the verified Samsung FUS SM-A315F stock Vendor artifact (refresh after artifact expiry)"
+        required: false
+        default: "47381622264"
       system_partition_limit_bytes:
         description: "Exact target system logical-partition capacity in bytes; blank means capacity is not verified"
         required: false
@@ -77,6 +81,10 @@ on:
         description: "Mirror final system image to GoFile"
         default: "true"
 
+permissions:
+  actions: read
+  contents: read
+
 jobs:
   port:
     runs-on: ubuntu-24.04
@@ -92,6 +100,7 @@ jobs:
           COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
           SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '' }}
+          VENDOR_FUS_RUN_ID: ${{ github.event.inputs.vendor_fus_run_id || '47381622264' }}
           ARCHIVE_MEMBER: ${{ github.event.inputs.archive_member || '' }}
           SUPER_METADATA_SLOT: ${{ github.event.inputs.super_metadata_slot || '0' }}
           SUPER_PARTITION: ${{ github.event.inputs.super_partition || 'system' }}
@@ -125,6 +134,9 @@ jobs:
           if ! [[ "$L" =~ ^[A-Za-z0-9._-]+([[:space:]][A-Za-z0-9._-]+)*$ ]]; then
             echo "::error::label may contain letters, numbers, dots, underscores, hyphens, and single spaces between words"; exit 1
           fi
+          if ! [[ "$VENDOR_FUS_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::vendor_fus_run_id must be a numeric GitHub Actions run ID"; exit 1
+          fi
           if [ -n "$SYSTEM_LIMIT" ]; then
             if ! [[ "$SYSTEM_LIMIT" =~ ^[0-9]+$ ]] || [ "$SYSTEM_LIMIT" -le 0 ]; then
               echo "::error::system_partition_limit_bytes must be a positive integer"; exit 1
@@ -154,35 +166,52 @@ jobs:
           test -n "$PAYLOAD_BIN" || { echo "::error::payload-dumper-go archive did not contain the expected binary"; exit 1; }
           sudo install -m 0755 "$PAYLOAD_BIN" /usr/local/bin/payload-dumper-go
 
-      - name: Download and extract exact SM-A315F Lumi vendor policy reference
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - name: Download authentic A315F stock Vendor artifact from Samsung FUS
+        uses: actions/download-artifact@v4
+        with:
+          name: a31-a315f-stock-vendor
+          path: work/vendor-artifact
+          repository: Mouhamad10/mt6768-a31-porting-kit
+          run-id: ${{ github.event.inputs.vendor_fus_run_id || '47381622264' }}
+          github-token: ${{ github.token }}
+
+      - name: Verify exact A315F Vendor provenance and extract ext4 read-only
         run: |
           set -euo pipefail
-          mkdir -p work/vendor-root work/vendor-source
-          curl -fLsS --retry 6 --retry-all-errors --retry-delay 5 \
-            https://api.github.com/repos/Mouhamad10/oneos-a31/releases/tags/vendor-lumi-erofs-v1 \
-            -o work/vendor-source/release.json
+          mkdir -p work/vendor-root work/vendor-mount work/vendor-source
+          (cd work/vendor-artifact && sha256sum -c vendor/vendor-source.sha256)
+          cp work/vendor-artifact/vendor/vendor.img work/vendor-source/vendor-a315f.img
+          test "$(stat -c%s work/vendor-source/vendor-a315f.img)" = "793567232"
+          echo "c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6  work/vendor-source/vendor-a315f.img" | sha256sum -c -
+          cp work/vendor-artifact/vendor/vendor-provenance.json work/vendor-provenance.json
+          cp work/vendor-artifact/vendor/super-extraction-report.json work/vendor-lp-report.json
           python3 - <<'PY'
           import json
-          from pathlib import Path
-          release=json.loads(Path("work/vendor-source/release.json").read_text())
-          assert release.get("tag_name")=="vendor-lumi-erofs-v1"
-          assets=[x for x in release.get("assets",[]) if x.get("name")=="vendor_a31_mlxmm_erofs.img"]
-          assert len(assets)==1
-          asset=assets[0]
-          assert asset.get("digest")=="sha256:b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d"
-          assert asset.get("size")==457768960
+          p=json.load(open("work/vendor-provenance.json"))
+          assert p["model"]=="SM-A315F"
+          assert p["vendor_variant"]=="A315F"
+          assert p["firmware_version"]=="A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1"
+          assert p["vendor_fingerprint"]=="samsung/a31xx/a31:12/SP1A.210812.016/A315FXXS5DXB1:user/release-keys"
+          assert p["vendor_image_sha256"]=="c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6"
+          lp=json.load(open("work/vendor-lp-report.json"))
+          assert lp["status"]=="PASS" and lp["metadata_slot"]==0
+          system=next(x for x in lp["available_partitions"] if x["name"]=="system")
+          assert system["group_name"]=="main" and system["size_bytes"]==4282175488
+          main=next(x for x in lp["capacity_analysis"]["groups"] if x["name"]=="main")
+          assert main["maximum_size_bytes"]==6790578176
+          assert main["allocated_partition_bytes"]==6200852480
+          assert main["remaining_within_group_bytes"]==589725696
+          assert lp["backing_block_device"]["alignment_bytes"]=="1048576"
+          assert lp["backing_block_device"]["size_bytes"]==6794772480
+          assert lp["input"]["sha256"]=="5d041ddb7313b76b4efd7c80642ed6a188f4ab4e2ae2c4359c04128b0017a68f"
           PY
-          curl -fLsS -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/octet-stream" --retry 6 --retry-all-errors --retry-delay 5 \
-            https://api.github.com/repos/Mouhamad10/oneos-a31/releases/assets/773549377 \
-            -o work/vendor-source/vendor-a315f.erofs.img
-          echo "b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d  work/vendor-source/vendor-a315f.erofs.img" | sha256sum -c -
-          mkdir -p work/vendor-root
-          fsck.erofs --extract=work/vendor-root work/vendor-source/vendor-a315f.erofs.img
+          test "$(sudo blkid -p -o value -s TYPE work/vendor-source/vendor-a315f.img)" = "ext4"
+          sudo mount -o loop,ro,noload work/vendor-source/vendor-a315f.img work/vendor-mount
+          sudo cp -a work/vendor-mount/. work/vendor-root/
+          sudo umount work/vendor-mount
+          sudo chown -R "$USER":"$USER" work/vendor-root
           test -s work/vendor-root/etc/selinux/vendor_property_contexts
-          sha256sum work/vendor-source/vendor-a315f.erofs.img > work/vendor-target-source.sha256
+          sha256sum work/vendor-source/vendor-a315f.img > work/vendor-target-source.sha256
 
       - name: Download GSI (GoFile resolver or direct URL)
         env:
@@ -696,7 +725,11 @@ jobs:
             work/property-context-backups/**
             work/default-permissions-xml-repair.json
             work/default-permissions-xml-backups/**
+            work/default-permissions-xml-repair.json
+            work/default-permissions-xml-backups/**
             work/vendor-target-source.sha256
+            work/vendor-provenance.json
+            work/vendor-lp-report.json
             work/vendor-tree-audit.json
             work/vendor-tree-audit.txt
             work/a31-pair-assessment.json
