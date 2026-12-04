@@ -125,3 +125,8 @@ The A31 profile pins the destination prefix to `system_ext` using the AOSP place
 AOSP placement reference: `https://source.android.com/docs/core/architecture/partitions/shared-system-image`.
 
 The engine must prefer **inspect → prove applicability → generate a guarded plan → apply transactionally → verify → rollback on mismatch**. A patch name or a successful boot on another A31 variant is not sufficient evidence. Do not apply a donor offset to a different file build, do not remove services based only on their names, and do not alter vendor/boot/metadata partitions from a system-only workflow.
+
+
+## Framework / DEX / ART audit
+
+The main GSI workflow runs the read-only Stage-4 companion `tools/framework_dex_audit.py` and publishes `framework-dex-audit.json` in the filesystem-verification artifact. It validates DEX structural integrity (magic/version, header, declared size, endian tag, Adler-32 and SHA-1), inventories framework JARs and ART ODEX/VDEX/OAT/ART candidates, and records explicit bootclasspath-reference strings found in bounded configuration text. It does not alter framework files, patch DEX, or claim ART/boot compatibility. Detailed scope, limits and interpretation are in [framework-dex-audit.md](framework-dex-audit.md).
