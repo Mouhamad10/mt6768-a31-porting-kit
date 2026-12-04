@@ -633,3 +633,40 @@ The public A31 kernel source baseline `A315FXXS5DXB1` declares `POLICYDB_VERSION
 - The vendor bridge reported two fstab findings and one VINTF `default0` candidate, but made zero mutations. System and Vendor images were not modified by this audit.
 - No boot compatibility, flash readiness, target partition capacity, or physical-device boot success is established by this run.
 - Follow-up: apply the more precise unused `netlink_xperm` declaration classification from PR #15, rerun the same forensic audit, then obtain a Vendor artifact whose embedded fingerprints establish SM-A315F identity before attempting to clear the pairing blocker.
+
+
+### 2026-12-04 — authentic SM-A315F stock Vendor audit against One UI 9.5
+
+Workflow run [47390394110](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47390394110) completed successfully on PR #15's head. Unlike the earlier Lumi donor runs, this workflow downloaded the authentic SM-A315F stock Vendor artifact through the Samsung FUS acquisition path and verified its provenance before extraction. The audit is read-only.
+
+**Forensic gate result:** `AUDIT_COMPLETE_WITH_ASSUMPTIONS`; audit execution PASS; compatibility gate PASS; pair assessment COMPLETE. This is a static compatibility-gate result with explicit assumptions, not a boot or flash-ready result.
+
+**SELinux**
+- Host split-CIL compilation: PASS; output policy 2,068,981 bytes.
+- Policy version 31 is an explicit fallback because the exact GSI FCM kernel-sepolicy-version file was not found; do not describe this as exact FCM validation.
+- Target kernel maximum: 31; target netlink_xperm compatibility: true for the scanned policy because no active `allowx` rule requiring `nlmsg` was found. The CIL still contains a policycap token and `nlmsg` tokens; declarations/tokens alone are not active runtime rules.
+- Unsupported policy features: none. The scanner's corrected classification is covered by PR #15 regression tests.
+
+**Exact target Vendor / GSI pair**
+- Target: SM-A315F; kernel baseline: 4.14.186.
+- Vendor fingerprint: `samsung/a31xx/a31:12/SP1A.210812.016/A315FXXS5DXB1:user/release-keys`; cross-variant mismatch: false.
+- System SDK 37; Vendor VNDK 31. This remains a high-priority ABI/linker investigation item; the version difference alone does not prove failure.
+- Vendor/System property bridge: readable, zero property read errors, zero mutations, zero conflicting keys.
+- VINTF comparison: complete, zero XML parse errors, 69 donor-only entries. These require service/manifest reconciliation, not blind copying.
+
+**System image and partition capacity**
+- Audited image size: 4,556,623,872 bytes.
+- Audited image SHA-256: `8d790297213d240a870713be435646f043c34bb63d0ddf415d98aa8d3efc5cf6`.
+- Samsung FUS LP metadata reports current logical system partition 4,282,175,488 bytes; image exceeds it by 274,448,384 bytes. Therefore the image does NOT fit the current system logical partition.
+- The stock `main` group has 589,725,696 bytes headroom. An aligned resize candidate is 4,557,111,296 bytes, growth 274,935,808 bytes, leaving 314,789,888 bytes group headroom.
+- This is only a stock-firmware metadata candidate. Live-device LP metadata, active block-device size, metadata slots and alignment have not been verified. The image is not flash-ready; no resize was performed.
+
+**Still unproven**
+- Exact FCM policy version (version 31 was assumed).
+- SDK 37 / VNDK 31 runtime ELF and linker namespace compatibility.
+- Resolution of all 69 VINTF donor-only entries against actual service implementations.
+- Live LP metadata and safe system logical-partition resize.
+- EROFS mount/read behavior on the phone's running kernel.
+- Physical boot, HAL registration and hardware operation.
+
+The run's successful gate means the evidence passed the current static policy, not that deployment is authorized. Do not flash or resize until live LP metadata is captured and independently checked, then use a recovery-safe test path with a verified stock recovery/boot backup.
