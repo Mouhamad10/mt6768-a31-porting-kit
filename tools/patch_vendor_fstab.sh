@@ -50,7 +50,7 @@ case "$MODE" in delete|nofail) ;; *) echo "invalid --mode '$MODE' (use delete or
 if [ "$(id -u)" != "0" ]; then echo "needs root (loop mount) - run with sudo"; exit 1; fi
 echo "mode: $MODE"
 
-OUT="$(basename "$IMG" .img)-patched.img"
+OUT="$(dirname "$IMG")/$(basename "$IMG" .img)-patched.img"
 REPORT="$(dirname "$IMG")/vendor-sepolicy-report.txt"
 WORK="$(mktemp -d)"
 MNT="$WORK/mnt"
@@ -114,6 +114,11 @@ done
   echo "tools/check_sepolicy_mapping.py against the target GSI/system image for that"
   echo "(crash-database.md#5, cause #1)."
 } > "$REPORT"
+
+# Preserve the exact edited fstab for independent CI verification and audit review.
+if [ -f "$MNT/etc/fstab.mt6768" ]; then
+  cp "$MNT/etc/fstab.mt6768" "$(dirname "$IMG")/fstab.mt6768"
+fi
 
 umount "$MNT"
 trap - EXIT
