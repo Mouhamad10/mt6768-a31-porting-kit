@@ -850,3 +850,13 @@ takes that report via `--lp-report`; the System partition size, `main` group max
 group allocation and alignment are therefore read from the pinned AP's LP metadata at
 audit time. The profile copy remains an offline fallback, not the authoritative CI
 capacity source. A missing, malformed or non-PASS LP report fails closed.
+
+
+The forensic gate now distinguishes three separate states:
+- `fits_current_system_partition`: whether the image fits without resizing (currently false).
+- `compatibility_gate_passed`: may pass conditionally when the exact stock FUS LP group has enough space for the aligned resize candidate.
+- `flash_ready`: always false from a capacity-only audit. The report sets
+  `resize_required=true` and `deployment_status=REQUIRES_LP_RESIZE_AND_LIVE_METADATA_CONFIRMATION`
+  for this image. Live-device LP metadata, actual mapper size, resize execution and a
+  successful boot test are still required. A green conditional compatibility gate is
+  not a flash authorization.
