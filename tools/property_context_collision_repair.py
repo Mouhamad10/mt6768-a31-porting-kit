@@ -185,7 +185,7 @@ def main():
     if not vendor_service_rc or not service_binaries:
         result["reason"]="The vendor property type is declared, but the matching vendor.wvkprov_server_hal init service/binary was not proven; no mutation."
         report_path.parent.mkdir(parents=True,exist_ok=True)
-        report_path.write_text(json.dumps(result,indent=2)+"\\n")
+        report_path.write_text(json.dumps(result,indent=2)+"\n")
         return 2
 
     if not a.apply:
