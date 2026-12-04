@@ -1,5 +1,7 @@
-import hashlib,json,pathlib,subprocess,tempfile,unittest,os
+import hashlib,json,pathlib,subprocess,tempfile,unittest,os,importlib.util
 ROOT=pathlib.Path(__file__).resolve().parents[1]; TOOL=ROOT/'tools/system_patch.py'
+SPEC=importlib.util.spec_from_file_location('system_patch_module',TOOL)
+PATCHMOD=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(PATCHMOD)
 class PatchTest(unittest.TestCase):
  def test_apply_rollback_hash_guard(self):
   with tempfile.TemporaryDirectory() as td:
@@ -11,6 +13,25 @@ class PatchTest(unittest.TestCase):
    subprocess.run(['python3',str(TOOL),'verify',str(root),str(manifest)],check=True)
    subprocess.run(['python3',str(TOOL),'rollback',str(root),str(manifest)],check=True)
    self.assertEqual(p.read_text(),'ro.foo=old\n')
+
+
+ def test_apply_postwrite_mismatch_triggers_verified_automatic_rollback(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td);p=root/'build.prop';p.write_text('x=before\\n')
+   patch=root/'patch.json';patch.write_text(json.dumps({'schema':'a31-system-patch-v1','operations':[{'op':'set_property','path':'build.prop','key':'x','value':'after','expected_sha256':hashlib.sha256(p.read_bytes()).hexdigest()}]}))
+   real_atomic=PATCHMOD.atomic_write;calls={'count':0}
+   def corrupt_first_write(path,data):
+    calls['count']+=1
+    if calls['count']==1:
+     return real_atomic(path,data+b'# injected post-write corruption\\n')
+    return real_atomic(path,data)
+   PATCHMOD.atomic_write=corrupt_first_write
+   try:
+    with self.assertRaisesRegex(IOError,'post-apply SHA-256 verification failed'):
+     PATCHMOD.apply(root,patch,root/'rollback.json')
+   finally:
+    PATCHMOD.atomic_write=real_atomic
+   self.assertEqual(p.read_text(),'x=before\\n')
 
  def test_post_apply_verification_detects_tampering(self):
   with tempfile.TemporaryDirectory() as td:
