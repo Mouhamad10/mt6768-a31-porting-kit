@@ -45,6 +45,9 @@ jobs:
       - name: Verify guarded patch apply, post-image hashes and rollback
         run: |
           python3 -m unittest discover -s tests -p 'test_system_patch.py' -v
+          python3 -m unittest discover -s tests -p 'test_platform_xml_gid_patch.py' -v
+          python3 -m py_compile tools/platform_xml_gid_patch.py
+          python3 tools/platform_xml_gid_patch.py --help >/dev/null
           python3 tools/system_patch.py --help >/dev/null
       - name: System-ext merge audit CLI smoke tests
         run: |
