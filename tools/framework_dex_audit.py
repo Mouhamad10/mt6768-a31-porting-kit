@@ -36,21 +36,35 @@ def inspect_dex(data, source):
     file_size, header_size, endian = struct.unpack_from("<III", data, 32)
     checksum = struct.unpack_from("<I", data, 8)[0]
     signature = data[12:32].hex()
-    actual_checksum = zlib.adler32(data[12:]) & 0xffffffff
-    actual_signature = hashlib.sha1(data[32:]).hexdigest()
     errors = []
     expected_header_size = 0x78 if version == "041" else 0x70
     if header_size != expected_header_size:
         errors.append(f"unexpected header_size for DEX {version}: expected {expected_header_size}, got {header_size}")
     if endian not in (0x12345678, 0x78563412):
         errors.append("unsupported endian tag")
-    if file_size != len(data):
+    dex_start, dex_end = 0, len(data)
+    container_size, header_offset = len(data), 0
+    if version == "041" and len(data) >= 0x78:
+        container_size, header_offset = struct.unpack_from("<II", data, 0x70)
+        dex_start, dex_end = header_offset, header_offset + file_size
+        if container_size != len(data):
+            errors.append("DEX 041 container_size does not match payload length")
+        if dex_end > container_size or dex_end < dex_start:
+            errors.append("DEX 041 header_offset/file_size exceeds container_size")
+        if header_offset + expected_header_size > container_size:
+            errors.append("DEX 041 header extends beyond container_size")
+    elif file_size != len(data):
         errors.append("header file_size does not match payload length")
-    if checksum != actual_checksum:
-        errors.append("Adler-32 checksum mismatch")
-    if signature != actual_signature:
-        errors.append("SHA-1 signature mismatch")
-    result.update(version=version, header_size=header_size, expected_header_size=expected_header_size, file_size=file_size,
+    if dex_end <= len(data) and dex_start + 0x70 <= dex_end:
+        actual_checksum = zlib.adler32(data[dex_start + 12:dex_end]) & 0xffffffff
+        actual_signature = hashlib.sha1(data[dex_start + 32:dex_end]).hexdigest()
+        if checksum != actual_checksum:
+            errors.append("Adler-32 checksum mismatch")
+        if signature != actual_signature:
+            errors.append("SHA-1 signature mismatch")
+    else:
+        errors.append("DEX file segment is outside container bounds")
+    result.update(version=version, header_size=header_size, expected_header_size=expected_header_size, file_size=file_size, container_size=container_size, header_offset=header_offset,
                   endian_tag=hex(endian), checksum_ok=checksum == actual_checksum,
                   signature_ok=signature == actual_signature,
                   status="invalid" if errors else "valid", errors=errors)
