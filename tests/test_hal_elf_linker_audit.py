@@ -83,6 +83,9 @@ class HalElfLinkerAuditTests(unittest.TestCase):
             errors = []
             rows = mod.parse_linker_configs(root, "vendor", errors)
             self.assertTrue(any("namespace" in key for key in rows[0]["namespace_properties"]))
+            self.assertTrue(any("/vendor/lib64" in row["value"]
+                                for values in rows[0]["namespace_properties"].values()
+                                for row in values))
             self.assertEqual([], errors)
         vendor = self.tree("vendor",
             [self.record("vendor", "bin/hw/camera-service", "camera-service", [])],
