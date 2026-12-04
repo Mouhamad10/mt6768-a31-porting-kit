@@ -69,6 +69,9 @@ def assess(
     else:
         parse_error_count = int(bool(parse_errors))
     vintf_complete = vintf.get("comparison_complete") is True and parse_error_count == 0
+    matrix_report = vintf.get("matrix_compatibility")
+    matrix_status = matrix_report.get("status") if isinstance(matrix_report, dict) else None
+    vintf_matrix_gate_passed = matrix_status in ("PASS", "PASS_WITH_PARTIAL_COVERAGE")
 
     bridge_errors = bridge.get("property_read_errors", {})
     if isinstance(bridge_errors, dict):
@@ -170,10 +173,9 @@ def assess(
     elif sepolicy.get("target_kernel_feature_compatible") is None:
         blockers.append("Target SELinux feature compatibility is unverified: netlink_xperm/nlmsg is declared, but active nlmsg allowx references were not proven.")
     cil_features = sepolicy.get("cil_features", {})
-    if ((cil_features.get("netlink_xperm_policycap") or cil_features.get("nlmsg_xperm")
-            or cil_features.get("nlmsg_token_count", 0) > 0)
-            and cil_features.get("active_nlmsg_xperm_rule_count", 0) == 0):
-        warnings.append("The CIL declares netlink_xperm/nlmsg policy features, but no active allowx-family rule was detected; target-kernel dependency remains unproven.")
+    # Unused policycap/declaration tokens are already classified by the corrected
+    # scanner. Do not emit the stale "dependency remains unproven" warning when
+    # every allowx-family reference is classified and none requires nlmsg.
     if not host_compile_passed:
         blockers.append("Host secilc compilation did not produce a valid policy binary.")
     elif not policy_valid:
@@ -182,6 +184,14 @@ def assess(
         warnings.append("SELinux policy version 31 was used as an explicit fallback; exact FCM validation is absent.")
     if not vintf_complete:
         blockers.append(f"VINTF comparison is incomplete or has parse errors ({parse_error_count}).")
+    if matrix_status == "FAIL":
+        blockers.append("VINTF compatibility-matrix assessment found missing required HALs or incompatible versions/transports.")
+    elif matrix_status == "INCOMPLETE":
+        blockers.append("VINTF compatibility-matrix assessment is incomplete.")
+    elif matrix_status not in ("PASS", "PASS_WITH_PARTIAL_COVERAGE"):
+        blockers.append(f"VINTF compatibility-matrix assessment is missing or unverified (status={matrix_status!r}).")
+    elif matrix_status == "PASS_WITH_PARTIAL_COVERAGE":
+        warnings.append("VINTF required matrix HALs passed the static match, but optional omissions or an absent device matrix leave partial coverage.")
     if variant_mismatch:
         blockers.append("Vendor fingerprint/model indicates a cross-variant mismatch; do not treat this pair as A315F-compatible.")
 
@@ -196,6 +206,7 @@ def assess(
     compatibility_gate_passed = (
         policy_valid and pair_assessment_complete and vendor_bridge_complete
         and not bridge_conflict_keys and not variant_mismatch and capacity_gate_passed
+        and vintf_matrix_gate_passed
     )
     if execution_failed:
         overall = "AUDIT_FAILED"
@@ -236,6 +247,9 @@ def assess(
             "donor_only_entry_count": len(vintf.get("donor_only_entries", []))
             if isinstance(vintf.get("donor_only_entries", []), list) else None,
             "assessment": vintf.get("assessment"),
+            "matrix_status": matrix_status,
+            "matrix_gate_passed": vintf_matrix_gate_passed,
+            "matrix_compatibility": matrix_report,
         },
         "vendor_bridge": {
             "status": bridge.get("status"),
