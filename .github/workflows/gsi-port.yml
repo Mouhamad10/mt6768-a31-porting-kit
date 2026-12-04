@@ -136,7 +136,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             android-sdk-libsparse-utils xz-utils zstd p7zip-full unzip wget \
-            erofs-utils e2fsprogs zip file lz4 xxd
+            erofs-utils e2fsprogs zip file lz4 xxd binutils
           PAYLOAD_DUMPER_URL="https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz"
           PAYLOAD_DUMPER_SHA256="bbbb53a71955c69272afdef7bc7e83a1bb1770f453d0c21dcaf61a3ba0463c11"
           curl -fL --retry 4 --max-filesize 10485760 "$PAYLOAD_DUMPER_URL" -o /tmp/payload-dumper-go.tar.gz
@@ -427,6 +427,35 @@ jobs:
             echo '{"stages":[{"stage":"all","status":"skipped","reason":"image passthrough or mount unavailable"}]}' > dist-compat-report.json
           fi
 
+      - name: Run read-only boot-critical system audits
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          # These audits only read the extracted system tree; they do not alter policy or files.
+          sudo python3 ../kit/gsi/property_contexts_audit.py sysroot --output property-context-audit.json
+          sudo python3 ../kit/tools/system_tree_audit.py sysroot --report system-tree-audit.json --props-report system-tree-audit.txt
+          sudo chown "$USER":"$USER" property-context-audit.json system-tree-audit.json system-tree-audit.txt
+          python3 - <<'PY'
+          import json, pathlib
+          p=pathlib.Path("property-context-audit.json")
+          r=json.loads(p.read_text())
+          print("Property-context audit:",
+                "rules=",r["rule_count"],
+                "duplicate_prefixes=",len(r["duplicate_prefix_keys"]),
+                "conflicting_prefixes=",len(r["conflicting_prefix_contexts"]),
+                "duplicate_exact=",len(r["duplicate_exact_keys"]),
+                "parse_errors=",len(r["parse_errors"]))
+          p=pathlib.Path("system-tree-audit.json")
+          r=json.loads(p.read_text())
+          print("System-tree audit:",
+                "files=",r["file_count"],
+                "ELF=",r["elf_count"],
+                "ELF_errors=",len(r["errors"]),
+                "init_services=",len(r["init_services"]),
+                "property_conflicts=",len(r["property_conflicts"]))
+          PY
+
       - name: Repack image-only output
         if: steps.normalize.outputs.processable == 'true'
         env:
@@ -559,6 +588,9 @@ jobs:
             work/intake-status.json
             work/super-extracted/super-extraction-report.json
             work/compat-report.json
+            work/property-context-audit.json
+            work/system-tree-audit.json
+            work/system-tree-audit.txt
             work/erofs-source-metadata.json
             work/erofs-extraction-check.json
             work/erofs-rebuild-report.json
