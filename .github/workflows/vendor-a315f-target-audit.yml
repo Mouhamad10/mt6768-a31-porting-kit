@@ -98,6 +98,8 @@ jobs:
           assert main["allocated_partition_bytes"]==6200852480
           assert main["remaining_within_group_bytes"]==589725696
           assert lp["backing_block_device"]["alignment_bytes"]=="1048576"
+          assert lp["backing_block_device"]["size_bytes"]==6794772480
+          assert lp["input"]["sha256"]=="5d041ddb7313b76b4efd7c80642ed6a188f4ab4e2ae2c4359c04128b0017a68f"
           PY
           test "$(sudo blkid -p -o value -s TYPE work/vendor/vendor-a315f.img)" = "ext4"
           sudo mount -o loop,ro,noload work/vendor/vendor-a315f.img work/vendor/vendor-a315f-mount
