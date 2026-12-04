@@ -134,11 +134,24 @@ def main():
 
     vendor_types=type_declarations(vendor,"vendor_wvkprov_prop")
     system_types=type_declarations(system,"wvkprov_prop")
-    result["policy_type_evidence"]={"vendor_wvkprov_prop":vendor_types,"system_wvkprov_prop":system_types}
-    if not vendor_types:
-        result["reason"]="Vendor context exists but vendor_wvkprov_prop is not declared in vendor CIL; no mutation."
+    vendor_cil_mentions=[]
+    vendor_read_allow=[]
+    for p in vendor.rglob("*.cil"):
+        if p.is_symlink() or not p.is_file(): continue
+        try:
+            for no,line in enumerate(p.read_text(errors="replace").splitlines(),1):
+                if "vendor_wvkprov_prop" in line:
+                    vendor_cil_mentions.append({"file":p.relative_to(vendor).as_posix(),"line":no,"text":line.strip()[:1000]})
+                    if re.search(r"\\(allow\\s+bsd_31_0\\s+vendor_wvkprov_prop\\s+\\(file\\s+\\([^)]*\\bread\\b",line):
+                        vendor_read_allow.append({"file":p.relative_to(vendor).as_posix(),"line":no,"text":line.strip()[:500]})
+        except OSError: pass
+    result["policy_type_evidence"]={"vendor_wvkprov_prop":vendor_types,"system_wvkprov_prop":system_types,
+                                    "vendor_cil_mentions":vendor_cil_mentions[:100],
+                                    "vendor_bsd_read_allow":vendor_read_allow}
+    if not vendor_types or not vendor_read_allow:
+        result["reason"]="Vendor context lacks the expected declared vendor_wvkprov_prop type or bsd_31_0 read allow rule; no mutation."
         report_path.parent.mkdir(parents=True,exist_ok=True)
-        report_path.write_text(json.dumps(result,indent=2)+"\n")
+        report_path.write_text(json.dumps(result,indent=2)+"\\n")
         return 2
 
     vendor_service_rc=[]
