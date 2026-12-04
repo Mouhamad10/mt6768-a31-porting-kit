@@ -567,3 +567,8 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 - It reports path/content/type conflicts, mode/ownership/timestamp/xattr differences, internal and external hardlinks, symlink relocation, file_contexts candidates, VINTF XML syntax and duplicate HAL instances across versions.
 - It recognizes the AOSP compatibility symlink `/system/system_ext -> /system_ext` as a manual-replacement review item; it never follows that link or changes either tree.
 - The audit is strictly read-only. SELinux relabeling, VINTF reconciliation, ELF/linker/init validation and physical A31 boot testing remain mandatory before any merge/apply stage.
+
+
+### Framework / DEX / ART audit (Stage 4 companion)
+
+The main GSI workflow now emits `framework-dex-audit.json` alongside the 20-stage compatibility report. The read-only audit validates DEX magic/version, header, size, checksum and signature; inventories framework JARs and ART ODEX/VDEX/OAT/ART candidates; scans bounded text configs for framework JAR references; and records malformed archive/DEX evidence. It does not patch binaries or prove ART/runtime compatibility. See [docs/framework-dex-audit.md](docs/framework-dex-audit.md).
