@@ -86,13 +86,37 @@ def apply(root,patch,manifest):
   staged.append({'path':op['path'],'file':p,'before':old,'after':after})
  written=[]
  try:
-  for item in staged:atomic_write(item['file'],item['after']);written.append(item)
- except Exception:
-  for item in reversed(written):atomic_write(item['file'],item['before'])
+  for item in staged:
+   atomic_write(item['file'],item['after'])
+   written.append(item)
+   if digest(item['file'].read_bytes())!=digest(item['after']):
+    raise IOError('post-apply SHA-256 verification failed: '+item['path'])
+ except Exception as original:
+  rollback_errors=[]
+  for item in reversed(written):
+   try:
+    atomic_write(item['file'],item['before'])
+    if digest(item['file'].read_bytes())!=digest(item['before']):
+     raise IOError('pre-image SHA-256 verification failed')
+   except Exception as exc:rollback_errors.append(item['path']+': '+str(exc))
+  if rollback_errors:
+   raise RuntimeError('apply failed and automatic rollback was incomplete: '+'; '.join(rollback_errors)) from original
   raise
  rb={'schema':'a31-system-rollback-v1','items':[{'path':x['path'],'before':x['before'].decode(),'before_sha256':digest(x['before']),'after_sha256':digest(x['after'])} for x in staged]}
  atomic_write(pathlib.Path(manifest),json.dumps(rb,indent=2).encode())
  print('Applied',len(staged),'operation(s); rollback manifest:',manifest)
+def verify(root,manifest):
+ root=pathlib.Path(root).resolve();data=json.loads(pathlib.Path(manifest).read_text())
+ if data.get('schema')!='a31-system-rollback-v1':raise ValueError('unsupported rollback manifest')
+ failures=[]
+ for item in data.get('items',[]):
+  p=safe(root,item['path'])
+  before=item['before'].encode()
+  if digest(before)!=item['before_sha256']:failures.append(item['path']+': rollback manifest pre-image hash mismatch');continue
+  if digest(p.read_bytes())!=item['after_sha256']:failures.append(item['path']+': post-image hash mismatch')
+ if failures:raise ValueError('post-apply verification failed: '+'; '.join(failures))
+ print('Verified',len(data.get('items',[])),'post-image file hash(es)')
+
 def revert(root,manifest):
  root=pathlib.Path(root).resolve();data=json.loads(pathlib.Path(manifest).read_text())
  if data.get('schema')!='a31-system-rollback-v1':raise ValueError('unsupported rollback manifest')
@@ -102,14 +126,30 @@ def revert(root,manifest):
   if digest(current)!=item['after_sha256']:raise ValueError('rollback hash guard failed: '+item['path'])
   before=item['before'].encode()
   if digest(before)!=item['before_sha256']:raise ValueError('manifest integrity mismatch')
-  staged.append((p,before))
- for p,b in staged:atomic_write(p,b)
- print('Rolled back',len(staged),'file(s)')
+  staged.append((p,before,current,item['path']))
+ applied=[]
+ try:
+  for p,before,current,path in staged:
+   atomic_write(p,before);applied.append((p,before,current,path))
+   if digest(p.read_bytes())!=digest(before):
+    raise IOError('post-rollback SHA-256 verification failed: '+path)
+ except Exception as original:
+  restore_errors=[]
+  for p,before,current,path in reversed(applied):
+   try:
+    atomic_write(p,current)
+    if digest(p.read_bytes())!=digest(current):raise IOError('could not restore post-image hash')
+   except Exception as exc:restore_errors.append(path+': '+str(exc))
+  if restore_errors:raise RuntimeError('rollback failed and post-image restoration was incomplete: '+'; '.join(restore_errors)) from original
+  raise
+ print('Rolled back and verified',len(staged),'file(s)')
 def main():
  a=argparse.ArgumentParser();s=a.add_subparsers(dest='mode',required=True)
  ap=s.add_parser('apply');ap.add_argument('tree');ap.add_argument('patch');ap.add_argument('--rollback-manifest',default='rollback.json')
  rb=s.add_parser('rollback');rb.add_argument('tree');rb.add_argument('manifest')
+ vf=s.add_parser('verify');vf.add_argument('tree');vf.add_argument('manifest')
  x=a.parse_args()
  if x.mode=='apply':apply(x.tree,x.patch,x.rollback_manifest)
+ elif x.mode=='verify':verify(x.tree,x.manifest)
  else:revert(x.tree,x.manifest)
 if __name__=='__main__':main()
