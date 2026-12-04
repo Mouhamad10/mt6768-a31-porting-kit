@@ -135,3 +135,26 @@ The main GSI workflow runs the read-only Stage-4 companion `tools/framework_dex_
 ## HAL / ELF / Android Linker audit (Stage 5)
 
 The GSI workflow runs `tools/hal_elf_linker_audit.py` read-only and includes `hal-elf-linker-audit.json` in its filesystem-verification artifact. Since the GSI intake does not include the matching SM-A315F vendor/odm tree, dependencies that may be satisfied by vendor are explicitly marked `not_assessed_without_vendor_tree`; they are not misreported as missing libraries. To perform cross-partition resolution, run the tool with `--vendor-tree` pointing to the exact target-build vendor/odm extraction. See [hal-elf-linker-audit.md](hal-elf-linker-audit.md).
+
+## Reversible platform.xml group patch (new)
+
+`tools/platform_xml_gid_patch.py` provides a conservative, opt-in patch for the historical
+zygote/platform-permission failure mode caused by a `<group gid="…"/>` reference that has no
+matching group name or numeric GID in the supplied Android group databases.
+
+- It requires at least one readable group database and exactly one supported `platform.xml` path.
+- It parses the XML before and after transformation, removes only self-closing `group` entries
+  whose GID is absent from the supplied database(s), and preserves known names/numeric IDs.
+- Default mode is dry-run. `--apply` creates a byte-for-byte backup and verifies the resulting
+  SHA-256; malformed XML, missing group databases, symlinks, ambiguous target paths, and failed
+  verification fail closed.
+- Example: `python3 tools/platform_xml_gid_patch.py sysroot --report platform-gid-patch.json`
+  followed by manual review, then add `--apply` only when the group database is authoritative
+  for the exact target firmware.
+- The workflow's SM-A315G Lumi image is a comparison-only donor, not the SM-A315F stock vendor.
+  Do not pass that donor as authoritative evidence for this patch on SM-A315F. No vendor files
+  are changed by this tool.
+
+The patch is deliberately not auto-applied by the GSI workflow until an exact SM-A315F vendor
+group database is available; using the SM-A315G comparison donor to delete groups could break
+permissions on the target.
