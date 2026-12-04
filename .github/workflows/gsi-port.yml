@@ -503,9 +503,9 @@ jobs:
           # Stage 5: system-side ELF dependencies, linker namespace evidence, HAL declarations and init services.
           # No A31 vendor tree is bundled with this GSI intake, so vendor-only dependency resolution stays explicitly unassessed.
           if mountpoint -q vendor-root; then
-            sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --vendor-tree vendor-root --output hal-elf-linker-audit.json
+            sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --vendor-tree vendor-root --scan-apex-payloads --output hal-elf-linker-audit.json
           else
-            sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --output hal-elf-linker-audit.json
+            sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --scan-apex-payloads --output hal-elf-linker-audit.json
           fi
           sudo chown "$USER":"$USER" property-context-audit.json system-tree-audit.json system-tree-audit.txt hal-elf-linker-audit.json
           python3 - <<'PY'
