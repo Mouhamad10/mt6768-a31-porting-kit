@@ -11,6 +11,7 @@ on:
       - "gsi/property_contexts_audit.py"
       - "tools/vintf_compare.py"
       - "tools/sepolicy_compile_audit.py"
+      - "tools/forensic_audit_gate.py"
   workflow_dispatch:
     inputs:
       system_image_run_id:
