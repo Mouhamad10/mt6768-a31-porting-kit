@@ -355,7 +355,7 @@ jobs:
                   "super_extraction":super_report,
                   "super_partition":super_report["extracted_partitions"][0]["name"] if super_report else None,
                   "system_ext_merge_status":"not_present" if not payload else payload.get("system_ext_merge_status","not_present"),
-                  "target_profile":{"model":"SM-A315F","soc":target["soc"],"vendor_base":target["vendor_base"],
+                  "target_profile":{"model":"SM-A315G","target_role":"comparison_only","soc":target["soc"],"vendor_base":target["vendor_base"],
                                     "kernel_baseline":target["kernel_baseline"]},
                   "erofs_kernel_evidence":target["erofs_support"],
                   "a31_kernel_runtime_mount_test":"not_performed",
@@ -447,7 +447,7 @@ jobs:
           print("APEX flatten:",r["status"],"replaced=",len(r["applied"]),"candidates=",len(r["candidates"]))
           PY
 
-      - name: Download and mount verified SM-A315F Lumi vendor reference
+      - name: Download and mount SM-A315G Lumi comparison-only vendor donor
         if: steps.normalize.outputs.processable == 'true'
         run: |
           set -euo pipefail
@@ -485,7 +485,7 @@ jobs:
               return h.hexdigest()
           p=pathlib.Path("vendor_a31_lumi.img")
           gz=pathlib.Path("vendor_a31_lumi.img.gz")
-          data={"status":"MOUNTED_READ_ONLY","model":"SM-A315F","soc":"MT6768",
+          data={"status":"MOUNTED_READ_ONLY","model":"SM-A315G","soc":"MT6768","firmware":"A315GXXU5DXJ1","target_role":"comparison_only","firmware_fingerprint":"samsung/a31nsxx/a31:12/SP1A.210812.016/A315GXXU5DXJ1:user/release-keys",
                 "source_url":"https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz",
                 "compressed_sha256":sha256(gz),"raw_sha256":sha256(p),
                 "mountpoint":"vendor-root","mount_options":"ro,noload","modifications":"NONE"}
@@ -503,7 +503,7 @@ jobs:
           # Stage 5: system-side ELF dependencies, linker namespace evidence, HAL declarations and init services.
           # No A31 vendor tree is bundled with this GSI intake, so vendor-only dependency resolution stays explicitly unassessed.
           if mountpoint -q vendor-root; then
-            sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --vendor-tree vendor-root --scan-apex-payloads --output hal-elf-linker-audit.json
+            sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --vendor-tree vendor-root --vendor-identity "SM-A315G/A315GXXU5DXJ1" --vendor-role comparison-only --scan-apex-payloads --output hal-elf-linker-audit.json
           else
             sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --scan-apex-payloads --output hal-elf-linker-audit.json
           fi
