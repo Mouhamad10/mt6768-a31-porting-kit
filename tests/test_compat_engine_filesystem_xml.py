@@ -41,12 +41,12 @@ class CompatEngineFilesystemXmlTests(unittest.TestCase):
         build = self.root / "system/build.prop"
         build.parent.mkdir(parents=True)
         build.write_text(
-            "ro.build.version.sdk=37\\n"
-            "ro.build.version.release=17\\n"
-            "ro.build.version.security_patch=2026-11-05\\n"
-            "ro.product.system.device=m3qxxx\\n"
-            "ro.product.system.model=SM-S948B\\n"
-            "ro.system.build.fingerprint=samsung/m3qxxx/qssi_64:17/BUILD:user/release-keys\\n"
+            "ro.build.version.sdk=37\n"
+            "ro.build.version.release=17\n"
+            "ro.build.version.security_patch=2026-11-05\n"
+            "ro.product.system.device=m3qxxx\n"
+            "ro.product.system.model=SM-S948B\n"
+            "ro.system.build.fingerprint=samsung/m3qxxx/qssi_64:17/BUILD:user/release-keys\n"
         )
         engine.stage6()
         stage = engine.report["stages"][-1]
@@ -59,7 +59,7 @@ class CompatEngineFilesystemXmlTests(unittest.TestCase):
     def test_vendor_multi_root_xml_and_empty_placeholder_are_not_standard_xml_errors(self):
         (self.root / "system/etc").mkdir(parents=True)
         (self.root / "system/etc/valid.xml").write_text("<root><item/></root>")
-        (self.root / "system/etc/ADP.xml").write_text("<record/>\n<record/>")
+        (self.root / "system/etc/ADP.xml").write_text("<record/><record/>")
         (self.root / "system/etc/PAICheck.xml").write_text("")
         (self.root / "system/etc/default-permissions").mkdir()
         (self.root / "system/etc/default-permissions/default-permissions-com.samsung.android.simagent.xml").write_text(
