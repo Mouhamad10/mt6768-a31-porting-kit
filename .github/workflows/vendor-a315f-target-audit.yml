@@ -121,6 +121,15 @@ jobs:
             work/sepolicy-compile-audit.json work/vintf-audit.exit-code work/sepolicy-compile.exit-code
           echo "The final EROFS system image and vendor source were audited read-only; neither image was modified."
 
+      - name: Summarize and enforce forensic audit result
+        if: always()
+        run: |
+          python3 tools/forensic_audit_gate.py \
+            --sepolicy work/sepolicy-compile-audit.json \
+            --pair work/a31-pair-assessment.json \
+            --vintf work/vintf-static-comparison.json \
+            --output work/forensic-audit-summary.json
+
       - name: Publish exact source image and forensic reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -141,6 +150,7 @@ jobs:
             work/vintf-audit.exit-code
             work/sepolicy-compile-audit.json
             work/sepolicy-compile.exit-code
+            work/forensic-audit-summary.json
             work/system-image.sha256
             work/system-image-run-id.txt
             work/system-build-report/**
