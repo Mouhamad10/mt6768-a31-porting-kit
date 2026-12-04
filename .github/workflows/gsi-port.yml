@@ -77,6 +77,10 @@ on:
         description: "Mirror final system image to GoFile"
         default: "true"
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   port:
     runs-on: ubuntu-24.04
@@ -154,31 +158,22 @@ jobs:
           test -n "$PAYLOAD_BIN" || { echo "::error::payload-dumper-go archive did not contain the expected binary"; exit 1; }
           sudo install -m 0755 "$PAYLOAD_BIN" /usr/local/bin/payload-dumper-go
 
-      - name: Download and extract pinned Lumi donor vendor policy reference (fingerprint checked; A315G/A315F mismatch retained)
+      - name: Download verified Lumi vendor artifact from this repository
+        uses: actions/download-artifact@v4
+        with:
+          name: a31-lumi-a315f-vendor-audit-oneui95-a315f-lumi
+          path: work/vendor-artifact
+          repository: Mouhamad10/mt6768-a31-porting-kit
+          run-id: 47299808771
+          github-token: ${{ github.token }}
+
+      - name: Verify and extract pinned Lumi donor vendor policy reference
         run: |
           set -euo pipefail
           mkdir -p work/vendor-root work/vendor-source
-          curl -fLsS --retry 6 --retry-all-errors --retry-delay 5 \
-            https://api.github.com/repos/Mouhamad10/oneos-a31/releases/tags/vendor-lumi-erofs-v1 \
-            -o work/vendor-source/release.json
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          release=json.loads(Path("work/vendor-source/release.json").read_text())
-          assert release.get("tag_name")=="vendor-lumi-erofs-v1"
-          assets=[x for x in release.get("assets",[]) if x.get("name")=="vendor_a31_mlxmm_erofs.img"]
-          assert len(assets)==1
-          asset=assets[0]
-          assert asset.get("digest")=="sha256:b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d"
-          assert asset.get("size")==457768960
-          PY
-          # This is a public release in a different repository. Use its browser download URL
-          # without the current repository's GITHUB_TOKEN (which is not authorized there).
-          curl -fL --retry 6 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 900 \
-            https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-erofs-v1/vendor_a31_mlxmm_erofs.img \
-            -o work/vendor-source/vendor-a315f.erofs.img
+          cp work/vendor-artifact/vendor/vendor-a315f.erofs.img work/vendor-source/vendor-a315f.erofs.img
+          test "$(stat -c%s work/vendor-source/vendor-a315f.erofs.img)" = "457768960"
           echo "b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d  work/vendor-source/vendor-a315f.erofs.img" | sha256sum -c -
-          mkdir -p work/vendor-root
           fsck.erofs --extract=work/vendor-root work/vendor-source/vendor-a315f.erofs.img
           test -s work/vendor-root/etc/selinux/vendor_property_contexts
           sha256sum work/vendor-source/vendor-a315f.erofs.img > work/vendor-target-source.sha256
