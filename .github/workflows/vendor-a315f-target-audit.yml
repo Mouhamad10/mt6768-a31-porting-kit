@@ -1,0 +1,130 @@
+name: Audit SM-A315F Lumi EROFS vendor against One UI GSI
+
+on:
+  push:
+    branches: [vendor-lumi-gsi-bridge]
+    paths:
+      - ".github/workflows/vendor-a315f-target-audit.yml"
+      - "tools/a31_pair_assessment.py"
+      - "tools/vendor_gsi_bridge.py"
+      - "tools/system_tree_audit.py"
+      - "gsi/property_contexts_audit.py"
+      - "tools/vintf_compare.py"
+  workflow_dispatch:
+    inputs:
+      gsi_url:
+        description: "RAW GSI system image URL"
+        required: true
+        default: "https://pixeldrain.com/api/file/TsrGCVBL?download"
+      label:
+        description: "Artifact label"
+        required: true
+        default: "oneui95-a315f-lumi"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
+
+      - name: Install EROFS, ext4 and ELF tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs binutils curl gzip python3
+
+      - name: Download and verify the SM-A315F Lumi EROFS vendor release
+        run: |
+          set -euo pipefail
+          mkdir -p work/vendor
+          curl -fLsS --retry 6 --retry-all-errors --retry-delay 5 \
+            https://api.github.com/repos/Mouhamad10/oneos-a31/releases/tags/vendor-lumi-erofs-v1 \
+            -o work/vendor/release.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          release=json.loads(Path("work/vendor/release.json").read_text())
+          assert release.get("tag_name")=="vendor-lumi-erofs-v1"
+          assets=[x for x in release.get("assets",[]) if x.get("name")=="vendor_a31_mlxmm_erofs.img"]
+          assert len(assets)==1
+          asset=assets[0]
+          assert asset.get("digest")=="sha256:b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d"
+          assert asset.get("size")==457768960
+          PY
+          curl -fL --retry 6 --retry-all-errors --retry-delay 5 \
+            https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-erofs-v1/vendor_a31_mlxmm_erofs.img \
+            -o work/vendor/vendor-a315f.erofs.img
+          echo "b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d  work/vendor/vendor-a315f.erofs.img" | sha256sum -c -
+          fsck.erofs --extract=work/vendor-a315f-root work/vendor/vendor-a315f.erofs.img
+          test -d work/vendor/vendor-a315f-root
+          sha256sum work/vendor/vendor-a315f.erofs.img > work/vendor/vendor-a315f-source.sha256
+
+      - name: Download and extract the selected RAW GSI
+        env:
+          GSI_URL: ${{ inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/system-root
+          curl -fL --retry 8 --retry-all-errors --retry-delay 8 \
+            --connect-timeout 40 --max-time 1800 --max-filesize 17179869184 \
+            --progress-bar -o work/gsi.src "$GSI_URL"
+          python3 tools/gsi_extract.py work/gsi.src work/normalized --max-bytes 17179869184
+          test -s work/normalized/system.img
+          test "$(blkid -p -s TYPE -o value work/normalized/system.img)" = "ext4"
+          sha256sum work/gsi.src > work/gsi-source.sha256
+          sha256sum work/normalized/system.img > work/system-input.sha256
+          sudo mount -o loop,ro work/normalized/system.img work/system-root
+          sudo chown -R "$USER":"$USER" work/vendor/vendor-a315f-root
+
+      - name: Run A31 pair, ELF, property-context and VINTF audits
+        run: |
+          set -euo pipefail
+          python3 tools/vendor_gsi_bridge.py \
+            --vendor-root work/vendor/vendor-a315f-root \
+            --system-root work/system-root \
+            --report work/vendor-gsi-bridge-report.json
+          python3 tools/a31_pair_assessment.py \
+            --vendor-root work/vendor/vendor-a315f-root \
+            --system-root work/system-root --target-model SM-A315F \
+            --kernel 4.14.186 --report work/a31-pair-assessment.json
+          timeout 25m python3 tools/system_tree_audit.py work/system-root \
+            --report work/system-audit.json --props-report work/system-audit.txt
+          timeout 15m python3 tools/system_tree_audit.py work/vendor/vendor-a315f-root \
+            --report work/vendor-audit.json --props-report work/vendor-audit.txt
+          python3 gsi/property_contexts_audit.py work/system-root \
+            --compare-tree work/vendor/vendor-a315f-root --output work/property-context-audit.json
+          set +e
+          python3 tools/vintf_compare.py work/system-root work/vendor/vendor-a315f-root \
+            --output work/vintf-static-comparison.json > work/vintf-audit.log 2>&1
+          echo "$?" > work/vintf-audit.exit-code
+          set -e
+          sudo umount work/system-root
+          echo "The EROFS vendor source was audited read-only and was not rebuilt or modified."
+
+      - name: Publish exact source image and forensic reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a31-lumi-a315f-vendor-audit-${{ inputs.label || 'oneui95-a315f-lumi' }}
+          path: |
+            work/vendor/vendor-a315f.erofs.img
+            work/vendor/vendor-a315f-source.sha256
+            work/vendor-gsi-bridge-report.json
+            work/a31-pair-assessment.json
+            work/system-audit.json
+            work/system-audit.txt
+            work/vendor-audit.json
+            work/vendor-audit.txt
+            work/property-context-audit.json
+            work/vintf-static-comparison.json
+            work/vintf-audit.log
+            work/vintf-audit.exit-code
+            work/gsi-source.sha256
+            work/system-input.sha256
+          if-no-files-found: warn
+          retention-days: 14
