@@ -306,6 +306,68 @@ def runtime_apex_libc_evidence(system_root: Path) -> dict[str, Any]:
     return result
 
 
+def tethering_apex_evidence(system_root: Path) -> dict[str, Any]:
+    """Extract only named network/BPF payload members from the Tethering APEX for ELF inspection."""
+    apex = system_root / "system/apex/com.android.tethering.apex"
+    if not apex.is_file():
+        return {"status": "tethering_apex_missing"}
+    try:
+        with zipfile.ZipFile(apex) as zf:
+            info = zf.getinfo("apex_payload.img")
+            if info.file_size > 256 * 1024 * 1024:
+                return {"status": "payload_exceeds_safety_limit", "payload_bytes": info.file_size}
+            payload_bytes = zf.read("apex_payload.img")
+    except (OSError, KeyError, zipfile.BadZipFile) as exc:
+        return {"status": "payload_unreadable", "error": str(exc)}
+
+    candidates = (
+        "/bin/netbpfload", "/bin/bpfloader", "/bin/netd",
+        "/lib64/libservice-connectivity.so", "/lib64/libnetd_updatable.so",
+        "/lib64/libnetd_client.so", "/lib64/libnetdutils.so",
+        "/lib64/libbpf.so", "/lib/libservice-connectivity.so",
+        "/lib/libnetd_updatable.so",
+    )
+    result = {
+        "status": "payload_extracted_for_read_only_analysis",
+        "apex_sha256": sha256(apex),
+        "payload_size_bytes": len(payload_bytes),
+        "payload_sha256": hashlib.sha256(payload_bytes).hexdigest(),
+        "members": [],
+    }
+    with tempfile.TemporaryDirectory(prefix="a31-tethering-apex-") as temp:
+        payload = Path(temp) / "apex_payload.img"
+        payload.write_bytes(payload_bytes)
+        for index, inner in enumerate(candidates):
+            output = Path(temp) / f"member-{index}"
+            try:
+                command = subprocess.run(
+                    ["debugfs", "-R", f"dump {inner} {output}", str(payload)],
+                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    timeout=20, check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                result["members"].append({"apex_path": inner, "status": "debugfs_unavailable", "error": str(exc)})
+                continue
+            if command.returncode != 0 or not output.is_file():
+                continue
+            dynamic = readelf(output, "-d")
+            symbols = readelf(output, "--dyn-syms", "--wide")
+            notes = readelf(output, "-n")
+            header = readelf(output, "-h")
+            build_id = re.search(r"Build ID:\s*([0-9a-fA-F]+)", notes)
+            result["members"].append({
+                "apex_path": inner,
+                "status": "extracted",
+                "size_bytes": output.stat().st_size,
+                "sha256": sha256(output),
+                "elf_machine": next((line.split(":", 1)[1].strip() for line in header.splitlines() if "Machine:" in line), None),
+                "build_id": build_id.group(1) if build_id else None,
+                "needed": re.findall(r"Shared library: \[([^]]+)\]", dynamic),
+                "epoll_pwait2_symbol_lines": [line.strip() for line in symbols.splitlines() if "epoll_pwait2" in line],
+            })
+    return result
+
+
 def compressed_apex_evidence(system_root: Path) -> dict[str, Any]:
     root = system_root / "system/apex"
     results = []
@@ -340,6 +402,7 @@ def assess(system_root: Path, vendor_root: Path) -> dict[str, Any]:
         "bpf": bpf_evidence(system_root),
         "epoll_pwait2": epoll_import_evidence(system_root, vendor_root),
         "runtime_apex_libc": runtime_apex_libc_evidence(system_root),
+        "tethering_apex": tethering_apex_evidence(system_root),
         "compressed_apex": compressed_apex_evidence(system_root),
     }
 
