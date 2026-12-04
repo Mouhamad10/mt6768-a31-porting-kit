@@ -10,6 +10,10 @@ name: Port GSI for A31 (SM-A315F)
 # are proven on-device; see docs/06-gsi-porting.md.
 
 on:
+  push:
+    branches: [a31-erofs-forensic-audit]
+    paths:
+      - 'run-requests/oneui95-boot-patch-run.txt'
   workflow_dispatch:
     inputs:
       gsi_url:
@@ -84,7 +88,7 @@ jobs:
 
       - name: Validate workflow inputs
         env:
-          GSI_URL: ${{ github.event.inputs.gsi_url }}
+          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://gofile.io/d/sOsXGKKg' }}
           DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
           COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
           COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
@@ -154,7 +158,7 @@ jobs:
 
       - name: Download GSI (GoFile resolver or direct URL)
         env:
-          GSI_URL: ${{ github.event.inputs.gsi_url }}
+          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://gofile.io/d/sOsXGKKg' }}
         run: |
           set -e
           mkdir -p work && cd work
