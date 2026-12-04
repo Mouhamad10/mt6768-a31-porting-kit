@@ -1030,3 +1030,6 @@ The first matrix-aware audit attempt (`47400445938`) exposed a CLI-only path-typ
 ### Latest CI after VINTF CLI fix — run 47401699013
 
 A31 GSI Port Engine validation completed PASS. The job ran 320 unit tests, plus additional 14-test and 26-test suites, all without failures; pinned actionlint, OTA extractor verification, system_ext merge CLI, real 7z extraction, AOSP dynamic-super round-trip (both slots), EROFS LZ4/LZ4HC build/extract, filesystem inspector and analyzer CLI smoke tests also passed. The dedicated VINTF comparison tests passed in run `47401671949`.
+
+
+The pair-assessment report now derives the required VNDK APEX name from the actual Vendor `ro.vndk.version`. When the matching APEX is present, it records that as positive evidence and narrows the remaining review to payload contents, linker namespace paths and ELF dependency/symbol resolution; it does not mark the ABI compatible. A regression test covers this distinction.
