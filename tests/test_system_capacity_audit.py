@@ -30,7 +30,11 @@ class SystemCapacityAuditTests(unittest.TestCase):
                     "super_partition_size_bytes": 6794772480,
                     "super_allocated_partition_bytes": 6200852480,
                     "super_unallocated_bytes": 593920000,
-                    "system_partition_resize_status": "not_verified",
+                    "system_partition_group": "main",
+                    "system_partition_group_maximum_size_bytes": 6790578176,
+                    "super_group_allocated_partition_bytes": 6200852480,
+                    "super_partition_alignment_bytes": 1048576,
+                    "system_partition_resize_status": "stock_FUS_LP_main_group_has_589725696_bytes_headroom; live_device_LP_metadata_not_verified",
                 }
             }
         }
@@ -46,6 +50,27 @@ class SystemCapacityAuditTests(unittest.TestCase):
         self.assertEqual(result["status"], "BLOCKED_OVERSIZE")
         self.assertFalse(result["flash_ready"])
         self.assertEqual(result["oversize_bytes"], 100)
+
+    def test_resize_candidate_within_group_headroom_is_not_flash_ready(self):
+        result = audit.assess(self.image, self.profile(limit=900))
+        self.assertEqual(result["status"], "BLOCKED_OVERSIZE")
+        self.assertTrue(result["system_partition_resize_candidate_fits_stock_group"])
+        self.assertEqual(result["system_partition_resize_candidate_bytes"], 1048576)
+        self.assertEqual(result["system_partition_resize_growth_bytes"], 1047676)
+        self.assertEqual(result["system_partition_group_headroom_after_resize_bytes"], 589725696 - 1047676)
+        self.assertEqual(
+            result["system_partition_resize_candidate_status"],
+            "STOCK_GROUP_HEADROOM_SUFFICIENT_LIVE_DEVICE_CONFIRMATION_REQUIRED",
+        )
+        self.assertFalse(result["flash_ready"])
+
+    def test_resize_candidate_fails_when_group_headroom_is_insufficient(self):
+        profile = self.profile(limit=900)
+        profile["profiles"]["SM-A315F"]["system_partition_group_maximum_size_bytes"] = 6200852480
+        result = audit.assess(self.image, profile)
+        self.assertFalse(result["system_partition_resize_candidate_fits_stock_group"])
+        self.assertEqual(result["system_partition_resize_candidate_status"], "INSUFFICIENT_STOCK_GROUP_HEADROOM")
+        self.assertFalse(result["flash_ready"])
 
     def test_unverified_capacity_fails_closed(self):
         result = audit.assess(self.image, self.profile(limit=1200, verified=False))
