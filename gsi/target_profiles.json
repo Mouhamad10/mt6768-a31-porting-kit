@@ -38,6 +38,7 @@
       ],
       "system_partition_limit_bytes": 4282175488,
       "capacity_verified": true,
+      "capacity_verification_scope": "FUS reference firmware LP metadata only; not a live-device measurement; live lpdump and blockdev size are required before resize/flash",
       "capacity_source": "Samsung FUS SM-A315F / ILP / A315FXXS5DXB1 super.img LP metadata slot 0; lpdump JSON reports system=4,282,175,488 bytes and backing super block device=6,794,772,480 bytes.",
       "required_runtime_evidence": [
         "Confirm the device is on the A315FXXS5DXB1 LP layout or capture lpdump from the device's actual super partition.",
