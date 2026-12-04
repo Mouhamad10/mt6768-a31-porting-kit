@@ -418,6 +418,76 @@ def compressed_apex_evidence(system_root: Path) -> dict[str, Any]:
     return {"count": len(results), "packages": results}
 
 
+def mosey_hal_evidence(vendor_root: Path) -> dict[str, Any]:
+    """Distinguish a static VINTF declaration from an installed/runtime Mosey HAL."""
+    manifest = vendor_root / "etc/vintf/manifest/manifest_mosey.xml"
+    server = vendor_root / "bin/mosey_server"
+    ffi = vendor_root / "lib64/libmosey_daemon_ffi.so"
+    init_rc = vendor_root / "etc/init/mosey.rc"
+    service_contexts = vendor_root / "etc/selinux/vendor_service_contexts"
+    file_contexts = vendor_root / "etc/selinux/vendor_file_contexts"
+    module_candidates = (
+        vendor_root / "lib/modules/wonder.ko",
+        vendor_root / "lib/modules/wonder/wonder.ko",
+        vendor_root / "dlkm/lib/modules/wonder.ko",
+    )
+    manifest_text = safe_text(manifest)
+    manifest_match = False
+    manifest_error = None
+    if manifest_text:
+        try:
+            root = ET.fromstring(manifest_text)
+            hal = root.find("./hal")
+            manifest_match = bool(
+                root.get("type") == "device" and hal is not None
+                and hal.get("format") == "aidl"
+                and hal.findtext("name") == "com.google.android.moseyservice"
+                and hal.findtext("fqname") == "IMoseyService/default"
+            )
+        except ET.ParseError as exc:
+            manifest_error = str(exc)
+    contexts_text = safe_text(service_contexts)
+    file_contexts_text = safe_text(file_contexts)
+    wonder = next((p for p in module_candidates if p.is_file()), None)
+    server_present = server.is_file()
+    ffi_present = ffi.is_file()
+    init_present = init_rc.is_file()
+    if manifest_match and not server_present:
+        status = "VINTF_DECLARED_RUNTIME_SERVICE_MISSING"
+    elif manifest_match and server_present and ffi_present and init_present:
+        status = "RUNTIME_COMPONENT_FILES_PRESENT_NOT_RUNTIME_TESTED"
+    elif manifest.is_file() and not manifest_match:
+        status = "MALFORMED_OR_NONMATCHING_MOSEY_MANIFEST"
+    elif any((server_present, ffi_present, init_present)):
+        status = "PARTIAL_MOSEY_RUNTIME_PAYLOAD"
+    else:
+        status = "NO_MOSEY_VENDOR_PAYLOAD"
+    return {
+        "status": status,
+        "manifest": {
+            "present": manifest.is_file(),
+            "sha256": sha256(manifest) if manifest.is_file() else None,
+            "matches_required_android_aidl_instance": manifest_match,
+            "parse_error": manifest_error,
+        },
+        "runtime_files": {
+            "mosey_server": {"present": server_present, "sha256": sha256(server) if server_present else None},
+            "libmosey_daemon_ffi": {"present": ffi_present, "sha256": sha256(ffi) if ffi_present else None},
+            "init_rc": {"present": init_present, "sha256": sha256(init_rc) if init_present else None},
+            "vendor_service_context_mentions_android_descriptor": "com.google.android.moseyservice.IMoseyService/default" in contexts_text,
+            "vendor_service_context_mentions_pixel_descriptor": "com.google.pixel.moseyservice.IMoseyService/default" in contexts_text,
+            "vendor_file_context_mentions_mosey_server": "mosey_server" in file_contexts_text,
+            "wonder_kernel_module": str(wonder.relative_to(vendor_root)) if wonder else None,
+        },
+        "runtime_registration": "not_testable_from_static_vendor_image",
+        "decision": (
+            "VINTF declaration only; no runtime Binder service is installed"
+            if manifest_match and not server_present
+            else "static payload inventory only; runtime Binder registration and hardware operation remain untested"
+        ),
+    }
+
+
 def assess(system_root: Path, vendor_root: Path) -> dict[str, Any]:
     if system_root.is_symlink() or vendor_root.is_symlink() or not system_root.is_dir() or not vendor_root.is_dir():
         raise ValueError("System and Vendor roots must be real directories, not symlinks")
@@ -429,6 +499,7 @@ def assess(system_root: Path, vendor_root: Path) -> dict[str, Any]:
         "platform_gids": platform_gid_evidence(system_root, vendor_root),
         "malformed_default_permissions": malformed_default_permissions_evidence(system_root),
         "c2_default0": c2_default0_evidence(vendor_root),
+        "mosey_hal": mosey_hal_evidence(vendor_root),
         "bpf": bpf_evidence(system_root),
         "epoll_pwait2": epoll_import_evidence(system_root, vendor_root),
         "runtime_apex_libc": runtime_apex_libc_evidence(system_root),
