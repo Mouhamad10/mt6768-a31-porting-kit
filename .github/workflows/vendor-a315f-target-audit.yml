@@ -79,7 +79,6 @@ jobs:
           sha256sum work/gsi.src > work/gsi-source.sha256
           sha256sum work/normalized/system.img > work/system-input.sha256
           sudo mount -o loop,ro work/normalized/system.img work/system-root
-          sudo chown -R "$USER":"$USER" work/vendor/vendor-a315f-root
 
       - name: Run A31 pair, ELF, property-context and VINTF audits
         run: |
