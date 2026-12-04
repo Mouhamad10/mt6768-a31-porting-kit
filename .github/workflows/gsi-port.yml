@@ -459,19 +459,23 @@ jobs:
             echo '{"status":"RAW_SHA256_MISMATCH","model":"SM-A315F"}' > vendor-reference.json
             exit 0
           fi
-          if ! sudo mount -o loop,ro vendor_a31_lumi.img vendor-root; then
+          if ! sudo mount -o loop,ro,noload vendor_a31_lumi.img vendor-root; then
             echo '{"status":"READ_ONLY_MOUNT_FAILED","model":"SM-A315F"}' > vendor-reference.json
             exit 0
           fi
           python3 - <<'PY'
           import hashlib,json,pathlib
+          def sha256(path):
+              h=hashlib.sha256()
+              with path.open("rb") as stream:
+                  for chunk in iter(lambda:stream.read(1024*1024),b""):h.update(chunk)
+              return h.hexdigest()
           p=pathlib.Path("vendor_a31_lumi.img")
           gz=pathlib.Path("vendor_a31_lumi.img.gz")
           data={"status":"MOUNTED_READ_ONLY","model":"SM-A315F","soc":"MT6768",
                 "source_url":"https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz",
-                "compressed_sha256":hashlib.sha256(gz.read_bytes()).hexdigest(),
-                "raw_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),
-                "mountpoint":"vendor-root","modifications":"NONE"}
+                "compressed_sha256":sha256(gz),"raw_sha256":sha256(p),
+                "mountpoint":"vendor-root","mount_options":"ro,noload","modifications":"NONE"}
           pathlib.Path("vendor-reference.json").write_text(json.dumps(data,indent=2)+"\n")
           PY
 
