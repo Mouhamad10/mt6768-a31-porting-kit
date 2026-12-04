@@ -88,19 +88,23 @@ jobs:
             --vendor-root work/vendor/vendor-a315f-root \
             --system-root work/system-root \
             --report work/vendor-gsi-bridge-report.json
-          python3 tools/a31_pair_assessment.py \
+          sudo python3 tools/a31_pair_assessment.py \
             --vendor-root work/vendor/vendor-a315f-root \
             --system-root work/system-root --target-model SM-A315F \
             --kernel 4.14.186 --report work/a31-pair-assessment.json
-          timeout 25m python3 tools/system_tree_audit.py work/system-root \
+          sudo chown "$USER":"$USER" work/a31-pair-assessment.json
+          sudo timeout 25m python3 tools/system_tree_audit.py work/system-root \
             --report work/system-audit.json --props-report work/system-audit.txt
-          timeout 15m python3 tools/system_tree_audit.py work/vendor/vendor-a315f-root \
+          sudo timeout 15m python3 tools/system_tree_audit.py work/vendor/vendor-a315f-root \
             --report work/vendor-audit.json --props-report work/vendor-audit.txt
-          python3 gsi/property_contexts_audit.py work/system-root \
+          sudo python3 gsi/property_contexts_audit.py work/system-root \
             --compare-tree work/vendor/vendor-a315f-root --output work/property-context-audit.json
+          sudo chown "$USER":"$USER" work/system-audit.json work/system-audit.txt \
+            work/vendor-audit.json work/vendor-audit.txt work/property-context-audit.json
           set +e
-          python3 tools/vintf_compare.py work/system-root work/vendor/vendor-a315f-root \
+          sudo python3 tools/vintf_compare.py work/system-root work/vendor/vendor-a315f-root \
             --output work/vintf-static-comparison.json > work/vintf-audit.log 2>&1
+          sudo chown "$USER":"$USER" work/vintf-static-comparison.json
           echo "$?" > work/vintf-audit.exit-code
           set -e
           sudo umount work/system-root
