@@ -123,6 +123,44 @@ class SystemCapacityAuditTests(unittest.TestCase):
         self.assertFalse(result["stock_lp_resize_permission_established"])
         self.assertFalse(result["flash_ready"])
 
+    def test_operator_supplied_system_limit_overrides_stock_fus_reference(self):
+        profile = self.profile(limit=900)
+        result = audit.assess(
+            self.image, profile, system_partition_limit_bytes=1200
+        )
+        self.assertEqual("PASS_FIT", result["status"])
+        self.assertTrue(result["capacity_gate_passed"])
+        self.assertEqual(1200, result["system_partition_limit_bytes"])
+        self.assertEqual(900, result["lp_reference_system_partition_limit_bytes"])
+        self.assertEqual(
+            "operator_supplied_not_independently_verified",
+            result["capacity_evidence_level"],
+        )
+        self.assertEqual(
+            "NOT_CALCULATED_OPERATOR_LIMIT_DOES_NOT_AUTHORIZE_RESIZE",
+            result["system_partition_resize_candidate_status"],
+        )
+        self.assertIsNone(result["system_partition_resize_candidate_bytes"])
+        self.assertFalse(result["flash_ready"])
+
+    def test_operator_supplied_system_limit_can_still_block_oversize(self):
+        result = audit.assess(
+            self.image, self.profile(), system_partition_limit_bytes=900
+        )
+        self.assertEqual("BLOCKED_OVERSIZE", result["status"])
+        self.assertEqual(100, result["oversize_bytes"])
+        self.assertFalse(result["capacity_gate_passed"])
+        self.assertFalse(result["flash_ready"])
+
+    def test_invalid_operator_supplied_system_limit_is_rejected(self):
+        for invalid in (0, -1, True, "1200"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    audit.assess(
+                        self.image, self.profile(),
+                        system_partition_limit_bytes=invalid,
+                    )
+
     def test_invalid_lp_report_is_rejected_instead_of_falling_back(self):
         with self.assertRaises(ValueError):
             audit.assess(self.image, self.profile(), lp_report={"status": "FAIL"})
