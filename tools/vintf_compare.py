@@ -133,7 +133,7 @@ def inventory(root, parse_errors=None):
 
 
 def _version_tuple(value):
-    match = re.fullmatch(r"\\s*(\\d+(?:\\.\\d+)*)\\s*", str(value or ""))
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)*)\s*", str(value or ""))
     return tuple(int(part) for part in match.group(1).split(".")) if match else None
 
 
@@ -143,7 +143,7 @@ def _version_requirement_matches(requirement, provided):
     if not provided:
         return False, "unverified"
     requirement = str(requirement).strip()
-    range_match = re.fullmatch(r"(\\d+(?:\\.\\d+)?)-(\\d+(?:\\.\\d+)?)", requirement)
+    range_match = re.fullmatch(r"(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)", requirement)
     provided_tuple = _version_tuple(provided)
     if provided_tuple is None:
         return False, "unverified"
