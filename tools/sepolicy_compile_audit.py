@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Compile Android split SELinux CIL and compare policy version with target kernel.
+
+Exact mode uses kernel-sepolicy-version from the system FCM, following the
+AOSP releasetools/init argument model. If a system-only GSI omits the required
+device FCM, an explicit fallback can compile at the target kernel's maximum
+policy version; that result is labelled ASSUMED, never as an exact FCM compile.
+This tool never edits either source tree.
+"""
+from __future__ import annotations
+import argparse, hashlib, json, shutil, subprocess, tempfile, time
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+
+def digest(path: Path) -> str:
+    h=hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda:f.read(1024*1024),b""): h.update(chunk)
+    return h.hexdigest()
+
+
+def read_kernel_policy_version(system: Path, vendor: Path):
+    roots=[
+        system/"system/etc/vintf",
+        system/"system/product/etc/vintf",
+        system/"system/system_ext/etc/vintf",
+        system/"odm/etc/vintf",
+        vendor/"etc/vintf",
+        vendor/"odm/etc/vintf",
+    ]
+    candidates=[]
+    for root in roots:
+        if root.is_dir():
+            candidates.extend(sorted(root.rglob("*.xml")))
+    scanned=[]
+    for p in candidates:
+        if p.is_symlink() or not p.is_file(): continue
+        scanned.append(str(p))
+        try:
+            root=ET.parse(p).getroot()
+            node=root.find("sepolicy/kernel-sepolicy-version")
+            if node is not None and node.text and node.text.strip():
+                return node.text.strip(),p,scanned
+        except (ET.ParseError,OSError):
+            continue
+    return None,None,scanned
+
+
+def build_inputs(system: Path, vendor: Path, fallback_kernel_policy_version=None):
+    kernel_version,fcm,scanned=read_kernel_policy_version(system,vendor)
+    assumed=False
+    if not kernel_version:
+        if fallback_kernel_policy_version is None:
+            sample=", ".join(scanned[:12])
+            raise FileNotFoundError("no kernel-sepolicy-version found in VINTF XML; scanned: "+sample)
+        kernel_version=str(fallback_kernel_policy_version)
+        assumed=True
+    version_file=vendor/"etc/selinux/plat_sepolicy_vers.txt"
+    if not version_file.is_file():
+        raise FileNotFoundError(f"missing vendor plat sepolicy version: {version_file}")
+    vendor_version=version_file.read_text().strip()
+    if not vendor_version or any(c not in "0123456789." for c in vendor_version):
+        raise ValueError(f"invalid vendor plat sepolicy version: {vendor_version!r}")
+    required=[
+        system/"system/etc/selinux/plat_sepolicy.cil",
+        system/"system/etc/selinux/mapping"/f"{vendor_version}.cil",
+        vendor/"etc/selinux/vendor_sepolicy.cil",
+        vendor/"etc/selinux/plat_pub_versioned.cil",
+    ]
+    missing=[str(p) for p in required if not p.is_file()]
+    if missing:
+        raise FileNotFoundError("missing required split-policy inputs: "+", ".join(missing))
+    optional=[
+        system/"system/etc/selinux/mapping"/f"{vendor_version}.compat.cil",
+        system/"system/system_ext/etc/selinux/system_ext_sepolicy.cil",
+        system/"system/system_ext/etc/selinux/mapping"/f"{vendor_version}.cil",
+        system/"system/product/etc/selinux/product_sepolicy.cil",
+        system/"system/product/etc/selinux/mapping"/f"{vendor_version}.cil",
+        system/"odm/etc/selinux/odm_sepolicy.cil",
+        vendor/"etc/selinux/odm_sepolicy.cil",
+    ]
+    selected=required+[p for p in optional if p.is_file() and not p.is_symlink()]
+    return kernel_version,vendor_version,fcm,selected,assumed,scanned
+
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--system-root",required=True,type=Path)
+    ap.add_argument("--vendor-root",required=True,type=Path)
+    ap.add_argument("--report",required=True,type=Path)
+    ap.add_argument("--secilc",default="secilc")
+    ap.add_argument("--timeout",type=int,default=600)
+    ap.add_argument("--fallback-kernel-policy-version",type=int)
+    ap.add_argument("--target-kernel-policy-max",type=int,default=31)
+    args=ap.parse_args()
+    system=args.system_root.resolve(strict=True); vendor=args.vendor_root.resolve(strict=True)
+    report_path=args.report
+    report_path.parent.mkdir(parents=True,exist_ok=True)
+    report={"schema":"a31-split-sepolicy-compile-audit-v2","system_root":str(system),
+            "vendor_root":str(vendor),"secilc":args.secilc,"status":"INCOMPLETE",
+            "policy_files":[],"command":[],"returncode":None,"stdout":"","stderr":"",
+            "target_kernel_policy_max":args.target_kernel_policy_max}
+    binary=shutil.which(args.secilc) if "/" not in args.secilc else args.secilc
+    if not binary or not Path(binary).is_file():
+        report["reason"]="secilc executable was not found"
+        report_path.write_text(json.dumps(report,indent=2)+"\n")
+        print(json.dumps({"status":report["status"],"reason":report["reason"]},indent=2))
+        return 2
+    version_probe=subprocess.run([binary,"--version"],capture_output=True,text=True)
+    report["host_secilc_version"]=(version_probe.stdout+version_probe.stderr).strip()[:1000]
+    try:
+        kernel_version,vendor_version,fcm,files,assumed,scanned=build_inputs(
+            system,vendor,args.fallback_kernel_policy_version)
+    except (OSError,ValueError) as exc:
+        report["reason"]=str(exc)
+        report_path.write_text(json.dumps(report,indent=2)+"\n")
+        print(json.dumps({"status":report["status"],"reason":report["reason"]},indent=2))
+        return 2
+    kernel_version_num=int(kernel_version.split(".")[0])
+    compatible=kernel_version_num<=args.target_kernel_policy_max
+    report["kernel_sepolicy_version"]=kernel_version
+    report["kernel_version_source"]=str(fcm) if fcm else "explicit fallback (target-kernel diagnostic)"
+    report["kernel_version_assumed"]=assumed
+    report["scanned_fcm_files"]=scanned
+    report["target_kernel_policy_compatible"]=compatible
+    report["vendor_plat_sepolicy_version"]=vendor_version
+    report["policy_files"]=[{"path":str(p),"sha256":digest(p),"size":p.stat().st_size} for p in files]
+    with tempfile.TemporaryDirectory(prefix="a31-sepolicy-compile-") as tmp:
+        output=Path(tmp)/"compiled_sepolicy"
+        cmd=[binary,"-m","-M","true","-G","-N","-c",kernel_version,
+             "-o",str(output),"-f","/dev/null"]+[str(p) for p in files]
+        report["command"]=cmd
+        started=time.monotonic()
+        try:
+            proc=subprocess.run(cmd,capture_output=True,text=True,timeout=args.timeout)
+            report["elapsed_seconds"]=round(time.monotonic()-started,3)
+            report["returncode"]=proc.returncode
+            report["stdout"]=proc.stdout[-40000:]
+            report["stderr"]=proc.stderr[-40000:]
+            report["output_policy_size"]=output.stat().st_size if output.is_file() else 0
+            if proc.returncode==0 and report["output_policy_size"]>0:
+                if not compatible:
+                    report["status"]="TARGET_KERNEL_INCOMPATIBLE"
+                    report["reason"]=f"Policy version {kernel_version} exceeds A31 kernel maximum {args.target_kernel_policy_max}."
+                elif assumed:
+                    report["status"]="PASS_ASSUMED_POLICY_VERSION"
+                    report["reason"]="CIL compiled at explicit target-kernel fallback version; exact FCM version is absent."
+                else:
+                    report["status"]="PASS"
+                    report["reason"]="Exact FCM version split CIL compilation completed successfully on the host."
+            else:
+                report["status"]="FAIL_ASSUMED_POLICY_VERSION" if assumed else "FAIL"
+                report["reason"]="secilc returned non-zero or did not produce a policy binary."
+        except subprocess.TimeoutExpired as exc:
+            report["elapsed_seconds"]=round(time.monotonic()-started,3)
+            report["status"]="TIMEOUT"
+            report["reason"]=f"secilc exceeded {args.timeout}s"
+            report["stdout"]=str(exc.stdout or "")[-40000:]
+            report["stderr"]=str(exc.stderr or "")[-40000:]
+    report_path.write_text(json.dumps(report,indent=2)+"\n")
+    print(json.dumps({"status":report["status"],"kernel_sepolicy_version":kernel_version,
+                      "kernel_version_assumed":assumed,"target_kernel_policy_max":args.target_kernel_policy_max,
+                      "vendor_plat_version":vendor_version,"policy_files":len(files),
+                      "returncode":report["returncode"],"output_policy_size":report.get("output_policy_size",0),
+                      "report":str(report_path)},indent=2))
+    return 0 if report["status"] in ("PASS","PASS_ASSUMED_POLICY_VERSION") else 2
+
+
+if __name__=="__main__":
+    raise SystemExit(main())
