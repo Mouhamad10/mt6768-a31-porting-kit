@@ -69,14 +69,29 @@ def parse_linker_configs(root, partition, errors):
                 continue
             content = path.read_text(errors="replace")
             props = {}
-            for line_no, line in enumerate(content.splitlines(), 1):
-                value = line.strip()
-                if not value or value.startswith("#") or "=" not in value:
-                    continue
-                key, val = value.split("=", 1)
-                key, val = key.strip(), val.strip()
-                if key.startswith("namespace.") or key in ("dir.system", "dir.vendor", "dir.product", "dir.odm"):
-                    props.setdefault(key, []).append({"value": val, "line": line_no})
+            if path.name.endswith(".json"):
+                parsed = json.loads(content)
+                def flatten(value, prefix=""):
+                    if isinstance(value, dict):
+                        for key, child in value.items():
+                            name = prefix + ("." if prefix else "") + str(key)
+                            if isinstance(child, (dict, list)):
+                                flatten(child, name)
+                            elif "namespace." in name or name in ("dir.system", "dir.vendor", "dir.product", "dir.odm"):
+                                props.setdefault(name, []).append({"value": str(child), "line": None})
+                    elif isinstance(value, list):
+                        for index, child in enumerate(value):
+                            flatten(child, prefix + "." + str(index))
+                flatten(parsed)
+            else:
+                for line_no, line in enumerate(content.splitlines(), 1):
+                    value = line.strip()
+                    if not value or value.startswith("#") or "=" not in value:
+                        continue
+                    key, val = value.split("=", 1)
+                    key, val = key.strip(), val.strip()
+                    if key.startswith("namespace.") or key in ("dir.system", "dir.vendor", "dir.product", "dir.odm"):
+                        props.setdefault(key, []).append({"value": val, "line": line_no})
             rows.append({"partition": partition, "path": path.relative_to(root).as_posix(),
                          "sha256": sha256(path), "namespace_properties": props})
         except OSError as exc:
@@ -110,6 +125,7 @@ def parse_vintf(root, partition, errors):
                 fqnames = [(x.text or "").strip() for x in hal.findall("fqname")]
                 if name or interfaces or fqnames:
                     hals.append({"partition": partition, "file": path.relative_to(root).as_posix(),
+                                 "document_type": "compatibility_matrix" if "compatibility_matrix" in rel else "manifest_or_fragment",
                                  "format": hal.get("format"), "name": name,
                                  "transport": transport, "versions": versions,
                                  "interfaces": interfaces, "fqnames": fqnames})
@@ -146,9 +162,8 @@ def scan_tree(root, partition, errors):
         raise ValueError(str(root) + " exceeds file scan limit")
     elf = []
     for path in files:
-        if not path.is_file() or path.is_symlink() or path.suffix == ".so" or "/bin/" in path.as_posix():
-            if not path.is_file() or path.is_symlink():
-                continue
+        if not path.is_file() or path.is_symlink():
+            continue
         try:
             with path.open("rb") as stream:
                 if stream.read(4) != b"\x7fELF":
@@ -195,22 +210,28 @@ def build_report(system, vendor, errors):
             provider_rows = []
             for provider in candidates:
                 diffs = compare_abi(requester, provider)
+                complete = all(requester.get(key) and provider.get(key)
+                               for key in ("machine", "elf_class", "endianness"))
                 provider_rows.append({"partition": provider["partition"], "path": provider["path"],
                                       "abi_differences": diffs,
-                                      "static_candidate": not bool(diffs)})
+                                      "abi_evidence_complete": complete})
             status = "abi_mismatch_candidate" if all(x["abi_differences"] for x in provider_rows) else "provider_candidate_found"
             dependencies.append({"requester_partition": requester["partition"],
                                  "requester": requester["path"], "needed": needed,
                                  "status": status, "providers": provider_rows})
 
-    elf_by_path = {(x["partition"], "/" + x["path"]): x for x in all_records}
+    elf_by_path = {(x["partition"], x["path"].lstrip("/")): x for x in all_records}
     service_links = []
     for tree in (system, vendor):
         if not tree:
             continue
         for service in tree["init_services"]:
             item = dict(service)
-            item["elf_match"] = elf_by_path.get((service["partition"], service["executable"]))
+            executable_rel = service["executable"].lstrip("/")
+            prefix = service["partition"] + "/"
+            if executable_rel.startswith(prefix):
+                executable_rel = executable_rel[len(prefix):]
+            item["elf_match"] = elf_by_path.get((service["partition"], executable_rel))
             item["binary_status"] = "ELF_inventory_match" if item["elf_match"] else "binary_not_found_in_scanned_tree"
             service_links.append(item)
 
