@@ -79,6 +79,17 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertFalse(report["ci_gate_passed"])
         self.assertEqual(report["vintf"]["parse_error_count"], 1)
 
+    def test_policycap_without_active_nlmsg_rule_is_review_warning_not_failure(self):
+        sepolicy, pair, vintf = fixtures(policy_status="PASS_ASSUMED_POLICY_VERSION", assumed=True)
+        sepolicy["target_kernel_feature_compatible"] = None
+        sepolicy["cil_features"] = {
+            "netlink_xperm_policycap": True, "nlmsg_xperm": False,
+            "active_nlmsg_xperm_rule_count": 0,
+        }
+        report = gate.assess(sepolicy, pair, vintf)
+        self.assertTrue(report["ci_gate_passed"])
+        self.assertTrue(any("no active allowx-family rule" in x for x in report["warnings"]))
+
     def test_variant_mismatch_is_reported_without_hiding_audit_completion(self):
         report = gate.assess(*fixtures(variant_mismatch=True))
         self.assertEqual(report["status"], "AUDIT_COMPLETE_WITH_COMPATIBILITY_BLOCKERS")
