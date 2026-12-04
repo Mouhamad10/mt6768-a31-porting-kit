@@ -132,7 +132,7 @@ def main():
                 if path.stat().st_size > MAX_TEXT_BYTES:
                     continue
                 text = path.read_text(errors="replace")
-                for token in re.findall(r"(?:/system/framework/|/system_ext/framework/)[A-Za-z0-9_./+-]+\.jar", text):
+                for token in re.findall(r"(?:/system/framework/|/system_ext/framework/)[A-Za-z0-9_./+-]+?\.jar\b", text):
                     boot_refs.add(token)
             except OSError:
                 pass
