@@ -28,6 +28,16 @@ class TargetProfileTests(unittest.TestCase):
         self.assertFalse(erofs["a31_kernel_runtime_mount_test"])
         self.assertEqual("source_and_defconfig_only", erofs["evidence_status"])
 
+    def test_a31_openwrt_kernel_candidate_is_operator_reported_not_android_tested(self):
+        profile = PROFILES["profiles"]["SM-A315F"]
+        candidate = profile["kernel_candidate"]
+        self.assertEqual("4.14.357", candidate["version"])
+        self.assertEqual("5.15", candidate["reported_bpf_backport"])
+        self.assertEqual("openwrt_only", candidate["runtime_test_status"])
+        self.assertFalse(candidate["android_device_tested"])
+        self.assertIn("not the OpenWrt 4.14.357 candidate",
+                      profile["kernel_source_evidence"]["applies_to"])
+
     def test_a315f_netlink_xperm_kernel_capability_is_verified_absent(self):
         profile = PROFILES["profiles"]["SM-A315F"]
         feature = profile["kernel_selinux_capabilities"]
