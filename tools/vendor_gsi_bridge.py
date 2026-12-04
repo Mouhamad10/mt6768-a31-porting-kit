@@ -16,7 +16,9 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
+import patch_transaction as tx
 
 
 def sha256(path: Path) -> str:
@@ -92,8 +94,14 @@ def main() -> int:
     ap.add_argument("--vendor-root", required=True, type=Path)
     ap.add_argument("--system-root", required=True, type=Path)
     ap.add_argument("--report", default="vendor-gsi-bridge-report.json")
+    ap.add_argument("--transaction-report", type=Path)
+    ap.add_argument("--backup-dir", type=Path)
     ap.add_argument("--apply", action="store_true")
     args = ap.parse_args()
+    report_path = Path(args.report)
+    transaction_report = args.transaction_report or report_path.with_suffix(".transaction.json")
+    backup_dir = args.backup_dir or report_path.with_name(report_path.stem + ".backups")
+    fatal_error = None
     vendor = args.vendor_root.resolve(strict=True)
     system = args.system_root.resolve(strict=True)
     if not vendor.is_dir() or not system.is_dir():
@@ -153,24 +161,37 @@ def main() -> int:
             try:
                 ET.parse(donor)
                 if args.apply:
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(donor, destination)
+                    report_path.parent.mkdir(parents=True, exist_ok=True)
+                    plan = {"schema_version": 1, "operations": [{
+                        "action": "copy",
+                        "source": "etc/media_profiles_V1_0.xml",
+                        "target": "etc/media_profiles_vendor.xml",
+                        "source_sha256": sha256(donor)
+                    }]}
+                    with tempfile.TemporaryDirectory(prefix="vendor-media-plan-", dir=str(report_path.parent)) as tmp:
+                        plan_path = Path(tmp) / "plan.json"
+                        plan_path.write_text(json.dumps(plan))
+                        tx.execute(plan_path, vendor, vendor, transaction_report, backup_dir, True)
                     mutations.append({
-                        "operation": "copy2",
+                        "operation": "transactional_copy",
                         "source": "etc/media_profiles_V1_0.xml",
                         "destination": "etc/media_profiles_vendor.xml",
                         "source_sha256": sha256(donor),
                         "result_sha256": sha256(destination),
+                        "transaction_report": str(transaction_report),
+                        "backup_dir": str(backup_dir),
                         "reason": "GSI explicitly references the missing vendor media profile path; donor XML parses successfully"
                     })
                     media_action = "applied"
-                    media_reason = "Copied the validated vendor media profile without overwriting any existing file."
+                    media_reason = "Copied the validated vendor media profile through the hash-gated transaction engine; rollback removes the new file."
                 else:
                     media_action = "eligible_dry_run"
                     media_reason = "Exact GSI property reference and valid donor XML found; rerun with --apply to copy."
-            except (ET.ParseError, OSError) as exc:
+            except (ET.ParseError, OSError, ValueError, RuntimeError) as exc:
                 media_action = "blocked"
-                media_reason = f"Donor XML validation failed: {exc}"
+                media_reason = f"Validated vendor patch transaction failed: {exc}"
+                if args.apply:
+                    fatal_error = str(exc)
 
     policy_files = [str(p.relative_to(vendor)) for p in vendor.rglob("*.cil") if p.is_file() and not p.is_symlink()]
     system_policy = [str(p.relative_to(system)) for p in system.rglob("*.cil") if p.is_file() and not p.is_symlink()]
@@ -208,7 +229,7 @@ def main() -> int:
                       "fstab_findings": len(fstab), "vintf_default0_candidates": len(default0),
                       "property_conflicts": sum(x["conflict"] for x in prop_comparison.values()),
                       "mutations": len(mutations), "report": args.report}, indent=2))
-    return 0
+    return 2 if fatal_error else 0
 
 
 if __name__ == "__main__":
