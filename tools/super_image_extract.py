@@ -248,6 +248,62 @@ def _metadata(lpdump, image, slot, timeout):
     return data, partitions, backing_device
 
 
+def capacity_summary(metadata, available, backing_device):
+    """Describe LP allocation without claiming that unallocated bytes are safe to resize."""
+    allocated_total = sum(item["size_bytes"] for item in available.values())
+    by_group = {}
+    for item in available.values():
+        by_group[item["group_name"]] = by_group.get(item["group_name"], 0) + item["size_bytes"]
+
+    raw_groups = metadata.get("groups", metadata.get("partition_groups", []))
+    if raw_groups is None:
+        raw_groups = []
+    if not isinstance(raw_groups, list):
+        raise RuntimeError("LP metadata groups field is malformed")
+
+    groups = []
+    for entry in raw_groups:
+        if not isinstance(entry, dict):
+            raise RuntimeError("LP metadata contains a malformed group entry")
+        name = entry.get("name")
+        if not isinstance(name, str) or not SAFE_PARTITION.fullmatch(name):
+            raise RuntimeError(f"LP metadata contains an unsafe group name: {name!r}")
+        maximum = entry.get("maximum_size", entry.get("maximumSize"))
+        if isinstance(maximum, bool):
+            raise RuntimeError(f"LP metadata contains an invalid maximum size for group {name}")
+        if maximum is not None:
+            try:
+                maximum = int(maximum)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError(f"LP metadata contains an invalid maximum size for group {name}") from exc
+            if maximum < 0:
+                raise RuntimeError(f"LP metadata contains a negative maximum size for group {name}")
+        allocated = by_group.get(name, 0)
+        groups.append({
+            "name": name,
+            "maximum_size_bytes": maximum,
+            "allocated_partition_bytes": allocated,
+            "remaining_within_group_bytes": (
+                max(0, maximum - allocated) if maximum not in (None, 0) else None
+            ),
+            "maximum_size_unlimited_or_unspecified": maximum in (None, 0),
+        })
+
+    backing_size = backing_device["size_bytes"]
+    return {
+        "total_allocated_partition_bytes": allocated_total,
+        "unallocated_backing_bytes_upper_bound": max(0, backing_size - allocated_total),
+        "partition_bytes_by_group": dict(sorted(by_group.items())),
+        "groups": groups,
+        "resize_permission_established": False,
+        "note": (
+            "Unallocated backing bytes are only an upper bound. They include LP metadata, "
+            "alignment and reserved space; logical partition resizing is not authorized "
+            "without group maximum-size and on-device metadata verification."
+        ),
+    }
+
+
 def extract_super(super_image, destination, slot=0, partitions=None,
                   max_bytes=DEFAULT_MAX_BYTES, timeout=900,
                   lpdump_path=None, lpunpack_path=None, simg2img_path=None):
@@ -384,6 +440,7 @@ def extract_super(super_image, destination, slot=0, partitions=None,
             "selected_partition_count": len(selected),
             "selected_total_bytes": total,
             "available_partitions": list(available.values()),
+            "capacity_analysis": capacity_summary(metadata, available, backing_device),
             "extracted_partitions": outputs,
             "tools": {
                 "lpdump": lpdump, "lpunpack": lpunpack,
@@ -393,6 +450,7 @@ def extract_super(super_image, destination, slot=0, partitions=None,
                 "Extraction only; no system_ext merge, filesystem modification, repack or flash.",
                 "Partition metadata slot is explicit/defaulted to slot 0; it is not inferred as the device's active slot.",
                 "Successful host extraction does not establish target-device compatibility or bootability.",
+                "Unallocated backing bytes are an upper bound, not proof that logical partitions may be resized.",
             ],
         }
         (images_dir / "super-extraction-report.json").write_text(
