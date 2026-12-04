@@ -12,6 +12,8 @@ on:
       - "tools/vintf_compare.py"
       - "tools/sepolicy_compile_audit.py"
       - "tools/forensic_audit_gate.py"
+      - "tools/a31_targeted_compat_evidence.py"
+      - "gsi/target_profiles.json"
   pull_request:
     branches: [vendor-lumi-gsi-bridge, a31-forensic-audit-gate]
     paths:
@@ -23,6 +25,8 @@ on:
       - "tools/vintf_compare.py"
       - "tools/sepolicy_compile_audit.py"
       - "tools/forensic_audit_gate.py"
+      - "tools/a31_targeted_compat_evidence.py"
+      - "gsi/target_profiles.json"
   workflow_dispatch:
     inputs:
       system_image_run_id:
