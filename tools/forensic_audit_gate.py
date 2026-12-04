@@ -29,20 +29,23 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
     assumed = bool(sepolicy.get("kernel_version_assumed", False))
     compatible = sepolicy.get("target_kernel_policy_compatible")
 
+    host_compile_passed = returncode == 0 and isinstance(output_size, int) and output_size > 0
     if policy_status == "PASS":
         policy_result = "PASS_EXACT_FCM"
     elif policy_status == "PASS_ASSUMED_POLICY_VERSION":
         policy_result = "PASS_ASSUMED_VERSION"
+    elif policy_status == "TARGET_KERNEL_FEATURE_INCOMPATIBLE" and host_compile_passed:
+        policy_result = "HOST_COMPILE_PASS_TARGET_FEATURE_INCOMPATIBLE"
+    elif policy_status == "TARGET_KERNEL_INCOMPATIBLE" and host_compile_passed:
+        policy_result = "HOST_COMPILE_PASS_POLICY_VERSION_INCOMPATIBLE"
     else:
-        policy_result = "FAIL"
+        policy_result = "HOST_COMPILE_FAIL" if not host_compile_passed else "TARGET_COMPATIBILITY_FAIL"
 
     target_feature_compatible = sepolicy.get("target_kernel_feature_compatible") is not False
     policy_valid = (
         policy_result in ("PASS_EXACT_FCM", "PASS_ASSUMED_VERSION")
         and target_feature_compatible
-        and returncode == 0
-        and isinstance(output_size, int)
-        and output_size > 0
+        and host_compile_passed
         and compatible is True
     )
 
@@ -67,7 +70,7 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
     blockers: list[str] = []
     warnings: list[str] = []
     if sepolicy.get("target_kernel_feature_compatible") is False:
-        blockers.append("The policy uses nlmsg extended permissions, but the target kernel lacks netlink_xperm support.")
+        blockers.append("The policy requests netlink_xperm (through a CIL policycap and/or nlmsg xperm), but the target kernel lacks support.")
     if not policy_valid:
         blockers.append("Split SELinux policy compilation did not produce a verified compatible policy.")
     elif policy_result == "PASS_ASSUMED_VERSION" or assumed:
@@ -95,6 +98,7 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
         "ci_gate_passed": not execution_failed,
         "selinux": {
             "result": policy_result,
+            "host_compile_passed": host_compile_passed,
             "source_status": policy_status,
             "kernel_sepolicy_version": sepolicy.get("kernel_sepolicy_version"),
             "kernel_version_assumed": assumed,
@@ -142,6 +146,7 @@ def markdown_report(report: dict[str, Any]) -> str:
         f"**CI gate:** `{'PASS' if report['ci_gate_passed'] else 'FAIL'}`", "",
         "### Split SELinux policy",
         f"- Result: `{policy['result']}` (source status: `{policy['source_status']}`)",
+        f"- Host secilc compile: `{'PASS' if policy['host_compile_passed'] else 'FAIL'}`",
         f"- Kernel policy version: `{policy['kernel_sepolicy_version']}`; assumed: `{policy['kernel_version_assumed']}`",
         f"- A31 maximum: `{policy['target_kernel_policy_max']}`; compatible: `{policy['target_kernel_policy_compatible']}`",
         f"- secilc return code: `{policy['returncode']}`; output bytes: `{policy['output_policy_size']}`",
