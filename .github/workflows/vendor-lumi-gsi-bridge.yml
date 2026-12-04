@@ -31,16 +31,16 @@ permissions:
 jobs:
   bridge:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
 
-      - name: Install image tools
+      - name: Install image and ELF audit tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends e2fsprogs file curl gzip python3
+          sudo apt-get install -y --no-install-recommends e2fsprogs file curl gzip python3 binutils
 
       - name: Download and verify official A31 Lumi vendor release asset
         run: |
@@ -71,7 +71,7 @@ jobs:
           test -s work/vendor.img
           echo "5b04a1d931a461ed946fa07e6f7aef771f127253b629ce499dfe92883b267ef0  work/vendor.img" | sha256sum -c -
           test "$(blkid -p -s TYPE -o value work/vendor.img)" = "ext4"
-          cp work/vendor.img work/vendor-original.img
+          cp --reflink=auto work/vendor.img work/vendor-original.img
           echo "Vendor release asset verified and expanded to ext4."
 
       - name: Download and extract RAW GSI
@@ -79,6 +79,7 @@ jobs:
           GSI_URL: ${{ inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}
         run: |
           set -euo pipefail
+          mkdir -p work
           cd work
           curl -fL --retry 8 --retry-all-errors --retry-delay 8 \
             --connect-timeout 40 --max-time 1800 --max-filesize 17179869184 \
@@ -88,7 +89,7 @@ jobs:
           test -s normalized/system.img
           test "$(blkid -p -s TYPE -o value normalized/system.img)" = "ext4"
 
-      - name: Mount both filesystems and apply evidence-gated vendor bridge
+      - name: Mount, bridge and run read-only pair audits
         env:
           APPLY: ${{ github.event_name != 'workflow_dispatch' || inputs.apply_vendor_patches }}
         run: |
@@ -103,23 +104,65 @@ jobs:
             sudo umount work/vendor-root 2>/dev/null || true
           }
           trap cleanup EXIT
+
           ARGS=(--vendor-root work/vendor-root --system-root work/system-root --report work/vendor-gsi-bridge-report.json)
           if [ "$APPLY" = "true" ]; then ARGS+=(--apply); fi
           sudo python3 tools/vendor_gsi_bridge.py "${ARGS[@]}"
           sudo chown "$USER":"$USER" work/vendor-gsi-bridge-report.json
+
+          python3 tools/a31_pair_assessment.py \
+            --vendor-root work/vendor-root --system-root work/system-root \
+            --target-model SM-A315F --kernel 4.14.186 \
+            --report work/a31-pair-assessment.json
+
+          timeout 25m python3 tools/system_tree_audit.py work/system-root \
+            --report work/system-audit.json --props-report work/system-audit.txt
+          timeout 15m python3 tools/system_tree_audit.py work/vendor-root \
+            --report work/vendor-audit.json --props-report work/vendor-audit.txt
+          python3 gsi/property_contexts_audit.py work/system-root \
+            --compare-tree work/vendor-root --output work/property-context-audit.json
+
+          set +e
+          python3 tools/vintf_compare.py work/system-root work/vendor-root \
+            --output work/vintf-static-comparison.json > work/vintf-audit.log 2>&1
+          echo "$?" > work/vintf-audit.exit-code
+          set -e
+
           cleanup
           trap - EXIT
-          fsck_ext4 work/vendor.img
+
+          MUTATIONS=$(python3 -c 'import json; print(len(json.load(open("work/vendor-gsi-bridge-report.json"))["mutations"]))')
+          if [ "$MUTATIONS" -eq 0 ]; then
+            # RW mount/e2fsck update ext4 journal and superblock metadata.
+            # Restore byte-identical input when no file-level patch was applied.
+            cp --reflink=auto work/vendor-original.img work/vendor.img
+            cmp -s work/vendor.img work/vendor-original.img
+            echo "No vendor mutation was justified; restored byte-identical original image."
+          else
+            fsck_ext4 work/vendor.img
+          fi
           sha256sum work/vendor.img > work/vendor-output.sha256
           sha256sum work/vendor-original.img > work/vendor-original.sha256
+          if [ "$MUTATIONS" -eq 0 ]; then
+            cmp -s work/vendor-output.sha256 work/vendor-original.sha256
+          fi
 
-      - name: Publish vendor image and forensic report
+      - name: Publish vendor image and forensic reports
         uses: actions/upload-artifact@v4
         with:
           name: a31-lumi-vendor-bridge-${{ inputs.label || 'oneui95-lumi-a31' }}
           path: |
             work/vendor.img
             work/vendor-gsi-bridge-report.json
+            work/a31-pair-assessment.json
+            work/system-audit.json
+            work/system-audit.txt
+            work/vendor-audit.json
+            work/vendor-audit.txt
+            work/property-context-audit.json
+            work/vintf-static-comparison.json
+            work/vintf-audit.log
+            work/vintf-audit.exit-code
             work/vendor-output.sha256
             work/vendor-original.sha256
           if-no-files-found: error
