@@ -62,6 +62,13 @@
         "Latest audited One UI 9.5 Android 17 system tree did not expose an exact kernel_sepolicy_version FCM; audit compiled at explicit fallback policy version 31."
       ],
       "impact": "The host compile result is PASS_ASSUMED_POLICY_VERSION, not exact FCM validation. Keep this distinction visible until the matching FCM or exact donor policy metadata is recovered."
+    },
+    {
+      "id": "oneui95_active_nlmsg_xperm_rule_usage_unverified",
+      "values": [
+        "The system CIL declares policycap netlink_xperm, but active allowx-family references to an nlmsg permissionx have not yet been proven in the full split-policy scan."
+      ],
+      "impact": "Do not classify the policycap alone as a confirmed A31 kernel blocker. Keep target compatibility unverified until active nlmsg xperm rule references are found or ruled out."
     }
   ],
   "patches": [
@@ -1935,11 +1942,11 @@
       "result": "The tested vendor-lumi fix changed the stale fstab line to deletion after verifying product was absent from the flashed partition layout. This is specific to that layout and is not a generic A31 instruction."
     },
     {
-      "id": "oneui17_a31_netlink_xperm_kernel_mismatch",
+      "id": "oneui17_a31_netlink_xperm_policycap_review",
       "symptom": "One UI 9.5 Android 17 split SELinux CIL declares the netlink_xperm policy capability; active nlmsg extended-permission rules must be confirmed separately.",
       "source": "GitHub Actions forensic audit run 47330792338; system/etc/selinux/plat_sepolicy.cil line 10; SN-Abdullah-Al-Noman/SM-A315F A315FXXS5DXB1 security/selinux/ss/services.c.",
-      "result": "CIL policycap observed at system/etc/selinux/plat_sepolicy.cil:10. A31 4.14.186 lacks netlink_xperm. The first scanner pass found no nlmsg permission token/rule, so an active target-kernel dependency is not yet proven; keep as review-required until the complete CIL token/rule scan confirms actual use.",
-      "automation": "audit-only. Do not delete the policycap or rewrite netlink rules automatically. Confirm active nlmsg xperm use, then evaluate a reviewed kernel feature backport or a policy rewrite preserving intended access controls."
+      "result": "CIL policycap observed at system/etc/selinux/plat_sepolicy.cil:10. The exact A31 4.14.186 kernel lacks netlink_xperm. The first scanner pass did not find active nlmsg permissionx rules; a full declaration-to-allowx reference scan is required before calling this a proven runtime incompatibility.",
+      "automation": "audit-only. Do not delete the policycap or rewrite netlink rules automatically. Confirm active nlmsg xperm use, then evaluate a reviewed kernel feature backport or policy rewrite preserving intended access controls."
     }
   ]
 }
