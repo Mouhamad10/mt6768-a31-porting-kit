@@ -68,10 +68,15 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
     system = pair.get("system") if isinstance(pair.get("system"), dict) else {}
     vendor = pair.get("vendor") if isinstance(pair.get("vendor"), dict) else {}
     variant_mismatch = pair.get("variant_mismatch") is True
+    target_identity_valid = (
+        target.get("model") == "SM-A315F"
+        and str(target.get("kernel", "")) == "4.14.186"
+    )
     pair_assessment_complete = (
         all(isinstance(pair.get(key), dict) and bool(pair.get(key))
             for key in ("target", "system", "vendor"))
         and isinstance(pair.get("variant_mismatch"), bool)
+        and target_identity_valid
     )
 
     blockers: list[str] = []
@@ -118,6 +123,7 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
         "audit_execution_passed": not execution_failed,
         "compatibility_gate_passed": compatibility_gate_passed,
         "pair_assessment_complete": pair_assessment_complete,
+        "target_identity_valid": target_identity_valid,
         "selinux": {
             "result": policy_result,
             "host_compile_passed": host_compile_passed,
