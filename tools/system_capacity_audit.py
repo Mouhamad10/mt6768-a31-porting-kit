@@ -174,8 +174,11 @@ def assess(
         "system_partition_resize_candidate_fits_stock_group": resize_fits_group,
         "system_partition_group_headroom_after_resize_bytes": remaining_group_headroom,
         "system_partition_resize_candidate_status": resize_status,
-        "flash_ready": verified and fits is True,
+        "capacity_gate_passed": verified and fits is True,
+        "flash_ready": False,
+        "flash_readiness_status": "NOT_ESTABLISHED_CAPACITY_AUDIT_ONLY",
         "limitations": [
+            "This tool verifies capacity only; it never marks an image flash-ready or bootable.",
             "A fit check against the current logical system partition does not prove bootability.",
             "Stock LP group headroom is only a resize candidate; live device LP metadata, active partition size, metadata slots and alignment must be checked before resizing.",
         ],
