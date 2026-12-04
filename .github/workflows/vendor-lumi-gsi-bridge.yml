@@ -144,10 +144,13 @@ jobs:
           sha256sum work/vendor.img > work/vendor-output.sha256
           sha256sum work/vendor-original.img > work/vendor-original.sha256
           if [ "$MUTATIONS" -eq 0 ]; then
-            cmp -s work/vendor-output.sha256 work/vendor-original.sha256
+            OUTPUT_HASH=$(awk '{print $1}' work/vendor-output.sha256)
+            SOURCE_HASH=$(awk '{print $1}' work/vendor-original.sha256)
+            test "$OUTPUT_HASH" = "$SOURCE_HASH"
           fi
 
       - name: Publish vendor image and forensic reports
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: a31-lumi-vendor-bridge-${{ inputs.label || 'oneui95-lumi-a31' }}
@@ -165,5 +168,7 @@ jobs:
             work/vintf-audit.exit-code
             work/vendor-output.sha256
             work/vendor-original.sha256
-          if-no-files-found: error
+            work/gsi-source.sha256
+            work/system-input.sha256
+          if-no-files-found: warn
           retention-days: 14
