@@ -184,9 +184,13 @@ def main():
     report["policy_files"]=[{"path":str(p),"sha256":digest(p),"size":p.stat().st_size} for p in files]
     cil_features=scan_cil_features(files)
     report["cil_features"]=cil_features
-    if cil_features["nlmsg_xperm"] and args.target_kernel_nlmsg_xperm=="unsupported":
+    requires_nlmsg_support = cil_features["nlmsg_xperm"] or cil_features["netlink_xperm_policycap"]
+    if requires_nlmsg_support and args.target_kernel_nlmsg_xperm=="unsupported":
         report["target_kernel_feature_compatible"]=False
-        report["unsupported_policy_features"].append("nlmsg_xperm")
+        if cil_features["nlmsg_xperm"]:
+            report["unsupported_policy_features"].append("nlmsg_xperm")
+        if cil_features["netlink_xperm_policycap"]:
+            report["unsupported_policy_features"].append("netlink_xperm_policycap")
     elif args.target_kernel_nlmsg_xperm=="supported":
         report["target_kernel_feature_compatible"]=True
     elif not cil_features["nlmsg_xperm"]:
