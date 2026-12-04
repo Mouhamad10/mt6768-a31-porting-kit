@@ -167,7 +167,9 @@ def main():
             try:
                 for no,line in enumerate(p.read_text(errors="replace").splitlines(),1):
                     if "wvkprov" in line.lower():
-                        wvkprov_evidence.append({"tree":label,"file":rel,"line":no,"text":line.strip()[:500]})
+                        pos=line.lower().find("wvkprov")
+                        snippet=line.strip()[max(0,pos-180):pos+420]
+                        wvkprov_evidence.append({"tree":label,"file":rel,"line":no,"text":snippet})
             except OSError: pass
 
     review=[]
