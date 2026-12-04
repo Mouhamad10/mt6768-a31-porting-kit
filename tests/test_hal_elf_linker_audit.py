@@ -124,6 +124,38 @@ class HalElfLinkerAuditTests(unittest.TestCase):
             self.assertEqual("default", rows[0]["interfaces"][0]["instances"][0])
             self.assertEqual([], errors)
 
+
+    def test_apex_payload_elf_provider_is_included(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); (root/"system/apex").mkdir(parents=True)
+            apex=root/"system/apex/com.android.test.apex"
+            import zipfile
+            with zipfile.ZipFile(apex,"w") as z:
+                z.writestr("apex_payload.img",b"fake-ext4-payload")
+            fake_tree=self.tree("/tmp/apex-mount",
+                [self.record("apex:com.android.test.apex","lib64/libapexdep.so","libapexdep.so",[])])
+            with mock.patch.object(mod.subprocess,"run",return_value=mod.subprocess.CompletedProcess([],0,"","")) as run:
+                with mock.patch.object(mod,"scan_tree",return_value=fake_tree):
+                    errors=[]
+                    rows=mod.scan_apex_payloads(root,errors)
+            self.assertEqual(1,len(rows))
+            self.assertEqual([],errors)
+            self.assertEqual(2,run.call_count)
+            system=self.tree(root,[self.record("system","bin/consumer","consumer",["libapexdep.so"])])
+            report=mod.build_report(system,None,[],rows)
+            edge=report["dependency_edges"][0]
+            self.assertEqual("provider_candidate_found",edge["status"])
+            self.assertEqual("apex:com.android.test.apex",edge["providers"][0]["partition"])
+            self.assertEqual(1,report["apex_payload_count"])
+
+    def test_apex_without_payload_is_reported_without_crash(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); (root/"system/apex").mkdir(parents=True)
+            (root/"system/apex/bad.apex").write_bytes(b"not-zip")
+            errors=[]
+            self.assertEqual([],mod.scan_apex_payloads(root,errors))
+            self.assertEqual(1,len(errors))
+
     def test_malformed_vintf_is_reported_not_crashed(self):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
