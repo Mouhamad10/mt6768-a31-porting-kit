@@ -179,6 +179,22 @@ def scan_tree(root, partition, errors):
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             errors.append({"partition": partition, "path": path.relative_to(root).as_posix(),
                            "error": str(exc)})
+    elf_by_path = {item["path"]: item for item in elf}
+    for path in files:
+        if not path.is_symlink():
+            continue
+        try:
+            resolved = path.resolve(strict=True)
+            if not resolved.is_file() or not resolved.is_relative_to(root):
+                continue
+            target_rel = resolved.relative_to(root).as_posix()
+            target = elf_by_path.get(target_rel)
+            if target is not None:
+                target.setdefault("symlink_aliases", []).append(path.relative_to(root).as_posix())
+        except (OSError, RuntimeError):
+            continue
+    for item in elf:
+        item["symlink_aliases"] = sorted(set(item.get("symlink_aliases", [])))
     return {
         "root": str(root), "elf": elf,
         "linker_configs": parse_linker_configs(root, partition, errors),
@@ -200,6 +216,8 @@ def build_report(system, vendor, errors):
     for item in all_records:
         providers[item["soname"]].append(item)
         providers[pathlib.Path(item["path"]).name].append(item)
+        for alias in item.get("symlink_aliases", []):
+            providers[pathlib.Path(alias).name].append(item)
 
     dependencies = []
     for requester in all_records:
