@@ -125,3 +125,8 @@ The A31 profile pins the destination prefix to `system_ext` using the AOSP place
 AOSP placement reference: `https://source.android.com/docs/core/architecture/partitions/shared-system-image`.
 
 The engine must prefer **inspect → prove applicability → generate a guarded plan → apply transactionally → verify → rollback on mismatch**. A patch name or a successful boot on another A31 variant is not sufficient evidence. Do not apply a donor offset to a different file build, do not remove services based only on their names, and do not alter vendor/boot/metadata partitions from a system-only workflow.
+
+
+## Forensic audit CI result semantics
+
+The A315F vendor/GSI audit workflow now separates **audit execution** from **device compatibility**. It publishes a structured forensic summary and fails the CI gate when split SELinux compilation does not produce a non-empty policy at a kernel-compatible version, or when the VINTF inventory is incomplete/contains XML parse errors. A successful compilation using the explicit fallback policy version is labelled `PASS_ASSUMED_VERSION`, never exact FCM validation. A vendor fingerprint/model mismatch is reported as a compatibility blocker even when the audit tools themselves ran successfully. The summary always keeps boot compatibility and flash readiness as `NOT_ASSESSED` unless independent runtime/device evidence changes those fields. Uploading the report is configured to run even when the gate fails, preserving diagnostics for investigation.
