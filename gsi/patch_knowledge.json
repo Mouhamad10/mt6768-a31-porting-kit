@@ -1936,10 +1936,10 @@
     },
     {
       "id": "oneui17_a31_netlink_xperm_kernel_mismatch",
-      "symptom": "One UI 9.5 Android 17 split SELinux CIL requests the netlink_xperm policy capability; the exact SM-A315F A315FXXS5DXB1 kernel source (4.14.186) does not implement netlink_xperm.",
+      "symptom": "One UI 9.5 Android 17 split SELinux CIL declares the netlink_xperm policy capability; active nlmsg extended-permission rules must be confirmed separately.",
       "source": "GitHub Actions forensic audit run 47330792338; system/etc/selinux/plat_sepolicy.cil line 10; SN-Abdullah-Al-Noman/SM-A315F A315FXXS5DXB1 security/selinux/ss/services.c.",
-      "result": "TARGET_KERNEL_FEATURE_INCOMPATIBLE. Host secilc 3.11-1 successfully compiled at explicit fallback policy version 31 (2,068,981-byte output), but the target kernel feature check correctly failed. Vendor pairing also reports an A315G fingerprint for the SM-A315F target.",
-      "automation": "audit-only. Do not delete policycap netlink_xperm or nlmsg xperm rules automatically. Resolution requires a reviewed kernel feature backport or a policy rewrite preserving intended netlink access controls, followed by target-kernel validation."
+      "result": "CIL policycap observed at system/etc/selinux/plat_sepolicy.cil:10. A31 4.14.186 lacks netlink_xperm. The first scanner pass found no nlmsg permission token/rule, so an active target-kernel dependency is not yet proven; keep as review-required until the complete CIL token/rule scan confirms actual use.",
+      "automation": "audit-only. Do not delete the policycap or rewrite netlink rules automatically. Confirm active nlmsg xperm use, then evaluate a reviewed kernel feature backport or a policy rewrite preserving intended access controls."
     }
   ]
 }
