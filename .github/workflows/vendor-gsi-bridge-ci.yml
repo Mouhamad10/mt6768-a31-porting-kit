@@ -17,6 +17,7 @@ on:
       - "tools/sepolicy_compile_audit.py"
       - "tests/test_sepolicy_compile_audit.py"
       - ".github/workflows/vendor-gsi-bridge-ci.yml"
+      - ".github/workflows/gsi-port.yml"
   pull_request:
     paths:
       - "tools/vendor_gsi_bridge.py"
@@ -31,6 +32,7 @@ on:
       - "tests/test_vintf_compare.py"
       - "tools/sepolicy_compile_audit.py"
       - "tests/test_sepolicy_compile_audit.py"
+      - ".github/workflows/gsi-port.yml"
 
 jobs:
   test:
