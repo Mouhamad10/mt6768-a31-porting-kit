@@ -199,15 +199,69 @@ def stage7():
     if rc_files or declarations:
         report["warnings"].append("Init/service configuration inventoried; service changes require matching init context, SELinux and dependency validation.")
 
+def _absolute_android_symlink_status(target):
+    """Resolve Android absolute paths against the extracted partition, not the host root."""
+    parts = pathlib.PurePosixPath(target).parts[1:]
+    if not parts:
+        return "unresolved_absolute"
+    first = parts[0]
+    external = {
+        "vendor", "odm", "vendor_dlkm", "odm_dlkm", "system_dlkm",
+        "apex", "data", "storage", "mnt", "dev", "proc", "sys",
+        "metadata", "linkerconfig",
+    }
+    if first == "system" and len(parts) > 1 and parts[1] in {
+        "vendor", "odm", "vendor_dlkm", "odm_dlkm", "system_dlkm",
+    }:
+        return "external_mount"
+    if first in external:
+        return "external_mount"
+    roots = {
+        "system": ROOT / "system",
+        "system_ext": ROOT / "system" / "system_ext",
+        "product": ROOT / "system" / "product",
+    }
+    if first not in roots:
+        return "unresolved_absolute"
+    candidate = roots[first].joinpath(*parts[1:])
+    if candidate.is_symlink():
+        nested = os.readlink(candidate)
+        if nested.startswith("/"):
+            return _absolute_android_symlink_status(nested)
+    return "resolved_internal" if candidate.exists() else "dangling_internal"
+
+
+def _symlink_target_status(link, target):
+    if target.startswith("/"):
+        return _absolute_android_symlink_status(target)
+    candidate = link.parent / target
+    if candidate.is_symlink():
+        nested = os.readlink(candidate)
+        if nested.startswith("/"):
+            return _absolute_android_symlink_status(nested)
+    try:
+        candidate.resolve(strict=False).relative_to(ROOT)
+    except (OSError, ValueError):
+        return "outside_tree"
+    return "resolved_relative" if candidate.exists() else "dangling_relative"
+
+
 def stage8():
-    """Audit filesystem links and writable/set-ID candidates without modifying them."""
-    dangling, writable, setid, symlinks = [], [], [], []
+    """Audit links using Android mount semantics, not the CI runner's filesystem root."""
+    dangling, external, unresolved, outside, writable, setid, symlinks = [], [], [], [], [], [], []
     for p in ROOT.rglob("*"):
         try:
             if p.is_symlink():
                 symlinks.append(str(p))
-                if not p.exists():
-                    dangling.append({"path": str(p), "target": os.readlink(p)})
+                target = os.readlink(p)
+                state = _symlink_target_status(p, target)
+                entry = {"path": str(p), "target": target, "classification": state}
+                if state.startswith("dangling_"):
+                    dangling.append(entry)
+                elif state == "external_mount":
+                    external.append(entry)
+                elif state in ("unresolved_absolute", "outside_tree"):
+                    unresolved.append(entry)
             elif p.is_dir():
                 mode = p.stat().st_mode
                 if mode & 0o002:
@@ -218,10 +272,18 @@ def stage8():
                     setid.append({"path": str(p), "mode": oct(mode & 0o7777)})
         except OSError:
             continue
-    status = "needs-review" if dangling or writable or setid else "audit"
-    record("8-filesystem-metadata", status, {"symlink_count": len(symlinks), "dangling_symlinks": dangling[:300], "world_writable_dirs": writable[:300], "setid_files": setid[:300]})
-    if dangling or writable or setid:
-        report["warnings"].append("Filesystem metadata anomalies/candidates detected; review permissions and link targets before repacking.")
+    status = "needs-review" if dangling or unresolved or writable or setid else "audit"
+    details = {
+        "symlink_count": len(symlinks),
+        "dangling_symlinks": dangling[:300],
+        "external_mount_symlinks": external[:300],
+        "unresolved_absolute_symlinks": unresolved[:300],
+        "world_writable_dirs": writable[:300],
+        "setid_files": setid[:300],
+    }
+    record("8-filesystem-metadata", status, details)
+    if dangling or unresolved or writable or setid:
+        report["warnings"].append("True internal dangling links, unresolved Android paths or unsafe permissions detected; external mount-point symlinks are not treated as missing files.")
 
 def stage9():
     """Inventory overlays and app package files."""
@@ -367,14 +429,38 @@ def stage19():
     record("19-init-triggers-imports","needs-review" if rc else "not-applicable",{"directives":rc[:500],"count":len(rc)})
 
 def stage20():
-    """Check XML well-formedness without modifying source files."""
-    files=[p for p in ROOT.rglob("*.xml") if p.is_file()]
-    valid,bad=[],[]
+    """Validate standard XML documents; separate Samsung multi-root data and empty placeholders."""
+    files = [p for p in ROOT.rglob("*.xml") if p.is_file()]
+    valid, bad, fragments, empty = [], [], [], []
     import xml.etree.ElementTree as ET
     for p in files[:2000]:
-        try: ET.parse(p); valid.append(str(p))
-        except (ET.ParseError,OSError) as exc: bad.append({"file":str(p),"error":str(exc)[:300]})
-    record("20-xml-wellformedness","needs-review" if bad else ("audit" if files else "not-applicable"),{"checked":len(valid)+len(bad),"total_xml_files":len(files),"skipped_count":max(0,len(files)-2000),"valid_count":len(valid),"invalid":bad[:300],"invalid_count":len(bad)})
+        try:
+            if p.stat().st_size == 0:
+                empty.append(str(p))
+                continue
+            ET.parse(p)
+            valid.append(str(p))
+        except ET.ParseError as exc:
+            entry = {"file": str(p), "error": str(exc)[:300]}
+            if "junk after document element" in str(exc):
+                fragments.append(entry)
+            else:
+                bad.append(entry)
+        except OSError as exc:
+            bad.append({"file": str(p), "error": str(exc)[:300]})
+    details = {
+        "checked": len(valid) + len(bad) + len(fragments) + len(empty),
+        "total_xml_files": len(files),
+        "skipped_count": max(0, len(files) - 2000),
+        "valid_count": len(valid),
+        "invalid": bad[:300],
+        "invalid_count": len(bad),
+        "multi_root_or_fragment_candidates": fragments[:300],
+        "multi_root_or_fragment_count": len(fragments),
+        "empty_placeholders": empty[:300],
+        "empty_placeholder_count": len(empty),
+    }
+    record("20-xml-wellformedness", "needs-review" if bad else ("audit" if files else "not-applicable"), details)
 
 
 def main():
