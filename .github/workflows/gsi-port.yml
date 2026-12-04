@@ -457,23 +457,23 @@ jobs:
           VENDOR_RAW_SHA256="5b04a1d931a461ed946fa07e6f7aef771f127253b629ce499dfe92883b267ef0"
           mkdir -p vendor-root
           if ! curl -fL --retry 4 --retry-all-errors --connect-timeout 30 --max-time 900 --max-filesize 500000000 "$VENDOR_URL" -o vendor_a31_lumi.img.gz; then
-            echo '{"status":"DOWNLOAD_FAILED","model":"SM-A315F","source":"A31 Lumi vendor release"}' > vendor-reference.json
+            echo '{"status":"DOWNLOAD_FAILED","model":"SM-A315G","source":"A31 Lumi vendor release"}' > vendor-reference.json
             exit 0
           fi
           if ! echo "$VENDOR_GZ_SHA256  vendor_a31_lumi.img.gz" | sha256sum -c -; then
-            echo '{"status":"COMPRESSED_SHA256_MISMATCH","model":"SM-A315F"}' > vendor-reference.json
+            echo '{"status":"COMPRESSED_SHA256_MISMATCH","model":"SM-A315G"}' > vendor-reference.json
             exit 0
           fi
           if ! gzip -dc vendor_a31_lumi.img.gz > vendor_a31_lumi.img; then
-            echo '{"status":"DECOMPRESSION_FAILED","model":"SM-A315F"}' > vendor-reference.json
+            echo '{"status":"DECOMPRESSION_FAILED","model":"SM-A315G"}' > vendor-reference.json
             exit 0
           fi
           if ! echo "$VENDOR_RAW_SHA256  vendor_a31_lumi.img" | sha256sum -c -; then
-            echo '{"status":"RAW_SHA256_MISMATCH","model":"SM-A315F"}' > vendor-reference.json
+            echo '{"status":"RAW_SHA256_MISMATCH","model":"SM-A315G"}' > vendor-reference.json
             exit 0
           fi
           if ! sudo mount -o loop,ro,noload vendor_a31_lumi.img vendor-root; then
-            echo '{"status":"READ_ONLY_MOUNT_FAILED","model":"SM-A315F"}' > vendor-reference.json
+            echo '{"status":"READ_ONLY_MOUNT_FAILED","model":"SM-A315G"}' > vendor-reference.json
             exit 0
           fi
           python3 - <<'PY'
@@ -501,7 +501,7 @@ jobs:
           sudo python3 ../kit/gsi/property_contexts_audit.py sysroot --output property-context-audit.json
           sudo python3 ../kit/tools/system_tree_audit.py sysroot --report system-tree-audit.json --props-report system-tree-audit.txt
           # Stage 5: system-side ELF dependencies, linker namespace evidence, HAL declarations and init services.
-          # No A31 vendor tree is bundled with this GSI intake, so vendor-only dependency resolution stays explicitly unassessed.
+          # Mounted vendor is an SM-A315G comparison donor only, not the SM-A315F target vendor; findings are comparative and cannot certify target-device compatibility.
           if mountpoint -q vendor-root; then
             sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --vendor-tree vendor-root --vendor-identity "SM-A315G/A315GXXU5DXJ1" --vendor-role comparison-only --scan-apex-payloads --output hal-elf-linker-audit.json
           else
