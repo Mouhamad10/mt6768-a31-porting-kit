@@ -567,3 +567,31 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 - It reports path/content/type conflicts, mode/ownership/timestamp/xattr differences, internal and external hardlinks, symlink relocation, file_contexts candidates, VINTF XML syntax and duplicate HAL instances across versions.
 - It recognizes the AOSP compatibility symlink `/system/system_ext -> /system_ext` as a manual-replacement review item; it never follows that link or changes either tree.
 - The audit is strictly read-only. SELinux relabeling, VINTF reconciliation, ELF/linker/init validation and physical A31 boot testing remain mandatory before any merge/apply stage.
+
+
+## A31 Lumi vendor ↔ GSI bridge (separate, opt-in workflow)
+
+The vendor is now handled by a **separate GitHub Actions workflow**, not by silently changing the
+system-only EROFS pipeline:
+
+- Workflow: `.github/workflows/vendor-lumi-gsi-bridge.yml`
+- Tool: `tools/vendor_gsi_bridge.py`
+- Tests: `tests/test_vendor_gsi_bridge.py`
+
+The workflow downloads the `vendor-lumi-ext4-v1` release asset
+(`vendor_a31_lumi.img.gz`), verifies its pinned SHA-256, downloads the selected RAW GSI
+(default: the One UI 9.5 EXT4 source), extracts both filesystems on the GitHub runner, and
+cross-audits vendor properties, fstab mount declarations, VINTF C2 `default0` entries and
+SELinux CIL inventory.
+
+**Automatic vendor mutation is deliberately narrow:** it may copy
+`/vendor/etc/media_profiles_V1_0.xml` to `/vendor/etc/media_profiles_vendor.xml` only when
+the GSI explicitly references the latter path, the destination is absent, and the donor XML
+parses successfully. Existing files are never overwritten. The workflow publishes a separate
+EXT4 vendor image plus SHA-256 and a forensic report; it does not flash anything or alter the
+phone.
+
+Fstab, VINTF, SELinux, HAL, ELF, DEX, BPF, APEX, package and metadata changes are reported for
+evidence-based review, not blindly applied. Historical ColorOS17 offsets and SM-A315G results
+are not assumed to match the SM-A315F vendor or One UI 9.5 binaries. The system image continues
+through the existing system-only EROFS workflow independently.
