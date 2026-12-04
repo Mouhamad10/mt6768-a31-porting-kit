@@ -76,7 +76,8 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
     elif sepolicy.get("target_kernel_feature_compatible") is None:
         blockers.append("Target SELinux feature compatibility is unverified: netlink_xperm/nlmsg is declared, but active nlmsg allowx references were not proven.")
     cil_features = sepolicy.get("cil_features", {})
-    if ((cil_features.get("netlink_xperm_policycap") or cil_features.get("nlmsg_xperm"))
+    if ((cil_features.get("netlink_xperm_policycap") or cil_features.get("nlmsg_xperm")
+            or cil_features.get("nlmsg_token_count", 0) > 0)
             and cil_features.get("active_nlmsg_xperm_rule_count", 0) == 0):
         warnings.append("The CIL declares netlink_xperm/nlmsg policy features, but no active allowx-family rule was detected; target-kernel dependency remains unproven.")
     if not host_compile_passed:
