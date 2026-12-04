@@ -31,6 +31,9 @@ class PairAssessmentTests(unittest.TestCase):
         self.assertTrue(report["variant_mismatch"])
         self.assertEqual(report["system_sdk_vs_vendor_vndk"]["gap"],6)
         self.assertTrue(report["selinux"]["mapping_present"])
+        self.assertFalse(report["apex"]["vendor_vndk_apex_present"])
+        vndk_review=next(x for x in report["review_candidates"] if x["id"]=="system_sdk_vs_vendor_vndk_gap")
+        self.assertEqual(vndk_review["severity"],"high")
         ids={x["id"] for x in report["review_candidates"]}
         self.assertIn("vendor_variant_mismatch",ids)
         self.assertIn("android17_kernel_compatibility",ids)
