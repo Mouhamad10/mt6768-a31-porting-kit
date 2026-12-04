@@ -111,7 +111,7 @@ class EngineTests(unittest.TestCase):
             stage={x["stage"]:x for x in data["stages"]}["6-property-consistency"]
             self.assertEqual("needs-review",stage["status"])
             self.assertIn("ro.build.version.release",stage["details"]["missing_properties"])
-            self.assertTrue(any("absent from all build.prop" in w for w in data["warnings"]))
+            self.assertTrue(any("Required global System properties are absent" in w for w in data["warnings"]))
 
     def test_second_five_stage_inventory(self):
         with tempfile.TemporaryDirectory() as td:
@@ -171,7 +171,7 @@ class EngineTests(unittest.TestCase):
             data=self.run_engine(root,td)
             self.assertEqual("SM-A315F",data["target_profile"]["model"])
             self.assertEqual("MT6768",data["target_profile"]["soc"])
-            self.assertFalse(data["target_profile"]["capacity_verified"])
+            self.assertTrue(data["target_profile"]["capacity_verified"])\n            self.assertEqual(4282175488, data["target_profile"]["system_partition_limit_bytes"])
 
     def test_stage16_accepts_a31_merged_system_ext_layout(self):
         with tempfile.TemporaryDirectory() as td:
