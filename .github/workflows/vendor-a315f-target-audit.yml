@@ -33,6 +33,10 @@ on:
         description: "Artifact label"
         required: true
         default: "oneui95-a315f-fus-xmlfix"
+      system_partition_limit_bytes:
+        description: "Optional exact target logical System size in bytes after device-specific repartition; overrides stock FUS System size only"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -125,6 +129,8 @@ jobs:
           run-id: ${{ inputs.system_image_run_id || '47398086048' }}
           github-token: ${{ github.token }}
       - name: Verify system image and audit exact LP capacity
+        env:
+          SYSTEM_PARTITION_LIMIT_BYTES: ${{ inputs.system_partition_limit_bytes || '' }}
         run: |
           set -euo pipefail
           mkdir -p work/system-root
@@ -133,10 +139,18 @@ jobs:
           sha256sum work/system.img | tee work/system-image.sha256
           echo "${{ inputs.system_image_run_id || '47398086048' }}" > work/system-image-run-id.txt
           test -s work/system-build-report/erofs-rebuild-report.json
+          CAPACITY_ARGS=()
+          if [ -n "${SYSTEM_PARTITION_LIMIT_BYTES:-}" ]; then
+            [[ "$SYSTEM_PARTITION_LIMIT_BYTES" =~ ^[0-9]+$ ]] && [ "$SYSTEM_PARTITION_LIMIT_BYTES" -gt 0 ] || {
+              echo "::error::system_partition_limit_bytes must be a positive integer"; exit 1;
+            }
+            CAPACITY_ARGS+=(--system-partition-limit-bytes "$SYSTEM_PARTITION_LIMIT_BYTES")
+          fi
           python3 tools/system_capacity_audit.py \
             --image work/system.img --target-profile gsi/target_profiles.json \
             --model SM-A315F \
             --lp-report work/vendor-artifact/vendor/super-extraction-report.json \
+            "${CAPACITY_ARGS[@]}" \
             --output work/system-capacity-audit.json
           sudo fsck.erofs --extract=work/system-root work/system.img
           test -d work/system-root/system/etc/selinux
