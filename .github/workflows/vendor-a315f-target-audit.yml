@@ -110,6 +110,9 @@ jobs:
           test -s work/system-build-report/erofs-rebuild-report.json
           sudo fsck.erofs --extract=work/system-root work/system.img
           test -d work/system-root/system/etc/selinux
+          # EROFS extraction preserves root ownership; make the read-only audit trees
+          # readable by the unprivileged bridge scanner before it parses build.prop.
+          sudo chown -R "$USER":"$USER" work/system-root work/vendor/vendor-a315f-root
 
       - name: Run A31 pair, ELF, property-context and VINTF audits
         run: |
@@ -155,12 +158,13 @@ jobs:
           echo "The final EROFS system image and vendor source were audited read-only; neither image was modified."
 
       - name: Summarize and enforce forensic audit result
-        if: always() && hashFiles('work/sepolicy-compile-audit.json') != '' && hashFiles('work/a31-pair-assessment.json') != '' && hashFiles('work/vintf-static-comparison.json') != ''
+        if: always() && hashFiles('work/sepolicy-compile-audit.json') != '' && hashFiles('work/a31-pair-assessment.json') != '' && hashFiles('work/vintf-static-comparison.json') != '' && hashFiles('work/vendor-gsi-bridge-report.json') != ''
         run: |
           python3 tools/forensic_audit_gate.py \
             --sepolicy work/sepolicy-compile-audit.json \
             --pair work/a31-pair-assessment.json \
             --vintf work/vintf-static-comparison.json \
+            --bridge work/vendor-gsi-bridge-report.json \
             --output work/forensic-audit-summary.json
 
       - name: Publish exact source image and forensic reports
