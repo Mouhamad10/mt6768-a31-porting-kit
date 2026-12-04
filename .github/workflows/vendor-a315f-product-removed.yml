@@ -44,7 +44,6 @@ jobs:
           cp work/source/vendor/vendor.img work/output/vendor.img
           sudo bash tools/patch_vendor_fstab.sh work/output/vendor.img product --mode delete
           test -s work/output/vendor-patched.img
-          sudo debugfs -R 'cat etc/fstab.mt6768' work/output/vendor-patched.img > work/output/fstab.mt6768
           test -s work/output/fstab.mt6768
           if grep -nE '^[[:space:]]*product[[:space:]]+/product[[:space:]]' work/output/fstab.mt6768; then
             echo "::error::A /product mount remains in Vendor fstab"
