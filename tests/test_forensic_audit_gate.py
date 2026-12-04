@@ -83,16 +83,16 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertTrue(any("Host secilc compilation" in x for x in report["blockers"]))
 
     def test_vintf_grouped_empty_parse_errors_are_zero(self):
-        sepolicy, pair, vintf = fixtures()
+        sepolicy, pair, vintf, bridge = fixtures()
         vintf["parse_errors"] = {"target": [], "donor": []}
-        report = gate.assess(sepolicy, pair, vintf)
+        report = gate.assess(sepolicy, pair, vintf, bridge)
         self.assertTrue(report["ci_gate_passed"])
         self.assertEqual(report["vintf"]["parse_error_count"], 0)
 
     def test_vintf_grouped_parse_errors_fail_gate(self):
-        sepolicy, pair, vintf = fixtures()
+        sepolicy, pair, vintf, bridge = fixtures()
         vintf["parse_errors"] = {"target": [{"file": "bad.xml"}], "donor": []}
-        report = gate.assess(sepolicy, pair, vintf)
+        report = gate.assess(sepolicy, pair, vintf, bridge)
         self.assertFalse(report["ci_gate_passed"])
         self.assertEqual(report["vintf"]["parse_error_count"], 1)
 
@@ -103,16 +103,16 @@ class ForensicAuditGateTests(unittest.TestCase):
             "netlink_xperm_policycap": True, "nlmsg_xperm": False,
             "active_nlmsg_xperm_rule_count": 0,
         }
-        report = gate.assess(sepolicy, pair, vintf)
+        report = gate.assess(sepolicy, pair, vintf, bridge)
         self.assertFalse(report["ci_gate_passed"])
         self.assertTrue(report["selinux"]["host_compile_passed"])
         self.assertEqual(report["selinux"]["result"], "HOST_COMPILE_PASS_TARGET_FEATURE_UNVERIFIED")
         self.assertTrue(any("active nlmsg allowx references were not proven" in x for x in report["blockers"]))
 
     def test_missing_pair_assessment_fails_closed(self):
-        sepolicy, pair, vintf = fixtures()
+        sepolicy, pair, vintf, bridge = fixtures()
         pair.pop("vendor")
-        report = gate.assess(sepolicy, pair, vintf)
+        report = gate.assess(sepolicy, pair, vintf, bridge)
         self.assertFalse(report["audit_execution_passed"])
         self.assertFalse(report["ci_gate_passed"])
         self.assertFalse(report["pair_assessment_complete"])
@@ -127,9 +127,9 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertEqual(report["pair"]["flash_readiness"], "NOT_ASSESSED")
 
     def test_wrong_target_model_or_kernel_fails_pair_identity_gate(self):
-        sepolicy, pair, vintf = fixtures()
+        sepolicy, pair, vintf, bridge = fixtures()
         pair["target"]["model"] = "SM-A315G"
-        report = gate.assess(sepolicy, pair, vintf)
+        report = gate.assess(sepolicy, pair, vintf, bridge)
         self.assertFalse(report["pair_assessment_complete"])
         self.assertFalse(report["ci_gate_passed"])
         self.assertFalse(report["target_identity_valid"])
