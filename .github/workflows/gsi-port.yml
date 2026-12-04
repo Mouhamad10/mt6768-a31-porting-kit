@@ -394,17 +394,48 @@ jobs:
             sudo mount -o loop,rw system.raw sysroot || { echo "::error::RW mount failed"; exit 1; }
             echo "SRC=mount" > src.txt
           elif [ "$FS" = "erofs" ]; then
-            sudo mount -t erofs -o loop,ro system.raw sysroot || { echo "::error::EROFS mount failed"; exit 1; }
-            # Snapshot the original EROFS tree before copying; compare all content,
-            # ownership, modes, timestamps, hardlinks and xattrs after extraction.
-            sudo python3 ../kit/tools/tree_metadata.py snapshot sysroot erofs-source-metadata.json
+            # Do not rely on the runner's in-kernel EROFS driver for extraction:
+            # it can reject otherwise parseable images with EFSCORRUPTED/EUCLEAN.
+            # fsck.erofs --extract scans every inode and compressed data block while
+            # extracting in userspace; a non-zero result is a hard stop (no partial port).
             mkdir -p extracted
-            sudo cp -a sysroot/. extracted/
-            sudo python3 ../kit/tools/tree_metadata.py copy-root sysroot extracted
-            sudo python3 ../kit/tools/tree_metadata.py compare erofs-source-metadata.json extracted --report erofs-extraction-check.json
-            sudo umount sysroot
-            sudo rm -rf sysroot
+            if ! sudo fsck.erofs --extract=extracted --xattrs system.raw >erofs-source-extract.log 2>&1; then
+              cat erofs-source-extract.log
+              python3 - <<'PY'
+          import hashlib,json,pathlib
+          p=pathlib.Path("system.raw");h=hashlib.sha256()
+          with p.open("rb") as stream:
+              for chunk in iter(lambda:stream.read(1024*1024),b""):h.update(chunk)
+          pathlib.Path("erofs-source-extract-report.json").write_text(json.dumps({
+              "schema":"a31-erofs-source-extract-v1","status":"FAILED",
+              "source_sha256":h.hexdigest(),
+              "method":"fsck.erofs --extract=DIR --xattrs",
+              "log":"erofs-source-extract.log",
+              "porting_status":"blocked_source_integrity_or_extraction_failure"
+          },indent=2)+"\\n")
+          PY
+              echo "::error::EROFS userspace integrity scan/extraction failed; refusing to patch a partial tree."
+              exit 1
+            fi
+            test -d extracted/system || test -d extracted/vendor || test -d extracted/product || test -d extracted/apex || {
+              echo "::error::EROFS extraction produced no recognizable Android partition tree"; exit 1;
+            }
+            sudo python3 ../kit/tools/tree_metadata.py snapshot extracted erofs-source-metadata.json
             mv extracted sysroot
+            python3 - <<'PY'
+          import hashlib,json,pathlib
+          p=pathlib.Path("system.raw");h=hashlib.sha256()
+          with p.open("rb") as stream:
+              for chunk in iter(lambda:stream.read(1024*1024),b""):h.update(chunk)
+          pathlib.Path("erofs-source-extract-report.json").write_text(json.dumps({
+              "schema":"a31-erofs-source-extract-v1","status":"PASS",
+              "source_sha256":h.hexdigest(),
+              "method":"fsck.erofs --extract=DIR --xattrs",
+              "integrity_scope":"full inode and compressed-data scan performed by fsck.erofs",
+              "metadata_snapshot":"erofs-source-metadata.json",
+              "kernel_mount_used":False
+          },indent=2)+"\\n")
+          PY
             echo "SRC=tree" > src.txt
           else
             echo "::error::Unsupported filesystem; refusing unchanged-image masquerade"
@@ -572,10 +603,33 @@ jobs:
           # Mounted vendor is an SM-A315G comparison donor only, not the SM-A315F target vendor; findings are comparative and cannot certify target-device compatibility.
           if mountpoint -q vendor-root; then
             sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --vendor-tree vendor-root --vendor-identity "SM-A315G/A315GXXU5DXJ1" --vendor-role comparison-only --scan-apex-payloads --output hal-elf-linker-audit.json
+            # Cross-partition vendor audits are deliberately read-only. The mounted
+            # Lumi image is SM-A315G comparison evidence, never an SM-A315F patch base.
+            sudo python3 ../kit/tools/vendor_gsi_bridge.py --vendor-root vendor-root --system-root sysroot --report vendor-gsi-bridge-audit.json
+            sudo python3 ../kit/tools/hal_vendor_analyzer.py vendor-root --report vendor-hal-audit.json
+            set +e
+            sudo python3 ../kit/tools/vintf_compare.py sysroot vendor-root --output vendor-vintf-comparison.json
+            VINTF_AUDIT_RC=$?
+            set -e
+            echo "VINTF comparison exit: $VINTF_AUDIT_RC (2 means incomplete XML inventory; inspect report)"
+            python3 - <<'PY'
+          import json,pathlib
+          pathlib.Path("vendor-target-readiness.json").write_text(json.dumps({
+              "schema":"a31-vendor-target-readiness-v1",
+              "target":"SM-A315F / A315FXXS5DXB1",
+              "comparison_vendor":"SM-A315G / A315GXXU5DXJ1",
+              "comparison_vendor_role":"comparison_only",
+              "vendor_mutations_applied":0,
+              "status":"BLOCKED_EXACT_SM-A315F_VENDOR_REQUIRED",
+              "reason":"A315G donor evidence cannot authorize edits or certify a flashable A315F vendor image.",
+              "required_input":"Exact SM-A315F A315FXXS5DXB1 vendor.img (plus odm/vendor_dlkm/odm_dlkm when present) with source hashes."
+          },indent=2)+"\\n")
+          PY
           else
             sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --scan-apex-payloads --output hal-elf-linker-audit.json
+            echo '{"schema":"a31-vendor-target-readiness-v1","status":"INCOMPLETE_NO_VENDOR_TREE","vendor_mutations_applied":0}' > vendor-target-readiness.json
           fi
-          sudo chown "$USER":"$USER" property-context-audit.json system-tree-audit.json system-tree-audit.txt hal-elf-linker-audit.json
+          sudo chown "$USER":"$USER" property-context-audit.json system-tree-audit.json system-tree-audit.txt hal-elf-linker-audit.json vendor-gsi-bridge-audit.json vendor-hal-audit.json vendor-vintf-comparison.json vendor-target-readiness.json 2>/dev/null || true
           python3 - <<'PY'
           import json, pathlib
           p=pathlib.Path("property-context-audit.json")
@@ -744,7 +798,13 @@ jobs:
             work/bpfloader-boot-patch.json
             work/boot-patch-backups/**
             work/erofs-source-metadata.json
+            work/erofs-source-extract.log
+            work/erofs-source-extract-report.json
             work/erofs-extraction-check.json
+            work/vendor-gsi-bridge-audit.json
+            work/vendor-hal-audit.json
+            work/vendor-vintf-comparison.json
+            work/vendor-target-readiness.json
             work/erofs-rebuild-report.json
             work/source-metadata.json
             work/output-metadata-check.json
