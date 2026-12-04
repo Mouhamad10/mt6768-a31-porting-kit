@@ -34,7 +34,9 @@ def capacity_fixture(status="PASS_FIT", image_size=1000, limit=1200, verified=Tr
         "system_partition_limit_bytes": limit,
         "fits_current_system_partition": fits if verified else None,
         "oversize_bytes": max(0, image_size - limit) if verified else None,
-        "flash_ready": fits,
+        "capacity_gate_passed": fits,
+        "flash_ready": False,
+        "flash_readiness_status": "NOT_ESTABLISHED_CAPACITY_AUDIT_ONLY",
         "system_partition_resize_status": "not_verified",
         "system_partition_group": "main",
         "system_partition_group_maximum_size_bytes": 6790578176,
@@ -186,6 +188,17 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertFalse(report["ci_gate_passed"])
         self.assertTrue(report["system_capacity"]["resize_candidate_fits_stock_group"])
         self.assertTrue(any("not flash permission" in x for x in report["warnings"]))
+
+    def test_capacity_fit_does_not_mark_forensic_image_flash_ready(self):
+        sepolicy, pair, vintf, bridge, _ = fixtures()
+        capacity = capacity_fixture(status="PASS_FIT", image_size=1000, limit=1200)
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
+        self.assertTrue(report["system_capacity"]["capacity_gate_passed"])
+        self.assertFalse(report["system_capacity"]["flash_ready"])
+        self.assertEqual(
+            "NOT_ESTABLISHED_CAPACITY_AUDIT_ONLY",
+            report["system_capacity"]["flash_readiness_status"],
+        )
 
     def test_unverified_system_capacity_blocks_flash_gate(self):
         sepolicy, pair, vintf, bridge, _ = fixtures()
