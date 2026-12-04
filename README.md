@@ -1010,6 +1010,28 @@ AOSP match-rule corrections applied after checking the current official VINTF sp
 - The result remains HAL-only static coverage. Kernel, SEPolicy, VNDK, System SDK matrix, AVB and runtime service registration are explicitly listed as unassessed; a HAL match is not a full `checkvintf` pass.
 
 
+### Resized-device capacity override, BPF and RAM-console scope — 2026-12-04
+
+The stock Samsung FUS LP report is retained as an immutable **firmware reference**, not treated as the current layout of a phone that has already had its partitions resized or repartitioned. The forensic workflow now accepts an optional system_partition_limit_bytes input. When supplied, that exact positive byte value overrides only the current logical System partition limit used for the image-fit calculation. The report records capacity_evidence_level=operator_supplied_not_independently_verified, preserves the original FUS limit separately, and deliberately disables resize-candidate math because the FUS group allocation cannot be assumed to describe a modified phone. This override never sets flash_ready; use the actual device lpdump, active /dev/block/mapper/system* size and LP group metadata before resizing or flashing.
+
+Important distinction: the size of the whole super block device (about 6.7 GB in the audited FUS reference) is not the same as the current system logical-partition size. Removing the product logical partition can release space to the LP group, but the available amount depends on the phone's actual metadata slot, group maximum, allocated partitions, alignment and any reserved space. Shrinking/rebuilding Vendor is a separate operation; changing the Vendor filesystem format or merely compressing an image does not automatically return LP extents to System. This System-only workflow does not silently alter Vendor or LP metadata.
+
+#### BPF / netfilter: System payload versus kernel implementation
+
+Android can store precompiled eBPF objects under /system/etc/bpf/, and its userspace loader/library can live in System or an APEX. Those are legitimate System-side components. They are not substitutes for the kernel VM, verifier, helpers, maps, cgroup hooks, netfilter match implementation or kernel configuration. A System-only port can only use BPF features that the running target kernel already implements; changing the loader or object may make a compatible subset work, but cannot add a missing kernel helper or verifier feature.
+
+The exact public SM-A315F 4.14.186 a31_defconfig at SN-Abdullah-Al-Noman/SM-A315F:A315FXXS5DXB1 enables the Android traffic-monitor baseline flags: CONFIG_CGROUP_BPF=y, CONFIG_BPF=y, CONFIG_BPF_SYSCALL=y, CONFIG_NETFILTER_XT_MATCH_BPF=y, and CONFIG_INET_UDP_DIAG=y; it also enables CONFIG_BPF_JIT_ALWAYS_ON=y. This is positive config evidence, not proof that every SDK 37 BPF object can load. The One UI System audit found 37 BPF ELF objects, some with BTF/BTF.ext sections, but did not run them through the A31 verifier. Android's current Connectivity netbpfload source enforces a 5.4 kernel minimum for 25Q2-era builds; the A31 4.14.186 baseline is below that gate. Therefore do not copy newer BPF kernel code into System, delete objects wholesale, or weaken loader checks. Next work is per-object instruction/helper/map/relocation analysis and runtime verifier evidence; a kernel backport is a separate kernel-source change if a required feature is genuinely missing.
+
+References: AOSP eBPF loader and System object layout; AOSP traffic-monitor kernel config requirements; AOSP Connectivity netbpfload kernel-version checks.
+
+#### RAM console files are kernel-side, not System-side
+
+The repository's RAM-console records are kernel patches, not Android ramdisk or System payload patches. In particular, patches 0020–0023 add/enable the MediaTek RAM console, replace the old mboot-params path for Samsung LK reboot-reason data, and connect watchdog/pwrap behavior; patches 0026 and 0028–0029 add AEE/ram-console compatibility and early sec_log console capture. They change kernel drivers, Kconfig, reserved-memory/logging paths and kernel initcall timing. They cannot be implemented by editing system.img; do not transplant these patches into GSI files. They are useful when analyzing boot evidence, but require the matching kernel tree, DT/reserved-memory layout and bootloader handoff.
+
+#### Current System repair boundary
+
+Already applied and hash-verified in the rebuilt System tree: the two malformed Samsung default-permissions XML repairs and the duplicate WVKPROV property-context prefix repair. Still evidence-only: the vendor_dsms group mapping, the Mosey VINTF requirement, Codec2 default0, BPF object compatibility, VNDK payload/linker namespace resolution and runtime HAL registration. No numeric group ID, HAL declaration, permissive SELinux rule, or binary edit may be invented to make a static gate green.
+
 ### Rebuilt System image with exact SM-A315F Vendor — Run 47398086048
 
 - Build workflow: [A31 GSI Port Engine run 47398086048](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47398086048) — completed successfully.
