@@ -980,3 +980,18 @@ The script defaults to dry-run, requires explicit `--apply` and a backup directo
 The GSI build workflow now uses the authentic Samsung FUS SM-A315F Vendor artifact rather than the older A315G-fingerprint Lumi donor for cross-tree property-context checks. The default FUS artifact run ID is `47381622264`; because GitHub Actions artifacts expire, the manual `vendor_fus_run_id` input must be refreshed when a new verified FUS extraction is produced. The exact provenance, firmware tuple, Vendor SHA-256 and LP metadata are verified before the Vendor tree is used.
 
 The new image build is currently running; do not treat the XML fixes as present in a rebuilt image until that run's repair report, filesystem verification and output SHA-256 are reviewed.
+
+
+### VINTF matrix-aware compatibility gate — 2026-12-04
+
+The earlier 69-entry donor-only count came from a raw XML inventory that mixed framework compatibility-matrix requirements with manifest declarations. It is **not** a compatibility verdict and must not be interpreted as 69 missing or extra HALs.
+
+`tools/vintf_compare.py` now preserves manifest vs compatibility-matrix roots, optionality, exact/regex instances, HIDL/AIDL version constraints, framework/device matrix type, and matrix FCM level. It checks:
+- System framework-matrix requirements against the exact A315F Vendor device manifest.
+- Vendor device-matrix requirements against the System framework manifest when a device matrix exists.
+- Required vs optional missing HALs, version-range mismatches, transport mismatches and unclassifiable syntax.
+- Vendor manifest `target-level` against the System framework matrix `level`; if the level is absent/ambiguous or no matching matrix exists, the result remains UNVERIFIED rather than comparing every FCM level indiscriminately.
+
+The forensic gate now fails closed on VINTF matrix FAIL, INCOMPLETE or UNVERIFIED states. `PASS_WITH_PARTIAL_COVERAGE` is accepted only when required matrix HALs match, with an explicit warning for optional omissions or absent device-matrix coverage. This remains a static approximation, not a substitute for Android `checkvintf` or runtime service registration.
+
+The default-permissions repair is now a preflighted all-or-nothing transaction: both candidate files and all postconditions are checked before either is changed; hash mismatch, invalid XML, symlink or backup collision prevents all writes. Backups are created before mutation, and rollback is attempted for any failed write.
