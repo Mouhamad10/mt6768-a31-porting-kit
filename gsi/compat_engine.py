@@ -500,7 +500,13 @@ def stage20():
             valid.append(str(p))
         except ET.ParseError as exc:
             entry = {"file": str(p), "error": str(exc)[:300]}
-            if "junk after document element" in str(exc):
+            samsung_data_family = (
+                p.name == "ADP.xml"
+                or p.name.startswith("ASKS")
+                or p.name.startswith("RPAB")
+                or p.name == "protection_list.xml"
+            )
+            if "junk after document element" in str(exc) and samsung_data_family:
                 fragments.append(entry)
             else:
                 bad.append(entry)
