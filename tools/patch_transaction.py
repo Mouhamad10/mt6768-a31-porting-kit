@@ -176,13 +176,16 @@ def execute(plan_path: Path, source_root: Path, target_root: Path,
             elif item["action"] == "delete":
                 target.unlink()
             after_hash = sha256(target) if target.exists() else None
+            entry = {"action": item["action"], "target": str(target),
+                     "backup": str(backup) if backup else None,
+                     "before_sha256": item["before_sha256"],
+                     "after_sha256": after_hash}
+            # Record the mutation before checking its postcondition so a failed
+            # postcondition also rolls back the just-modified target.
+            completed.append(entry)
             expected = item.get("after_sha256") or item.get("source_sha256")
             if item["action"] != "delete" and after_hash != expected:
                 raise ValueError(f"postcondition failed for {target}")
-            completed.append({"action": item["action"], "target": str(target),
-                              "backup": str(backup) if backup else None,
-                              "before_sha256": item["before_sha256"],
-                              "after_sha256": after_hash})
         report["operations"] = [{**entry, "status": "applied"} for entry in completed]
         report["status"] = "applied"
         report["rollback"] = "available"
