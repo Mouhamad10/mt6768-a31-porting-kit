@@ -24,7 +24,7 @@ REPAIRS = {
     },
     "system/etc/default-permissions/default-permissions-com.samsung.petservice.xml": {
         "sha256": "6cc1956eee6c4d39170e061010249d53babb5c3b9b5514f6ee0a4cffb69a6fa5",
-        "kind": "remove_two_leading_hyphens",
+        "kind": "remove_two_leading_hyphens_and_normalize_standalone",
     },
 }
 
@@ -73,10 +73,15 @@ def expected_patch(relative: str, original: bytes) -> bytes:
         if not original[:trimmed].endswith(b"</exceptions"):
             raise ValueError("expected truncated </exceptions token at end of file")
         return original[:trimmed] + b">" + original[trimmed:]
-    if kind == "remove_two_leading_hyphens":
+    if kind == "remove_two_leading_hyphens_and_normalize_standalone":
         patched, count = _remove_exact_line_prefixes(original)
         if count != 2:
             raise ValueError(f"expected exactly two stray tag-prefix hyphens, found {count}")
+        patched, declaration_count = re.subn(
+            rb'standalone="true"', b'standalone="yes"', patched
+        )
+        if declaration_count != 1:
+            raise ValueError(f"expected one standalone=\"true\" declaration, found {declaration_count}")
         return patched
     raise ValueError(f"unknown repair kind: {kind}")
 
