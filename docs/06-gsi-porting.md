@@ -143,3 +143,6 @@ The Android 17 CIL parser issue and the target-kernel compatibility issue are se
 
 
 The latest audited One UI 9.5 image now compiles on the host with SELinux userspace `3.11-1` at the explicit fallback policy version 31 (exact FCM version remains absent), producing a 2,068,981-byte policy. That is a **host compilation PASS**, not a target compatibility PASS. The actual CIL sets `(policycap netlink_xperm)` in `system/etc/selinux/plat_sepolicy.cil:10`; the exact A31 kernel source lacks that capability, so the new gate reports `HOST_COMPILE_PASS_TARGET_FEATURE_INCOMPATIBLE` and fails the target gate. The same audit reports a vendor fingerprint containing `A315GXXU5DXJ1` for the SM-A315F target and 69 donor-only VINTF entries. No boot or flash readiness is inferred.
+
+
+**Evidence refinement:** the current audit found `(policycap netlink_xperm)` at `plat_sepolicy.cil:10`, but the first structured scan did not find an `nlmsg` permissionx declaration. The gate now distinguishes a capability declaration from active `nlmsg` xperm use: it blocks only when an actual `nlmsg` token/rule is detected against the unsupported A31 kernel, and otherwise emits a review warning. This avoids treating a declared-but-unused capability as proof of an active runtime dependency.
