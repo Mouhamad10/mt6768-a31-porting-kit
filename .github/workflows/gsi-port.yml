@@ -421,6 +421,13 @@ jobs:
             sudo env SYSROOT=sysroot LCD_DENSITY="$LCD_DENSITY" A31_TARGET_MODEL="$A31_TARGET_MODEL" python3 ../kit/gsi/compat_engine.py
             sudo chown "$USER":"$USER" compat-report.json
             cp compat-report.json dist-compat-report.json
+            # Stage-4 companion: read-only Framework / DEX / ART structural audit.
+            # Findings are diagnostic and do not block image rebuilding or mutate the tree.
+            set +e
+            python3 ../kit/tools/framework_dex_audit.py sysroot --output framework-dex-audit.json
+            FRAMEWORK_DEX_STATUS=$?
+            set -e
+            echo "Framework/DEX static audit exit status: $FRAMEWORK_DEX_STATUS"
             # Keep the detailed report in the workspace, but do not print it into the Actions summary.
           else
             echo "Compatibility stages were skipped only if no extracted writable tree was available."
@@ -588,6 +595,7 @@ jobs:
             work/intake-status.json
             work/super-extracted/super-extraction-report.json
             work/compat-report.json
+            work/framework-dex-audit.json
             work/property-context-audit.json
             work/system-tree-audit.json
             work/system-tree-audit.txt
