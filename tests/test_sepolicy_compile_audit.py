@@ -118,6 +118,14 @@ class SepolicyCompileAuditTests(unittest.TestCase):
         evidence=next(item for item in features["evidence"] if item.get("permissionx")=="route_messages")
         self.assertEqual(evidence["line"],2)
 
+    def test_inline_nlmsg_allowx_rule_is_detected(self):
+        path=self.system/"system/etc/selinux/plat_sepolicy.cil"
+        path.write_text("(allowx domain_a domain_b socket_class (nlmsg netlink_route_socket (0x12)))\\n")
+        _,_,_,files,_,_=audit.build_inputs(self.system,self.vendor)
+        features=audit.scan_cil_features(files)
+        self.assertEqual(features["active_nlmsg_xperm_rule_count"],1)
+        self.assertTrue(any(x["feature"]=="inline_nlmsg_xperm_rule" for x in features["evidence"]))
+
     def test_netlink_xperm_policycap_alone_is_not_mislabeled_as_active_use(self):
         path=self.system/"system/etc/selinux/plat_sepolicy.cil"
         path.write_text("(policycap netlink_xperm)\\n")
