@@ -79,7 +79,7 @@ class SepolicyCompileAuditTests(unittest.TestCase):
         result=self.run_cli(fake,"--fallback-kernel-policy-version","31","--target-kernel-policy-max","31")
         self.assertEqual(result.returncode,0,result.stderr+result.stdout)
         report=json.loads(self.report.read_text())
-        self.assertEqual(report["status"],"PASS")
+        self.assertEqual(report["status"],"PASS_ASSUMED_POLICY_VERSION")
         self.assertTrue(report["kernel_version_assumed"])
 
     def test_missing_required_vendor_policy_is_incomplete(self):
@@ -126,7 +126,7 @@ class SepolicyCompileAuditTests(unittest.TestCase):
                             "--target-kernel-nlmsg-xperm","unsupported")
         self.assertEqual(result.returncode,0,result.stderr+result.stdout)
         report=json.loads(self.report.read_text())
-        self.assertEqual(report["status"],"PASS_ASSUMED_POLICY_VERSION")
+        self.assertEqual(report["status"],"PASS")
         self.assertIsNone(report["target_kernel_feature_compatible"])
         self.assertEqual(report["unsupported_policy_features"],[])
 
