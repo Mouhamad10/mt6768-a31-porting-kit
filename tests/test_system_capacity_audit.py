@@ -1,6 +1,7 @@
 import importlib.util
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 MODULE = Path(__file__).resolve().parents[1] / "tools" / "system_capacity_audit.py"
@@ -62,6 +63,20 @@ class SystemCapacityAuditTests(unittest.TestCase):
             result["system_partition_resize_candidate_status"],
             "STOCK_GROUP_HEADROOM_SUFFICIENT_LIVE_DEVICE_CONFIRMATION_REQUIRED",
         )
+        self.assertFalse(result["flash_ready"])
+
+    def test_exact_a315f_oneui95_resize_candidate_math(self):
+        with self.image.open("r+b") as stream:
+            stream.truncate(4556623872)
+        profile = self.profile(limit=4282175488)
+        with patch.object(audit, "sha256_file", return_value="0" * 64):
+            result = audit.assess(self.image, profile)
+        self.assertEqual(274448384, result["oversize_bytes"])
+        self.assertEqual(4557111296, result["system_partition_resize_candidate_bytes"])
+        self.assertEqual(274935808, result["system_partition_resize_growth_bytes"])
+        self.assertEqual(589725696, result["system_partition_group_headroom_bytes"])
+        self.assertEqual(314789888, result["system_partition_group_headroom_after_resize_bytes"])
+        self.assertTrue(result["system_partition_resize_candidate_fits_stock_group"])
         self.assertFalse(result["flash_ready"])
 
     def test_resize_candidate_fails_when_group_headroom_is_insufficient(self):
