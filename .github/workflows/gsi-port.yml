@@ -536,22 +536,22 @@ jobs:
                 "property_conflicts=",len(r["property_conflicts"]))
           PY
 
-      - name: Build pinned SELinux 3.10 CIL compiler (nlmsg-aware)
+      - name: Build pinned SELinux 3.11 CIL compiler (nlmsg-aware)
         if: steps.normalize.outputs.processable == 'true'
         run: |
           set -euo pipefail
-          ROOT="$RUNNER_TEMP/a31-selinux-3.10"
+          ROOT="$RUNNER_TEMP/a31-selinux-3.11"
           mkdir -p "$ROOT/src"
           curl -fL --retry 5 --retry-all-errors --retry-delay 3 \
-            https://github.com/SELinuxProject/selinux/releases/download/3.10/libsepol-3.10.tar.gz \
-            -o "$ROOT/libsepol-3.10.tar.gz"
-          echo "d555586797fa9f38344496d2a7ec1147b6caaf3fcc44c42d8d5173edd7a79a71  $ROOT/libsepol-3.10.tar.gz" | sha256sum -c -
+            https://github.com/SELinuxProject/selinux/releases/download/3.10/libsepol-3.11.tar.gz \
+            -o "$ROOT/libsepol-3.11.tar.gz"
+          echo "79f3d2c88f44b7eb5cf54d9792e03232297e17f97a179163f2750099a00f164d  $ROOT/libsepol-3.11.tar.gz" | sha256sum -c -
           curl -fL --retry 5 --retry-all-errors --retry-delay 3 \
-            https://github.com/SELinuxProject/selinux/releases/download/3.10/secilc-3.10.tar.gz \
-            -o "$ROOT/secilc-3.10.tar.gz"
-          echo "6658071d6f1044184d3973062a798187537ae1c3ddb4c31afd417df333316c10  $ROOT/secilc-3.10.tar.gz" | sha256sum -c -
-          tar -xzf "$ROOT/libsepol-3.10.tar.gz" -C "$ROOT/src"
-          tar -xzf "$ROOT/secilc-3.10.tar.gz" -C "$ROOT/src"
+            https://github.com/SELinuxProject/selinux/releases/download/3.10/secilc-3.11.tar.gz \
+            -o "$ROOT/secilc-3.11.tar.gz"
+          echo "1fb7de005d35ae0ac6ff8f8fc955d08a15b5c1a67e961b97ef987576af0db11a  $ROOT/secilc-3.11.tar.gz" | sha256sum -c -
+          tar -xzf "$ROOT/libsepol-3.11.tar.gz" -C "$ROOT/src"
+          tar -xzf "$ROOT/secilc-3.11.tar.gz" -C "$ROOT/src"
           SEPOL_DIR="$(find "$ROOT/src" -type f -path '*/src/Makefile' -print -quit | sed 's#/src/Makefile$##')"
           SECILC_MAKEFILE="$(find "$ROOT/src" -type f -path '*/secilc*/Makefile' -print -quit)"
           SECILC_DIR="$(dirname "$SECILC_MAKEFILE")"
@@ -560,17 +560,17 @@ jobs:
           make -C "$SEPOL_DIR/src" DISABLE_SHARED=y
           make -C "$SECILC_DIR" secilc CPPFLAGS="-I$SEPOL_DIR/include" LDFLAGS="-L$SEPOL_DIR/src"
           test -x "$SECILC_DIR/secilc"
-          sudo install -m 0755 "$SECILC_DIR/secilc" /usr/local/bin/secilc-a31-3.10.bin
-          sudo tee /usr/local/bin/secilc-a31-3.10 >/dev/null <<'SH'
+          sudo install -m 0755 "$SECILC_DIR/secilc" /usr/local/bin/secilc-a31-3.11.bin
+          sudo tee /usr/local/bin/secilc-a31-3.11 >/dev/null <<'SH'
           #!/bin/sh
           if [ "${1:-}" = "--version" ]; then
-            echo "secilc 3.10 (SELinuxProject release; pinned source archives)"
+            echo "secilc 3.11 (SELinuxProject release; pinned source archives)"
             exit 0
           fi
-          exec /usr/local/bin/secilc-a31-3.10.bin "$@"
+          exec /usr/local/bin/secilc-a31-3.11.bin "$@"
           SH
-          sudo chmod 0755 /usr/local/bin/secilc-a31-3.10
-          /usr/local/bin/secilc-a31-3.10 --version
+          sudo chmod 0755 /usr/local/bin/secilc-a31-3.11
+          /usr/local/bin/secilc-a31-3.11 --version
 
       - name: Compile split SELinux policy against A31 kernel ceiling
         if: steps.normalize.outputs.processable == 'true'
@@ -583,7 +583,7 @@ jobs:
           sudo python3 ../kit/tools/sepolicy_compile_audit.py \
             --system-root sysroot --vendor-root vendor-root \
             --report sepolicy-compile-report.json \
-            --secilc /usr/local/bin/secilc-a31-3.10 \
+            --secilc /usr/local/bin/secilc-a31-3.11 \
             --fallback-kernel-policy-version 31 \
             --target-kernel-policy-max 31
           sudo chown "$USER":"$USER" sepolicy-compile-report.json
