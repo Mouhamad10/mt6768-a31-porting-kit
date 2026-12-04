@@ -29,6 +29,9 @@ def inventory(root, parse_errors=None):
     errors = parse_errors if parse_errors is not None else []
     items = []
     for path in sorted(root.rglob("*.xml")):
+        relative_parts={part.lower() for part in path.relative_to(root).parts[:-1]}
+        if root.name.lower() != "vintf" and "vintf" not in relative_parts:
+            continue
         try:
             doc = ET.parse(path).getroot()
         except (OSError, ET.ParseError) as exc:
