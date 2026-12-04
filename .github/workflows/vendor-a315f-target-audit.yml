@@ -1,4 +1,4 @@
-name: Audit SM-A315F Lumi EROFS vendor against One UI GSI
+name: Audit authentic SM-A315F stock vendor against One UI GSI
 
 on:
   push:
@@ -16,11 +16,11 @@ on:
       system_image_run_id:
         description: "GitHub Actions run ID that produced the verified a31-system-image artifact"
         required: true
-        default: "47299303600"
+        default: "47375983035"
       label:
         description: "Artifact label"
         required: true
-        default: "oneui95-a315f-lumi"
+        default: "oneui95-a315f-stock"
 
 permissions:
   contents: read
@@ -32,103 +32,170 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
 
       - name: Install EROFS, ext4 and ELF tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs binutils curl gzip python3 secilc
+          secilc --version || true
+          dpkg-query -W -f='secilc=${Version}\n' secilc || true
 
-      - name: Download previously verified A315F-labelled Lumi vendor artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: a31-lumi-a315f-vendor-audit-oneui95-a315f-lumi
-          path: work/vendor-artifact
-          repository: Mouhamad10/mt6768-a31-porting-kit
-          run-id: 47299808771
-          github-token: ${{ github.token }}
-      - name: Verify vendor artifact and extract EROFS
+      - name: Resolve latest verified Samsung FUS A315F vendor artifact
+        id: stock_vendor
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p work/vendor
-          cp work/vendor-artifact/vendor/vendor-a315f.erofs.img work/vendor/vendor-a315f.erofs.img
-          test -s work/vendor/vendor-a315f.erofs.img
-          echo "b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d  work/vendor/vendor-a315f.erofs.img" | sha256sum -c -
-          test "$(stat -c%s work/vendor/vendor-a315f.erofs.img)" = "457768960"
-          sudo fsck.erofs --extract=work/vendor/vendor-a315f-root work/vendor/vendor-a315f.erofs.img
-          test -d work/vendor/vendor-a315f-root/etc/selinux
+          curl -fsSL \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts?name=a31-a315f-stock-vendor&per_page=100" \
+            -o stock-vendor-artifacts.json
+          python3 - <<'PY'
+          import json, os, pathlib
+          data=json.loads(pathlib.Path("stock-vendor-artifacts.json").read_text())
+          valid=[]
+          for item in data.get("artifacts",[]):
+              run=item.get("workflow_run") or {}
+              if item.get("name")=="a31-a315f-stock-vendor" and not item.get("expired") and run.get("head_branch")=="vendor-lumi-gsi-bridge":
+                  valid.append(item)
+          if not valid:
+              raise SystemExit("No unexpired Samsung FUS SM-A315F vendor artifact exists")
+          latest=max(valid,key=lambda x:x.get("created_at",""))
+          run_id=latest["workflow_run"]["id"]
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+              out.write(f"run_id={run_id}\n")
+          print(json.dumps({"run_id":run_id,"artifact_id":latest["id"],"created_at":latest["created_at"]},indent=2))
+          PY
 
-      - name: Download verified A31 EROFS system image artifact
+      - name: Download authentic SM-A315F stock vendor artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: a31-a315f-stock-vendor
+          path: work/vendor-artifact
+          repository: Mouhamad10/mt6768-a31-porting-kit
+          run-id: ${{ steps.stock_vendor.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Verify and mount/extract authenticated stock vendor
+        run: |
+          set -euo pipefail
+          mkdir -p work/vendor work/vendor/vendor-root
+          cp work/vendor-artifact/vendor/vendor.img work/vendor/vendor.img
+          cp work/vendor-artifact/vendor/vendor-provenance.json work/vendor/vendor-provenance.json
+          cp work/vendor-artifact/vendor/vendor-source.sha256 work/vendor/vendor-source.sha256
+          cp work/vendor-artifact/vendor-filesystem.txt work/vendor/vendor-filesystem.txt
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          p=json.loads(pathlib.Path("work/vendor/vendor-provenance.json").read_text())
+          image=pathlib.Path("work/vendor/vendor.img")
+          h=hashlib.sha256()
+          with image.open("rb") as stream:
+              for block in iter(lambda:stream.read(1024*1024),b""): h.update(block)
+          if p.get("model")!="SM-A315F" or p.get("vendor_variant")!="A315F":
+              raise SystemExit("Vendor source is not proven to be SM-A315F")
+          if p.get("firmware_version")!="A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1":
+              raise SystemExit("Vendor source is not the pinned A315FXXS5DXB1/ILP build")
+          if p.get("vendor_image_sha256")!=h.hexdigest() or p.get("vendor_image_size_bytes")!=image.stat().st_size:
+              raise SystemExit("Vendor image does not match its size/SHA-256 provenance")
+          if "A315FXXS5DXB1" not in (p.get("vendor_fingerprint") or ""):
+              raise SystemExit("Vendor fingerprint does not prove the pinned firmware build")
+          print(json.dumps(p,indent=2))
+          PY
+          (cd work/vendor-artifact && sha256sum -c vendor/vendor-source.sha256)
+          EXPECTED_FS="$(cat work/vendor/vendor-filesystem.txt)"
+          ACTUAL_FS="$(sudo blkid -p -o value -s TYPE work/vendor/vendor.img || true)"
+          test "$EXPECTED_FS" = "$ACTUAL_FS"
+          if [ "$ACTUAL_FS" = "ext4" ]; then
+            sudo mount -o loop,ro,noload work/vendor/vendor.img work/vendor/vendor-root
+          elif [ "$ACTUAL_FS" = "erofs" ]; then
+            sudo fsck.erofs --extract=work/vendor/vendor-root work/vendor/vendor.img
+          else
+            echo "::error::Unsupported authenticated vendor filesystem: $ACTUAL_FS"
+            exit 1
+          fi
+          test -s work/vendor/vendor-root/etc/selinux/vendor_property_contexts
+          sha256sum work/vendor/vendor.img > work/vendor-source.sha256
+
+      - name: Download verified A31 system image artifact
         uses: actions/download-artifact@v4
         with:
           name: a31-system-image
           path: work/system-image-artifact
           repository: Mouhamad10/mt6768-a31-porting-kit
-          run-id: ${{ inputs.system_image_run_id || '47299303600' }}
+          run-id: ${{ inputs.system_image_run_id || '47375983035' }}
           github-token: ${{ github.token }}
+
       - name: Download system build forensic reports
         uses: actions/download-artifact@v4
         with:
           name: a31-filesystem-verification
           path: work/system-build-report
           repository: Mouhamad10/mt6768-a31-porting-kit
-          run-id: ${{ inputs.system_image_run_id || '47299303600' }}
+          run-id: ${{ inputs.system_image_run_id || '47375983035' }}
           github-token: ${{ github.token }}
-      - name: Verify and extract final EROFS system image
+
+      - name: Verify and extract EROFS system image
         run: |
           set -euo pipefail
           mkdir -p work/system-root
           cp work/system-image-artifact/system.img work/system.img
           test -s work/system.img
           sha256sum work/system.img | tee work/system-image.sha256
-          echo "${{ inputs.system_image_run_id || '47299303600' }}" > work/system-image-run-id.txt
+          echo "${{ inputs.system_image_run_id || '47375983035' }}" > work/system-image-run-id.txt
           test -s work/system-build-report/erofs-rebuild-report.json
           sudo fsck.erofs --extract=work/system-root work/system.img
           test -d work/system-root/system/etc/selinux
 
-      - name: Run A31 pair, ELF, property-context and VINTF audits
+      - name: Run read-only A31 pair, ELF, property-context, VINTF and SELinux audits
         run: |
           set -euo pipefail
           python3 tools/vendor_gsi_bridge.py \
-            --vendor-root work/vendor/vendor-a315f-root \
+            --vendor-root work/vendor/vendor-root \
             --system-root work/system-root \
             --report work/vendor-gsi-bridge-report.json
           sudo python3 tools/a31_pair_assessment.py \
-            --vendor-root work/vendor/vendor-a315f-root \
+            --vendor-root work/vendor/vendor-root \
             --system-root work/system-root --target-model SM-A315F \
             --kernel 4.14.186 --report work/a31-pair-assessment.json
           sudo chown "$USER":"$USER" work/a31-pair-assessment.json
           sudo timeout 25m python3 tools/system_tree_audit.py work/system-root \
             --report work/system-audit.json --props-report work/system-audit.txt
-          sudo timeout 15m python3 tools/system_tree_audit.py work/vendor/vendor-a315f-root \
+          sudo timeout 15m python3 tools/system_tree_audit.py work/vendor/vendor-root \
             --report work/vendor-audit.json --props-report work/vendor-audit.txt
           sudo python3 gsi/property_contexts_audit.py work/system-root \
-            --compare-tree work/vendor/vendor-a315f-root --output work/property-context-audit.json
+            --compare-tree work/vendor/vendor-root --output work/property-context-audit.json
           sudo chown "$USER":"$USER" work/system-audit.json work/system-audit.txt \
             work/vendor-audit.json work/vendor-audit.txt work/property-context-audit.json
           set +e
-          sudo python3 tools/vintf_compare.py work/system-root work/vendor/vendor-a315f-root \
+          sudo python3 tools/vintf_compare.py work/system-root work/vendor/vendor-root \
             --output work/vintf-static-comparison.json > work/vintf-audit.log 2>&1
           echo "$?" > work/vintf-audit.exit-code
           sudo python3 tools/sepolicy_compile_audit.py \
-            --system-root work/system-root --vendor-root work/vendor/vendor-a315f-root \
+            --system-root work/system-root --vendor-root work/vendor/vendor-root \
             --fallback-kernel-policy-version 31 --target-kernel-policy-max 31 \
             --report work/sepolicy-compile-audit.json --timeout 600
           echo "$?" > work/sepolicy-compile.exit-code
           set -e
           sudo chown "$USER":"$USER" work/vintf-static-comparison.json \
             work/sepolicy-compile-audit.json work/vintf-audit.exit-code work/sepolicy-compile.exit-code
-          echo "The final EROFS system image and vendor source were audited read-only; neither image was modified."
+          echo "System and exact A315F stock vendor were audited read-only; neither image was modified."
 
-      - name: Publish exact source image and forensic reports
+      - name: Unmount read-only stock vendor source
+        if: always()
+        run: |
+          if mountpoint -q work/vendor/vendor-root; then sudo umount work/vendor/vendor-root; fi
+
+      - name: Publish authentic source provenance and forensic reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: a31-lumi-a315f-vendor-audit-${{ inputs.label || 'oneui95-a315f-lumi' }}
+          name: a31-stock-a315f-vendor-audit-${{ inputs.label || 'oneui95-a315f-stock' }}
           path: |
-            work/vendor/vendor-a315f.erofs.img
-            work/vendor/vendor-a315f-source.sha256
+            work/vendor/vendor.img
+            work/vendor/vendor-provenance.json
+            work/vendor-source.sha256
             work/vendor-gsi-bridge-report.json
             work/a31-pair-assessment.json
             work/system-audit.json
