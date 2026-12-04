@@ -1020,3 +1020,8 @@ AOSP match-rule corrections applied after checking the current official VINTF sp
 - WVKPROV duplicate-prefix repair applied to System `system_ext_property_contexts`; Vendor `vendor_wvkprov_prop`, BSD read allow and service binary were verified and left untouched. Post-audit: zero duplicate/conflicting prefixes and zero parse errors.
 - Vendor LP extraction: PASS. Stock FUS System partition is 4,282,175,488 bytes; rebuilt image is 274,448,384 bytes larger. The `main` LP group has 589,725,696 bytes of reported headroom, but resize permission is **not established** and this is not proof of the live phone's active LP metadata.
 - The build is a verified host image build, not a boot test. No flashing was performed. `boot_compatibility` and `flash_readiness` remain NOT_ASSESSED.
+
+
+### VINTF audit CLI regression and recovery
+
+The first matrix-aware audit attempt (`47400445938`) exposed a CLI-only path-type bug: `compare()` accepted string paths, while the new SDK reader expected `pathlib.Path`. The failure occurred before matrix results were generated; it was not a device-compatibility finding. Fixed by normalizing both roots at the API boundary (commit `0833adbc5565abc1cb002539fb2dc0624b6a6b53`) and adding a string-path regression test. The audit workflow now defaults to repaired System image run `47398086048`; the replacement exact-pair audit is pending.
