@@ -131,12 +131,12 @@ jobs:
             fi
           fi
 
-      - name: Free disk space
+      - name: Check runner disk capacity
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
-                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost /opt/az 2>/dev/null || true
-          sudo docker image prune -af 2>/dev/null || true
+          set -euo pipefail
           df -h / | tail -1
+          AVAILABLE_KB="$(df -Pk / | awk 'NR==2 {print $4}')"
+          test "$AVAILABLE_KB" -ge 15000000
 
       - name: Install tools
         run: |
