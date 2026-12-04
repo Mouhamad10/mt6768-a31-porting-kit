@@ -83,14 +83,22 @@ def parse_linker_configs(root, partition, errors):
                         props.setdefault(prefix, []).append({"value": str(value), "line": None})
                 flatten(parsed)
             else:
+                current_section = None
                 for line_no, line in enumerate(content.splitlines(), 1):
                     value = line.strip()
-                    if not value or value.startswith("#") or "=" not in value:
+                    if not value or value.startswith("#"):
+                        continue
+                    section = re.fullmatch(r"\[([^]]+)\]", value)
+                    if section:
+                        current_section = section.group(1)
+                        continue
+                    if "=" not in value:
                         continue
                     key, val = value.split("=", 1)
                     key, val = key.strip(), val.strip()
                     if key.startswith("namespace.") or key in ("dir.system", "dir.vendor", "dir.product", "dir.odm"):
-                        props.setdefault(key, []).append({"value": val, "line": line_no})
+                        props.setdefault(key, []).append({"value": val, "line": line_no,
+                                                          "section": current_section})
             rows.append({"partition": partition, "path": path.relative_to(root).as_posix(),
                          "sha256": sha256(path), "namespace_properties": props})
         except OSError as exc:
@@ -227,9 +235,11 @@ def build_report(system, vendor, errors):
         for service in tree["init_services"]:
             item = dict(service)
             executable_rel = service["executable"].lstrip("/")
-            prefix = service["partition"] + "/"
-            if executable_rel.startswith(prefix):
-                executable_rel = executable_rel[len(prefix):]
+            prefixes = ("vendor/", "odm/") if service["partition"] == "vendor" else ("system/", "system_ext/", "product/")
+            for prefix in prefixes:
+                if executable_rel.startswith(prefix):
+                    executable_rel = executable_rel[len(prefix):]
+                    break
             item["elf_match"] = elf_by_path.get((service["partition"], executable_rel))
             item["binary_status"] = "ELF_inventory_match" if item["elf_match"] else "binary_not_found_in_scanned_tree"
             service_links.append(item)
