@@ -261,7 +261,8 @@ class EngineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); etc=root/"system"/"etc"; (etc/"default-permissions").mkdir(parents=True)
             (etc/"valid.xml").write_text("<root><item/></root>")
-            (etc/"ADP.xml").write_text("<record/>\n<record/>")
+            (etc/"ADP.xml").write_text("<record/><record/>")
+            (etc/"other.xml").write_text("<a/><b/>")
             (etc/"PAICheck.xml").write_text("")
             (etc/"default-permissions"/"default-permissions-com.samsung.android.simagent.xml").write_text(
                 '<permissions>\n<exception package="com.samsung.android.simagent">\n'
@@ -269,7 +270,7 @@ class EngineTests(unittest.TestCase):
             data=self.run_engine(root,td)
             stage={x["stage"]:x for x in data["stages"]}["20-xml-wellformedness"]
             self.assertEqual("needs-review",stage["status"])
-            self.assertEqual(1,stage["details"]["invalid_count"])
+            self.assertEqual(2,stage["details"]["invalid_count"])
             self.assertEqual(1,stage["details"]["multi_root_or_fragment_count"])
             self.assertEqual(1,stage["details"]["empty_placeholder_count"])
 
