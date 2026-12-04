@@ -51,3 +51,6 @@ This is the published Lumi vendor reference, not a claim that every user's curre
 ## APEX provider coverage
 
 The audit can mount flat APEX payload images read-only with --scan-apex-payloads. ELF SONAME/DT_NEEDED providers inside APEX payloads are then included in dependency resolution; this prevents ordinary APEX-resident libraries (runtime, ICU, stats and tethering libraries) from being falsely reported as absent from System/Vendor trees. Each payload is unmounted after scanning. This remains static evidence and does not emulate linker namespaces or prove runtime loading.
+
+
+When the supplied vendor is a donor rather than the exact target firmware, pass `--vendor-role comparison-only` and `--vendor-identity`. The JSON report then explicitly sets `vendor_tree_is_target_match` to false. The Lumi A315G/A315GXXU5DXJ1 image is labelled comparison-only for the SM-A315F/A315FXXS5DXB1 target.
