@@ -108,6 +108,15 @@ def parse_linker_configs(root, partition, errors):
 
 def parse_vintf(root, partition, errors):
     hals = []
+    def local_name(tag):
+        return tag.rsplit("}", 1)[-1]
+    def child_text(node, wanted):
+        for child in list(node):
+            if local_name(child.tag) == wanted:
+                value = (child.text or "").strip()
+                if value:
+                    return value
+        return ""
     for path in sorted(root.rglob("*.xml")):
         if not path.is_file() or path.is_symlink():
             continue
@@ -116,30 +125,35 @@ def parse_vintf(root, partition, errors):
             continue
         try:
             if path.stat().st_size > MAX_XML_BYTES:
-                errors.append({"path": str(path), "error": "VINTF XML exceeds size limit"})
+                errors.append({"path": path.relative_to(root).as_posix(),
+                               "error": "VINTF XML exceeds size limit"})
                 continue
             tree = ET.parse(path)
-            for hal in tree.findall(".//hal"):
-                name = (hal.findtext("name") or "").strip()
-                transport = (hal.findtext("transport") or "").strip()
-                versions = [(x.text or "").strip() for x in hal.findall("version")]
+            for hal in (node for node in tree.iter() if local_name(node.tag) == "hal"):
+                name = child_text(hal, "name")
+                transport = child_text(hal, "transport")
+                versions = [(node.text or "").strip() for node in hal.iter()
+                            if local_name(node.tag) == "version" and (node.text or "").strip()]
                 interfaces = []
-                for interface in hal.findall("interface"):
-                    iname = (interface.findtext("name") or "").strip()
-                    instances = [(x.text or "").strip() for x in interface.findall("instance")]
+                for interface in (node for node in hal.iter()
+                                  if local_name(node.tag) == "interface"):
+                    iname = child_text(interface, "name")
+                    instances = [(node.text or "").strip() for node in interface.iter()
+                                 if local_name(node.tag) in ("instance", "regex-instance")
+                                 and (node.text or "").strip()]
                     if iname:
                         interfaces.append({"name": iname, "instances": instances})
-                fqnames = [(x.text or "").strip() for x in hal.findall("fqname")]
+                fqnames = [(node.text or "").strip() for node in hal.iter()
+                           if local_name(node.tag) == "fqname" and (node.text or "").strip()]
                 if name or interfaces or fqnames:
                     hals.append({"partition": partition, "file": path.relative_to(root).as_posix(),
                                  "document_type": "compatibility_matrix" if "compatibility_matrix" in rel else "manifest_or_fragment",
-                                 "format": hal.get("format"), "name": name,
+                                 "format": hal.attrib.get("format"), "name": name,
                                  "transport": transport, "versions": versions,
                                  "interfaces": interfaces, "fqnames": fqnames})
         except (OSError, ET.ParseError) as exc:
             errors.append({"path": path.relative_to(root).as_posix(), "error": "VINTF parse: " + str(exc)})
     return hals
-
 
 def parse_init_services(root, partition, errors):
     services = []
