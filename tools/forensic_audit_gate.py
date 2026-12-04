@@ -106,6 +106,12 @@ def assess(
         and capacity.get("status") == "PASS_FIT"
     )
     capacity_oversize = capacity.get("oversize_bytes")
+    resize_candidate_fits_group = capacity.get("system_partition_resize_candidate_fits_stock_group") is True
+    resize_candidate_bytes = capacity.get("system_partition_resize_candidate_bytes")
+    resize_growth_bytes = capacity.get("system_partition_resize_growth_bytes")
+    resize_group_headroom = capacity.get("system_partition_group_headroom_bytes")
+    resize_remaining_headroom = capacity.get("system_partition_group_headroom_after_resize_bytes")
+    resize_candidate_status = capacity.get("system_partition_resize_candidate_status")
 
     target = pair.get("target") if isinstance(pair.get("target"), dict) else {}
     system = pair.get("system") if isinstance(pair.get("system"), dict) else {}
@@ -141,9 +147,21 @@ def assess(
         blockers.append("System image capacity cannot be certified: exact target logical system partition size is missing or invalid.")
     elif not capacity_fits:
         blockers.append(
-            "System image exceeds the verified target logical system partition by "
+            "System image exceeds the verified current target logical system partition by "
             f"{capacity_oversize if isinstance(capacity_oversize, int) else max(0, capacity_size - capacity_limit)} bytes."
         )
+        if resize_candidate_fits_group:
+            warnings.append(
+                "The stock FUS main-group LP metadata has enough theoretical headroom for an aligned System resize "
+                f"to {resize_candidate_bytes} bytes (growth {resize_growth_bytes}; remaining group headroom "
+                f"{resize_remaining_headroom}), but the live device LP metadata and block-device size are not verified. "
+                "This is not flash permission."
+            )
+        elif resize_candidate_status == "INSUFFICIENT_STOCK_GROUP_HEADROOM":
+            blockers.append(
+                "The aligned System resize candidate exceeds the verified stock LP group headroom "
+                f"({resize_group_headroom} bytes available)."
+            )
     warnings: list[str] = []
     if sepolicy.get("target_kernel_feature_compatible") is False:
         blockers.append("The scanned CIL contains active nlmsg extended-permission rules, but the target kernel lacks netlink_xperm support.")
@@ -232,6 +250,14 @@ def assess(
             "oversize_bytes": capacity_oversize,
             "flash_ready": capacity.get("flash_ready") is True and capacity_fits,
             "system_partition_resize_status": capacity.get("system_partition_resize_status"),
+            "system_partition_group": capacity.get("system_partition_group"),
+            "system_partition_group_maximum_size_bytes": capacity.get("system_partition_group_maximum_size_bytes"),
+            "system_partition_group_headroom_bytes": resize_group_headroom,
+            "resize_candidate_bytes": resize_candidate_bytes,
+            "resize_growth_bytes": resize_growth_bytes,
+            "resize_candidate_fits_stock_group": resize_candidate_fits_group,
+            "group_headroom_after_resize_bytes": resize_remaining_headroom,
+            "resize_candidate_status": resize_candidate_status,
         },
         "pair": {
             "target_model": target.get("model"),
@@ -283,6 +309,10 @@ def markdown_report(report: dict[str, Any]) -> str:
         f"- Image: `{capacity['system_image_size_bytes']}` bytes; partition: `{capacity['system_partition_limit_bytes']}` bytes",
         f"- Fits current partition: `{capacity['fits_current_system_partition']}`; oversize: `{capacity['oversize_bytes']}` bytes",
         f"- Resize status: `{capacity['system_partition_resize_status']}`",
+        f"- Stock LP group: `{capacity['system_partition_group']}`; group maximum: `{capacity['system_partition_group_maximum_size_bytes']}` bytes",
+        f"- Group headroom: `{capacity['system_partition_group_headroom_bytes']}` bytes; aligned resize candidate: `{capacity['resize_candidate_bytes']}` bytes",
+        f"- Resize growth: `{capacity['resize_growth_bytes']}` bytes; candidate fits stock group: `{capacity['resize_candidate_fits_stock_group']}`; remaining group headroom: `{capacity['group_headroom_after_resize_bytes']}` bytes",
+        f"- Resize candidate status: `{capacity['resize_candidate_status']}`",
         "",
         "### Vendor/System property bridge",
         f"- Status: `{bridge['status']}`; readable: `{bridge['property_read_error_count'] == 0}`",
