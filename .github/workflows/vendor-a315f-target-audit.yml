@@ -70,7 +70,7 @@ jobs:
           name: a31-a315f-stock-vendor
           path: work/vendor-artifact
           repository: Mouhamad10/mt6768-a31-porting-kit
-          run-id: 47376784191
+          run-id: 47381622264
           github-token: ${{ github.token }}
       - name: Verify authentic Vendor provenance and extract ext4 read-only
         run: |
@@ -88,6 +88,16 @@ jobs:
           assert p["firmware_version"]=="A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1"
           assert p["vendor_fingerprint"]=="samsung/a31xx/a31:12/SP1A.210812.016/A315FXXS5DXB1:user/release-keys"
           assert p["vendor_image_sha256"]=="c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6"
+          lp=json.load(open("work/vendor-artifact/vendor/super-extraction-report.json"))
+          assert lp["status"]=="PASS"
+          assert lp["metadata_slot"]==0
+          system=next(x for x in lp["available_partitions"] if x["name"]=="system")
+          assert system["group_name"]=="main" and system["size_bytes"]==4282175488
+          main=next(x for x in lp["capacity_analysis"]["groups"] if x["name"]=="main")
+          assert main["maximum_size_bytes"]==6790578176
+          assert main["allocated_partition_bytes"]==6200852480
+          assert main["remaining_within_group_bytes"]==589725696
+          assert lp["backing_block_device"]["alignment_bytes"]=="1048576"
           PY
           test "$(sudo blkid -p -o value -s TYPE work/vendor/vendor-a315f.img)" = "ext4"
           sudo mount -o loop,ro,noload work/vendor/vendor-a315f.img work/vendor/vendor-a315f-mount
@@ -123,7 +133,9 @@ jobs:
           test -s work/system-build-report/erofs-rebuild-report.json
           python3 tools/system_capacity_audit.py \
             --image work/system.img --target-profile gsi/target_profiles.json \
-            --model SM-A315F --output work/system-capacity-audit.json
+            --model SM-A315F \
+            --lp-report work/vendor-artifact/vendor/super-extraction-report.json \
+            --output work/system-capacity-audit.json
           sudo fsck.erofs --extract=work/system-root work/system.img
           test -d work/system-root/system/etc/selinux
           sudo chown -R "$USER":"$USER" work/system-root work/vendor/vendor-a315f-root
