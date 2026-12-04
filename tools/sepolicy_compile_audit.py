@@ -29,9 +29,9 @@ def read_kernel_policy_version(system: Path):
         seen.add(p)
         try:
             root=ET.parse(p).getroot()
-            node=root.find("sepolicy/kernel-sepolicy-version")
-            if node is not None and node.text and node.text.strip():
-                return node.text.strip(),p
+            for node in root.iter():
+                if node.tag.split("}")[-1] == "kernel-sepolicy-version" and node.text and node.text.strip():
+                    return node.text.strip(),p
         except (ET.ParseError,OSError):
             continue
     return None,None
@@ -45,8 +45,6 @@ def build_inputs(system: Path, vendor: Path):
     vendor_version=version_file.read_text().strip()
     if not vendor_version or any(c not in "0123456789." for c in vendor_version):
         raise ValueError(f"invalid vendor plat sepolicy version: {vendor_version!r}")
-    if not kernel_version:
-        raise FileNotFoundError("no kernel-sepolicy-version found in system/etc/vintf compatibility matrix")
     required=[
         system/"system/etc/selinux/plat_sepolicy.cil",
         system/"system/etc/selinux/mapping"/f"{vendor_version}.cil",
@@ -76,7 +74,11 @@ def main():
     ap.add_argument("--report",required=True,type=Path)
     ap.add_argument("--secilc",default="secilc")
     ap.add_argument("--timeout",type=int,default=600)
+    ap.add_argument("--kernel-policy-max",type=int,default=None,
+                    help="Verified target kernel SELinux policy maximum; used when the GSI matrix omits the kernel policy version.")
     args=ap.parse_args()
+    if args.kernel_policy_max is not None and args.kernel_policy_max < 1:
+        ap.error("--kernel-policy-max must be a positive integer")
     system=args.system_root.resolve(strict=True); vendor=args.vendor_root.resolve(strict=True)
     report_path=args.report
     report_path.parent.mkdir(parents=True,exist_ok=True)
@@ -92,14 +94,33 @@ def main():
     version_probe=subprocess.run([binary,"--version"],capture_output=True,text=True)
     report["host_secilc_version"]=(version_probe.stdout+version_probe.stderr).strip()[:1000]
     try:
-        kernel_version,vendor_version,fcm,files=build_inputs(system,vendor)
+        matrix_version,vendor_version,fcm,files=build_inputs(system,vendor)
+        if matrix_version is not None and args.kernel_policy_max is not None and int(matrix_version) > args.kernel_policy_max:
+            report.update({"matrix_kernel_sepolicy_version":matrix_version,
+                           "kernel_policy_max_version":args.kernel_policy_max,
+                           "vendor_plat_sepolicy_version":vendor_version,
+                           "reason":f"GSI matrix requires kernel sepolicy {matrix_version}, above verified target maximum {args.kernel_policy_max}.",
+                           "status":"INCOMPATIBLE_MATRIX_REQUIREMENT"})
+            report_path.write_text(json.dumps(report,indent=2)+"\\n")
+            print(json.dumps({"status":report["status"],"reason":report["reason"]},indent=2))
+            return 2
+        if matrix_version is None and args.kernel_policy_max is None:
+            raise FileNotFoundError("no kernel-sepolicy-version found in system/etc/vintf compatibility matrix and no verified --kernel-policy-max supplied")
+        kernel_version=str(args.kernel_policy_max) if args.kernel_policy_max is not None else matrix_version
     except (OSError,ValueError) as exc:
         report["reason"]=str(exc)
         report_path.write_text(json.dumps(report,indent=2)+"\n")
         print(json.dumps({"status":report["status"],"reason":report["reason"]},indent=2))
         return 2
     report["kernel_sepolicy_version"]=kernel_version
-    report["kernel_version_source"]=str(fcm)
+    report["matrix_kernel_sepolicy_version"]=matrix_version
+    report["kernel_policy_max_version"]=args.kernel_policy_max
+    report["kernel_version_source"]=str(fcm) if fcm else None
+    if matrix_version is None:
+        report["kernel_version_selection"]="verified_target_kernel_max_fallback"
+        report["matrix_requirement"]="not_declared_in_GSI_vintf_inventory"
+    else:
+        report["kernel_version_selection"]="GSI_matrix_requirement" if args.kernel_policy_max is None else "verified_target_kernel_max_after_matrix_bound_check"
     report["vendor_plat_sepolicy_version"]=vendor_version
     report["policy_files"]=[{"path":str(p),"sha256":digest(p),"size":p.stat().st_size} for p in files]
     with tempfile.TemporaryDirectory(prefix="a31-sepolicy-compile-") as tmp:
@@ -117,7 +138,7 @@ def main():
             report["output_policy_size"]=output.stat().st_size if output.is_file() else 0
             if proc.returncode==0 and report["output_policy_size"]>0:
                 report["status"]="PASS"
-                report["reason"]="AOSP-style split CIL compilation completed successfully on the host."
+                report["reason"]="AOSP-style split CIL compilation completed successfully on the host at the selected kernel policy version; this is not a device boot/runtime proof."
             else:
                 report["status"]="FAIL"
                 report["reason"]="secilc returned non-zero or did not produce a policy binary."
