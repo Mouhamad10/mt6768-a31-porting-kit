@@ -442,7 +442,10 @@ jobs:
           # These audits only read the extracted system tree; they do not alter policy or files.
           sudo python3 ../kit/gsi/property_contexts_audit.py sysroot --output property-context-audit.json
           sudo python3 ../kit/tools/system_tree_audit.py sysroot --report system-tree-audit.json --props-report system-tree-audit.txt
-          sudo chown "$USER":"$USER" property-context-audit.json system-tree-audit.json system-tree-audit.txt
+          # Stage 5: system-side ELF dependencies, linker namespace evidence, HAL declarations and init services.
+          # No A31 vendor tree is bundled with this GSI intake, so vendor-only dependency resolution stays explicitly unassessed.
+          sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --output hal-elf-linker-audit.json
+          sudo chown "$USER":"$USER" property-context-audit.json system-tree-audit.json system-tree-audit.txt hal-elf-linker-audit.json
           python3 - <<'PY'
           import json, pathlib
           p=pathlib.Path("property-context-audit.json")
@@ -599,6 +602,7 @@ jobs:
             work/property-context-audit.json
             work/system-tree-audit.json
             work/system-tree-audit.txt
+            work/hal-elf-linker-audit.json
             work/erofs-source-metadata.json
             work/erofs-extraction-check.json
             work/erofs-rebuild-report.json
