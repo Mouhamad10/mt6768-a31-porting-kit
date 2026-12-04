@@ -47,10 +47,15 @@ class ForensicAuditGateTests(unittest.TestCase):
 
     def test_kernel_feature_mismatch_fails_ci_gate(self):
         sepolicy, pair, vintf = fixtures()
+        sepolicy["status"] = "TARGET_KERNEL_FEATURE_INCOMPATIBLE"
+        sepolicy["returncode"] = 0
+        sepolicy["output_policy_size"] = 4096
         sepolicy["target_kernel_feature_compatible"] = False
-        sepolicy["unsupported_policy_features"] = ["nlmsg_xperm"]
+        sepolicy["unsupported_policy_features"] = ["netlink_xperm_policycap"]
         report = gate.assess(sepolicy, pair, vintf)
         self.assertFalse(report["ci_gate_passed"])
+        self.assertTrue(report["selinux"]["host_compile_passed"])
+        self.assertEqual(report["selinux"]["result"], "HOST_COMPILE_PASS_TARGET_FEATURE_INCOMPATIBLE")
         self.assertTrue(any("netlink_xperm" in x for x in report["blockers"]))
 
     def test_failed_assumed_compile_fails_ci_gate(self):
