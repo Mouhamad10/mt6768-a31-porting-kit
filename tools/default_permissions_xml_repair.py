@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import tempfile
 import xml.etree.ElementTree as ET
@@ -99,14 +100,16 @@ def _safe_path(root: Path, relative: str) -> Path:
         raise ValueError(f"not a regular file: {relative}")
     return resolved
 
-def _atomic_write(path: Path, data: bytes, mode: int) -> None:
+def _atomic_write(path: Path, data: bytes, metadata_source: Path) -> None:
     fd, temp_name = tempfile.mkstemp(prefix=".default-permissions-", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.chmod(temp_name, stat.S_IMODE(mode))
+        source_stat = metadata_source.stat()
+        os.chown(temp_name, source_stat.st_uid, source_stat.st_gid)
+        shutil.copystat(metadata_source, temp_name, follow_symlinks=False)
         os.replace(temp_name, path)
     except Exception:
         try:
@@ -185,16 +188,15 @@ def repair(system_root: Path, apply: bool = False, backup_dir: Path | None = Non
                 report["files"].append(row)
                 continue
             backup_path.parent.mkdir(parents=True, exist_ok=True)
-            backup_path.write_bytes(original)
-            os.chmod(backup_path, stat.S_IMODE(path.stat().st_mode))
+            shutil.copy2(path, backup_path, follow_symlinks=False)
             try:
-                _atomic_write(path, patched, path.stat().st_mode)
+                _atomic_write(path, patched, path)
                 actual = path.read_bytes()
                 if digest(actual) != new_hash or not parse_xml(actual)[0]:
                     raise RuntimeError("post-write hash/XML verification failed")
                 report["mutations"].append({"path": relative, "backup": str(backup_path), "source_sha256": source_hash, "output_sha256": new_hash})
             except Exception as exc:
-                _atomic_write(path, original, path.stat().st_mode)
+                _atomic_write(path, original, path)
                 row["status"] = "ROLLED_BACK"
                 row["reason"] = str(exc)
                 report["files"].append(row)
