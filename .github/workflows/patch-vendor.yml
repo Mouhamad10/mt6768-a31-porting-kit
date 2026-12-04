@@ -99,7 +99,7 @@ jobs:
           set -e
           cd work
           PARTITIONS='${{ github.event.inputs.optional_partitions || 'product' }}'
-          MODE='${{ github.event.inputs.mode || 'nofail' }}'
+          MODE='${{ github.event.inputs.mode || 'delete' }}'
           sudo bash ../kit/tools/patch_vendor_fstab.sh vendor.img "$PARTITIONS" --mode "$MODE"
           sudo chown "$USER" vendor-patched.img vendor-sepolicy-report.txt
           echo "---- sepolicy report ----"
