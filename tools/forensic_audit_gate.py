@@ -36,8 +36,10 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
     else:
         policy_result = "FAIL"
 
+    target_feature_compatible = sepolicy.get("target_kernel_feature_compatible") is not False
     policy_valid = (
         policy_result in ("PASS_EXACT_FCM", "PASS_ASSUMED_VERSION")
+        and target_feature_compatible
         and returncode == 0
         and isinstance(output_size, int)
         and output_size > 0
@@ -64,6 +66,8 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
 
     blockers: list[str] = []
     warnings: list[str] = []
+    if sepolicy.get("target_kernel_feature_compatible") is False:
+        blockers.append("The policy uses nlmsg extended permissions, but the target kernel lacks netlink_xperm support.")
     if not policy_valid:
         blockers.append("Split SELinux policy compilation did not produce a verified compatible policy.")
     elif policy_result == "PASS_ASSUMED_VERSION" or assumed:
@@ -98,6 +102,9 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
             "target_kernel_policy_compatible": compatible,
             "returncode": returncode,
             "output_policy_size": output_size,
+            "target_kernel_feature_compatible": sepolicy.get("target_kernel_feature_compatible"),
+            "cil_features": sepolicy.get("cil_features", {}),
+            "unsupported_policy_features": sepolicy.get("unsupported_policy_features", []),
             "reason": sepolicy.get("reason"),
             "stderr_tail": (sepolicy.get("stderr") or "")[-3000:],
         },
@@ -138,6 +145,8 @@ def markdown_report(report: dict[str, Any]) -> str:
         f"- Kernel policy version: `{policy['kernel_sepolicy_version']}`; assumed: `{policy['kernel_version_assumed']}`",
         f"- A31 maximum: `{policy['target_kernel_policy_max']}`; compatible: `{policy['target_kernel_policy_compatible']}`",
         f"- secilc return code: `{policy['returncode']}`; output bytes: `{policy['output_policy_size']}`",
+        f"- Target-kernel feature compatibility: `{policy['target_kernel_feature_compatible']}`",
+        f"- Unsupported policy features: `{policy['unsupported_policy_features']}`",
         f"- Reason: {policy['reason'] or 'not provided'}", "",
         "### Vendor / GSI pairing",
         f"- Target: `{pair['target_model']}`; kernel: `{pair['kernel']}`",
