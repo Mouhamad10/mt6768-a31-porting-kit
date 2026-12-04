@@ -597,7 +597,7 @@ def assess(system_root: Path, vendor_root: Path) -> dict[str, Any]:
     if system_root.is_symlink() or vendor_root.is_symlink() or not system_root.is_dir() or not vendor_root.is_dir():
         raise ValueError("System and Vendor roots must be real directories, not symlinks")
     return {
-        "schema": "a31-targeted-compat-evidence-v1",
+        "schema": "a31-targeted-compat-evidence-v2",
         "read_only": True,
         "system_root": str(system_root),
         "vendor_root": str(vendor_root),
