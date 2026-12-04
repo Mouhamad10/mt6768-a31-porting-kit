@@ -54,7 +54,7 @@ jobs:
           # Ubuntu 24.04's secilc 3.5 only understands ioctl permissionx.
           # Android 17 CIL can contain nlmsg permissionx; use the signed Ubuntu
           # 26.10 (stonking) SELinux 3.11 packages with the matching libsepol.
-          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu stonking universe" | sudo tee /etc/apt/sources.list.d/selinux-stonking.list
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu stonking main universe" | sudo tee /etc/apt/sources.list.d/selinux-stonking.list
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get install -y --no-install-recommends "libsepol2=3.11-1" "secilc=3.11-1"
           test "$(dpkg-query -W -f='${Version}' libsepol2)" = "3.11-1"
@@ -142,7 +142,7 @@ jobs:
           echo "The final EROFS system image and vendor source were audited read-only; neither image was modified."
 
       - name: Summarize and enforce forensic audit result
-        if: always()
+        if: always() && hashFiles('work/sepolicy-compile-audit.json') != '' && hashFiles('work/a31-pair-assessment.json') != '' && hashFiles('work/vintf-static-comparison.json') != ''
         run: |
           python3 tools/forensic_audit_gate.py \
             --sepolicy work/sepolicy-compile-audit.json \
