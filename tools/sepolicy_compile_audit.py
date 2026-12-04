@@ -193,7 +193,7 @@ def main():
             report["unsupported_policy_features"].append("netlink_xperm_policycap")
     elif args.target_kernel_nlmsg_xperm=="supported":
         report["target_kernel_feature_compatible"]=True
-    elif not cil_features["nlmsg_xperm"]:
+    elif not requires_nlmsg_support:
         report["target_kernel_feature_compatible"]=True
     with tempfile.TemporaryDirectory(prefix="a31-sepolicy-compile-") as tmp:
         output=Path(tmp)/"compiled_sepolicy"
