@@ -135,12 +135,14 @@ jobs:
           sudo python3 tools/vintf_compare.py work/system-root work/vendor/vendor-a315f-root \
             --output work/vintf-static-comparison.json > work/vintf-audit.log 2>&1
           echo "$?" > work/vintf-audit.exit-code
+          set -e
           python3 - <<'PY'
           import json
           profile=json.load(open("gsi/target_profiles.json"))["profiles"]["SM-A315F"]
           if profile["kernel_selinux_capabilities"]["nlmsg_xperm_supported"] is not False:
               raise SystemExit("A315F target profile no longer verifies netlink_xperm as unsupported; review kernel evidence before changing the gate")
           PY
+          set +e
           sudo python3 tools/sepolicy_compile_audit.py \
             --system-root work/system-root --vendor-root work/vendor/vendor-a315f-root \
             --fallback-kernel-policy-version 31 --target-kernel-policy-max 31 \
