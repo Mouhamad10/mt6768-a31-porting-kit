@@ -84,7 +84,7 @@ jobs:
           COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
           COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
-          SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '' }}
+          SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '5995782144' }}
           ARCHIVE_MEMBER: ${{ github.event.inputs.archive_member || '' }}
           SUPER_METADATA_SLOT: ${{ github.event.inputs.super_metadata_slot || '0' }}
           SUPER_PARTITION: ${{ github.event.inputs.super_partition || 'system' }}
