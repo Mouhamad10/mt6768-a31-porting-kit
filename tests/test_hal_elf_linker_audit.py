@@ -73,6 +73,24 @@ class HalElfLinkerAuditTests(unittest.TestCase):
             self.assertEqual("vendor.camera-provider-2-4", services[0]["name"])
             self.assertEqual([], errors)
 
+
+    def test_linker_json_and_vendor_service_executable_path(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root/"etc").mkdir()
+            (root/"etc/linker.config.json").write_text(
+                '{"namespace":{"default":{"search":{"paths":["/vendor/lib64"]}}}}')
+            errors = []
+            rows = mod.parse_linker_configs(root, "vendor", errors)
+            self.assertTrue(any("namespace" in key for key in rows[0]["namespace_properties"]))
+            self.assertEqual([], errors)
+        vendor = self.tree("vendor",
+            [self.record("vendor", "bin/hw/camera-service", "camera-service", [])],
+            services=[{"partition":"vendor","file":"etc/init/camera.rc","line":1,
+                       "name":"camera","executable":"/vendor/bin/hw/camera-service"}])
+        report = mod.build_report(self.tree("system"), vendor, [])
+        self.assertEqual("ELF_inventory_match", report["init_services"][0]["binary_status"])
+
     def test_malformed_vintf_is_reported_not_crashed(self):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
