@@ -191,7 +191,7 @@ def assess(
     elif matrix_status not in ("PASS", "PASS_WITH_PARTIAL_COVERAGE"):
         blockers.append(f"VINTF compatibility-matrix assessment is missing or unverified (status={matrix_status!r}).")
     elif matrix_status == "PASS_WITH_PARTIAL_COVERAGE":
-        warnings.append("VINTF required matrix HALs passed the static match, but optional omissions or an absent device matrix leave partial coverage.")
+        warnings.append("VINTF HAL-level matrix matching passed, but kernel, SEPolicy, VNDK, System SDK, AVB and/or device-matrix coverage remain unverified.")
     if variant_mismatch:
         blockers.append("Vendor fingerprint/model indicates a cross-variant mismatch; do not treat this pair as A315F-compatible.")
 
