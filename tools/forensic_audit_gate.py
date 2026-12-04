@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Summarize A31 forensic audit reports and fail CI on incomplete/failed policy validation.
+
+A green audit workflow means the required static checks completed. It does not mean
+the GSI is bootable, flash-ready, or compatible with the target vendor.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+
+def load_json(path: Path) -> dict[str, Any]:
+    with path.open("r", encoding="utf-8") as stream:
+        value = json.load(stream)
+    if not isinstance(value, dict):
+        raise ValueError(f"{path}: expected a JSON object")
+    return value
+
+
+def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]) -> dict[str, Any]:
+    policy_status = str(sepolicy.get("status", "MISSING"))
+    returncode = sepolicy.get("returncode")
+    output_size = sepolicy.get("output_policy_size", 0)
+    assumed = bool(sepolicy.get("kernel_version_assumed", False))
+    compatible = sepolicy.get("target_kernel_policy_compatible")
+
+    if policy_status == "PASS":
+        policy_result = "PASS_EXACT_FCM"
+    elif policy_status == "PASS_ASSUMED_POLICY_VERSION":
+        policy_result = "PASS_ASSUMED_VERSION"
+    else:
+        policy_result = "FAIL"
+
+    policy_valid = (
+        policy_result in ("PASS_EXACT_FCM", "PASS_ASSUMED_VERSION")
+        and returncode == 0
+        and isinstance(output_size, int)
+        and output_size > 0
+        and compatible is True
+    )
+
+    parse_errors = vintf.get("parse_errors", [])
+    parse_error_count = len(parse_errors) if isinstance(parse_errors, list) else 1
+    vintf_complete = vintf.get("comparison_complete") is True and parse_error_count == 0
+
+    target = pair.get("target") if isinstance(pair.get("target"), dict) else {}
+    system = pair.get("system") if isinstance(pair.get("system"), dict) else {}
+    vendor = pair.get("vendor") if isinstance(pair.get("vendor"), dict) else {}
+    variant_mismatch = pair.get("variant_mismatch") is True
+
+    blockers: list[str] = []
+    warnings: list[str] = []
+    if not policy_valid:
+        blockers.append("Split SELinux policy compilation did not produce a verified compatible policy.")
+    elif policy_result == "PASS_ASSUMED_VERSION" or assumed:
+        warnings.append("SELinux policy compiled only with an assumed fallback version; exact FCM validation is absent.")
+    if not vintf_complete:
+        blockers.append(f"VINTF comparison is incomplete or has parse errors ({parse_error_count}).")
+    if variant_mismatch:
+        blockers.append("Vendor fingerprint/model indicates a cross-variant mismatch; do not treat this pair as A315F-compatible.")
+
+    # A variant mismatch is a compatibility blocker, but not an audit-execution
+    # failure: this workflow is intended to detect and report such findings.
+    execution_failed = not policy_valid or not vintf_complete
+    if execution_failed:
+        overall = "AUDIT_FAILED"
+    elif blockers:
+        overall = "AUDIT_COMPLETE_WITH_COMPATIBILITY_BLOCKERS"
+    elif warnings:
+        overall = "AUDIT_COMPLETE_WITH_ASSUMPTIONS"
+    else:
+        overall = "AUDIT_COMPLETE"
+
+    return {
+        "schema": "a31-forensic-audit-gate-v1",
+        "status": overall,
+        "ci_gate_passed": not execution_failed,
+        "selinux": {
+            "result": policy_result,
+            "source_status": policy_status,
+            "kernel_sepolicy_version": sepolicy.get("kernel_sepolicy_version"),
+            "kernel_version_assumed": assumed,
+            "target_kernel_policy_max": sepolicy.get("target_kernel_policy_max"),
+            "target_kernel_policy_compatible": compatible,
+            "returncode": returncode,
+            "output_policy_size": output_size,
+            "reason": sepolicy.get("reason"),
+            "stderr_tail": (sepolicy.get("stderr") or "")[-3000:],
+        },
+        "vintf": {
+            "comparison_complete": vintf.get("comparison_complete") is True,
+            "parse_error_count": parse_error_count,
+            "donor_only_entry_count": len(vintf.get("donor_only_entries", []))
+            if isinstance(vintf.get("donor_only_entries", []), list) else None,
+            "assessment": vintf.get("assessment"),
+        },
+        "pair": {
+            "target_model": target.get("model"),
+            "kernel": target.get("kernel"),
+            "system_sdk": system.get("sdk"),
+            "vendor_vndk": vendor.get("vndk"),
+            "vendor_fingerprint": vendor.get("fingerprint"),
+            "variant_mismatch": variant_mismatch,
+            "boot_compatibility": pair.get("boot_compatibility", "NOT_ASSESSED"),
+            "flash_readiness": pair.get("flash_readiness", "NOT_ASSESSED"),
+        },
+        "blockers": blockers,
+        "warnings": warnings,
+        "important_boundary": (
+            "Static audit success is not proof of Android boot, runtime HAL registration, "
+            "hardware operation, partition fit, or flash readiness."
+        ),
+    }
+
+
+def markdown_report(report: dict[str, Any]) -> str:
+    policy, vintf, pair = report["selinux"], report["vintf"], report["pair"]
+    lines = [
+        "## A31 forensic audit result", "",
+        f"**Overall:** `{report['status']}`",
+        f"**CI gate:** `{'PASS' if report['ci_gate_passed'] else 'FAIL'}`", "",
+        "### Split SELinux policy",
+        f"- Result: `{policy['result']}` (source status: `{policy['source_status']}`)",
+        f"- Kernel policy version: `{policy['kernel_sepolicy_version']}`; assumed: `{policy['kernel_version_assumed']}`",
+        f"- A31 maximum: `{policy['target_kernel_policy_max']}`; compatible: `{policy['target_kernel_policy_compatible']}`",
+        f"- secilc return code: `{policy['returncode']}`; output bytes: `{policy['output_policy_size']}`",
+        f"- Reason: {policy['reason'] or 'not provided'}", "",
+        "### Vendor / GSI pairing",
+        f"- Target: `{pair['target_model']}`; kernel: `{pair['kernel']}`",
+        f"- System SDK: `{pair['system_sdk']}`; Vendor VNDK: `{pair['vendor_vndk']}`",
+        f"- Vendor fingerprint: `{pair['vendor_fingerprint']}`",
+        f"- Cross-variant mismatch: `{pair['variant_mismatch']}`",
+        f"- Boot compatibility: `{pair['boot_compatibility']}`; flash readiness: `{pair['flash_readiness']}`", "",
+        "### VINTF static comparison",
+        f"- Complete: `{vintf['comparison_complete']}`; parse errors: `{vintf['parse_error_count']}`",
+        f"- Donor-only entries: `{vintf['donor_only_entry_count']}`",
+    ]
+    if report["blockers"]:
+        lines += ["", "### Compatibility / execution blockers"] + [f"- {item}" for item in report["blockers"]]
+    if report["warnings"]:
+        lines += ["", "### Warnings"] + [f"- {item}" for item in report["warnings"]]
+    lines += ["", f"> {report['important_boundary']}"]
+    if policy["stderr_tail"]:
+        lines += ["", "<details><summary>secilc diagnostic tail</summary>", "", "\x60\x60\x60text",
+                  policy["stderr_tail"], "\x60\x60\x60", "</details>"]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sepolicy", type=Path, required=True)
+    parser.add_argument("--pair", type=Path, required=True)
+    parser.add_argument("--vintf", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--summary", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        report = assess(load_json(args.sepolicy), load_json(args.pair), load_json(args.vintf))
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        print(f"A31 forensic audit gate: {exc}", file=sys.stderr)
+        return 2
+    rendered = markdown_report(report)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if args.summary:
+        args.summary.parent.mkdir(parents=True, exist_ok=True)
+        args.summary.write_text(rendered, encoding="utf-8")
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as stream:
+            stream.write(rendered)
+    print(rendered)
+    return 0 if report["ci_gate_passed"] else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
