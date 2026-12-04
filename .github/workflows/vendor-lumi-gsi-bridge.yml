@@ -5,6 +5,8 @@ on:
     branches: [vendor-lumi-gsi-bridge, a31-erofs-forensic-audit]
     paths:
       - ".github/workflows/vendor-lumi-gsi-bridge.yml"
+      - "tools/vendor_gsi_bridge.py"
+      - "tools/patch_transaction.py"
   pull_request:
     branches: [a31-erofs-forensic-audit]
     paths:
@@ -107,10 +109,19 @@ jobs:
           }
           trap cleanup EXIT
 
-          ARGS=(--vendor-root work/vendor-root --system-root work/system-root --report work/vendor-gsi-bridge-report.json)
+          ARGS=(--vendor-root work/vendor-root --system-root work/system-root \
+            --report work/vendor-gsi-bridge-report.json \
+            --transaction-report work/vendor-patch-transaction.json \
+            --backup-dir work/vendor-patch-backups)
           if [ "$APPLY" = "true" ]; then ARGS+=(--apply); fi
           sudo python3 tools/vendor_gsi_bridge.py "${ARGS[@]}"
           sudo chown "$USER":"$USER" work/vendor-gsi-bridge-report.json
+          if [ -f work/vendor-patch-transaction.json ]; then
+            sudo chown "$USER":"$USER" work/vendor-patch-transaction.json
+          fi
+          if [ -d work/vendor-patch-backups ]; then
+            sudo chown -R "$USER":"$USER" work/vendor-patch-backups
+          fi
 
           sudo python3 tools/a31_pair_assessment.py \
             --vendor-root work/vendor-root --system-root work/system-root \
@@ -163,6 +174,8 @@ jobs:
           path: |
             work/vendor.img
             work/vendor-gsi-bridge-report.json
+            work/vendor-patch-transaction.json
+            work/vendor-patch-backups/**
             work/a31-pair-assessment.json
             work/system-audit.json
             work/system-audit.txt
