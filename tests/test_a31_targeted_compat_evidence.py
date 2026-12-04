@@ -59,6 +59,21 @@ class TargetedCompatEvidenceTests(unittest.TestCase):
         self.assertEqual(raw, result["files"][0]["raw_text"])
         self.assertEqual(evidence.sha256(path), result["files"][0]["sha256"])
 
+    def test_mosey_vintf_declaration_is_not_misreported_as_runtime_service(self):
+        manifest = self.vendor / "etc/vintf/manifest/manifest_mosey.xml"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(
+            '<manifest version="9.0" type="device"><hal format="aidl">'
+            '<name>com.google.android.moseyservice</name>'
+            '<fqname>IMoseyService/default</fqname>'
+            '</hal></manifest>'
+        )
+        result = evidence.mosey_hal_evidence(self.vendor)
+        self.assertEqual("VINTF_DECLARED_RUNTIME_SERVICE_MISSING", result["status"])
+        self.assertTrue(result["manifest"]["matches_required_android_aidl_instance"])
+        self.assertFalse(result["runtime_files"]["mosey_server"]["present"])
+        self.assertIn("no runtime Binder service", result["decision"])
+
     def test_bpf_loader_and_objects_are_reported_without_claiming_kernel_support(self):
         bpf_dir = self.system / "system/etc/bpf"
         bpf_dir.mkdir(parents=True)
