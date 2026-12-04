@@ -2,7 +2,7 @@ name: Audit authentic SM-A315F stock Vendor against One UI GSI
 
 on:
   push:
-    branches: [vendor-lumi-gsi-bridge]
+    branches: [vendor-lumi-gsi-bridge, a31-forensic-audit-gate]
     paths:
       - ".github/workflows/vendor-a315f-target-audit.yml"
       - "tools/a31_pair_assessment.py"
