@@ -36,6 +36,14 @@ def capacity_fixture(status="PASS_FIT", image_size=1000, limit=1200, verified=Tr
         "oversize_bytes": max(0, image_size - limit) if verified else None,
         "flash_ready": fits,
         "system_partition_resize_status": "not_verified",
+        "system_partition_group": "main",
+        "system_partition_group_maximum_size_bytes": 6790578176,
+        "system_partition_group_headroom_bytes": 589725696,
+        "system_partition_resize_candidate_bytes": 1048576 if image_size > limit else None,
+        "system_partition_resize_growth_bytes": 1047676 if image_size > limit else 0,
+        "system_partition_resize_candidate_fits_stock_group": True if image_size > limit else None,
+        "system_partition_group_headroom_after_resize_bytes": 588678020 if image_size > limit else None,
+        "system_partition_resize_candidate_status": "STOCK_GROUP_HEADROOM_SUFFICIENT_LIVE_DEVICE_CONFIRMATION_REQUIRED" if image_size > limit else "NOT_REQUIRED_IMAGE_FITS_CURRENT_PARTITION",
     }
 
 
@@ -161,6 +169,23 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertFalse(report["compatibility_gate_passed"])
         self.assertFalse(report["ci_gate_passed"])
         self.assertEqual(report["system_capacity"]["oversize_bytes"], 100)
+
+    def test_stock_group_headroom_is_reported_but_not_flash_permission(self):
+        sepolicy, pair, vintf, bridge, _ = fixtures()
+        capacity = capacity_fixture(status="BLOCKED_OVERSIZE", image_size=1300, limit=1200)
+        capacity.update({
+            "system_partition_group": "main",
+            "system_partition_group_headroom_bytes": 589725696,
+            "system_partition_resize_candidate_bytes": 2097152,
+            "system_partition_resize_growth_bytes": 1048576,
+            "system_partition_resize_candidate_fits_stock_group": True,
+            "system_partition_group_headroom_after_resize_bytes": 588677120,
+            "system_partition_resize_candidate_status": "STOCK_GROUP_HEADROOM_SUFFICIENT_LIVE_DEVICE_CONFIRMATION_REQUIRED",
+        })
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertTrue(report["system_capacity"]["resize_candidate_fits_stock_group"])
+        self.assertTrue(any("not flash permission" in x for x in report["warnings"]))
 
     def test_unverified_system_capacity_blocks_flash_gate(self):
         sepolicy, pair, vintf, bridge, _ = fixtures()
