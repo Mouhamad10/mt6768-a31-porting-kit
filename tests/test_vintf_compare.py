@@ -134,7 +134,7 @@ class Tests(unittest.TestCase):
                 '</hal></compatibility-matrix>'
             )
             (target / "system").mkdir(parents=True, exist_ok=True)
-            (target / "system/build.prop").write_text("ro.build.version.sdk=35\\n")
+            (target / "system/build.prop").write_text("ro.build.version.sdk=35\n")
             (donor / "etc/vintf/manifest.xml").write_text('<manifest type="device" target-level="1"><hal format="hidl" name="android.hardware.other" version="1.0"><interface name="IOther"><instance>default</instance></interface></hal></manifest>')
             result = compare(target, donor)
             matrix = result["matrix_compatibility"]
@@ -147,7 +147,7 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             target, donor = self.make_trees(td)
             (target / "system").mkdir(parents=True, exist_ok=True)
-            (target / "system/build.prop").write_text("ro.build.version.sdk=37\\n")
+            (target / "system/build.prop").write_text("ro.build.version.sdk=37\n")
             (target / "etc/vintf/compatibility_matrix.xml").write_text(
                 '<compatibility-matrix type="framework" level="1"><hal format="hidl" optional="true">'
                 '<name>android.hardware.optional</name><version>1.0</version>'
