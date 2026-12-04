@@ -147,6 +147,7 @@ def markdown_report(report: dict[str, Any]) -> str:
         f"- secilc return code: `{policy['returncode']}`; output bytes: `{policy['output_policy_size']}`",
         f"- Target-kernel feature compatibility: `{policy['target_kernel_feature_compatible']}`",
         f"- Unsupported policy features: `{policy['unsupported_policy_features']}`",
+        f"- CIL feature evidence: `{policy['cil_features'].get('evidence', [])[:12]}`",
         f"- Reason: {policy['reason'] or 'not provided'}", "",
         "### Vendor / GSI pairing",
         f"- Target: `{pair['target_model']}`; kernel: `{pair['kernel']}`",
