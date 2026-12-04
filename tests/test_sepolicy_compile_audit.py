@@ -114,6 +114,7 @@ class SepolicyCompileAuditTests(unittest.TestCase):
         self.assertTrue(features["nlmsg_xperm"])
         self.assertFalse(features["netlink_xperm_policycap"])
         self.assertGreater(features["nlmsg_token_count"],0)
+        self.assertEqual(features["active_nlmsg_xperm_rule_count"],1)
         evidence=next(item for item in features["evidence"] if item.get("permissionx")=="route_messages")
         self.assertEqual(evidence["line"],2)
 
@@ -131,7 +132,7 @@ class SepolicyCompileAuditTests(unittest.TestCase):
 
     def test_nlmsg_xperm_is_blocked_for_kernel_without_netlink_xperm(self):
         path=self.system/"system/etc/selinux/plat_sepolicy.cil"
-        path.write_text("\\n(permissionx route_messages (nlmsg netlink_route_socket (0x12)))\\n")
+        path.write_text("\\n(permissionx route_messages (nlmsg netlink_route_socket (0x12)))\\n(allowx domain_a domain_b route_messages)\\n")
         fake=self.fake_secilc()
         result=self.run_cli(fake,"--target-kernel-policy-max","31",
                             "--target-kernel-nlmsg-xperm","unsupported")
@@ -139,7 +140,7 @@ class SepolicyCompileAuditTests(unittest.TestCase):
         report=json.loads(self.report.read_text())
         self.assertEqual(report["status"],"TARGET_KERNEL_FEATURE_INCOMPATIBLE")
         self.assertFalse(report["target_kernel_feature_compatible"])
-        self.assertIn("nlmsg_xperm",report["unsupported_policy_features"])
+        self.assertIn("active_nlmsg_xperm_rule",report["unsupported_policy_features"])
 
     def test_fake_secilc_failure_is_reported(self):
         fake=self.fake_secilc(fail=True)
