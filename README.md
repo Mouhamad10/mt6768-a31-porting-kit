@@ -1000,3 +1000,11 @@ The default-permissions repair is now a preflighted all-or-nothing transaction: 
 ### VNDK 31 presence confirmed in the audited System tree
 
 The audited System APEX inventory includes `system/apex/com.android.vndk.v31.apex` (alongside v30, v32, v33 and v34), while the authentic A315F Vendor reports `ro.vndk.version=31`. Therefore the concern is **not** that the System tree lacks a VNDK 31 APEX. The remaining SDK 37 / Vendor VNDK 31 work is to verify the actual VNDK 31 payload contents, linker namespace search paths and Vendor `DT_NEEDED`/symbol resolution against that payload. Presence alone is not a runtime ABI pass.
+
+
+AOSP match-rule corrections applied after checking the current official VINTF specification:
+
+- The Vendor manifest `target-level` must exactly match the selected framework matrix `level`; the comparator does not merge unrelated FCM levels.
+- HAL version matching uses the provider's supported upper version against the matrix's minimum requested version; the matrix upper bound is informational. Multiple matrix versions are OR alternatives; required interface instances are checked individually.
+- For System SDK 36+ (Android 16 and later), `optional="true"` is not honored by VINTF. This target is SDK 37, so those HAL entries are treated as required. If System SDK cannot be read, optional entries are also treated as required (fail closed).
+- The result remains HAL-only static coverage. Kernel, SEPolicy, VNDK, System SDK matrix, AVB and runtime service registration are explicitly listed as unassessed; a HAL match is not a full `checkvintf` pass.
