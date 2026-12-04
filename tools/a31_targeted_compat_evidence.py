@@ -313,7 +313,7 @@ def runtime_apex_libc_evidence(system_root: Path) -> dict[str, Any]:
             except (OSError, subprocess.TimeoutExpired) as exc:
                 result["libc"].append({"apex_path": inner, "status": "debugfs_unavailable", "error": str(exc)})
                 continue
-            if command.returncode != 0 or not output.is_file():
+            if command.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
                 result["libc"].append({
                     "apex_path": inner, "status": "not_extracted",
                     "debugfs_exit": command.returncode,
