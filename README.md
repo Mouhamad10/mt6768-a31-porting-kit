@@ -6,8 +6,10 @@ hard to re-derive: a **crash database** from real boots, a **data-safe test meth
 patch stack**, build configs, a growing **evidence-driven GSI porting engine**, and ready-to-use
 **Magisk modules**.
 
-Everything here was produced while bringing the device up on a One UI 8 (Android 16) port
-(UN1CA) running on the **stock Android 12 vendor** (`A315FXXS5DXB1`). The guiding rule throughout:
+Historical kernel/bring-up work in this repository includes a One UI 8 (Android 16) port
+(UN1CA) on the **stock Android 12 vendor** (`A315FXXS5DXB1`). The current GSI Port Engine is a
+separate, evolving system-image workflow; its current behavior and limits are specified in
+[Current GSI Port Engine contract](#current-gsi-port-engine-contract-authoritative-as-of-2026-12-04). The guiding rule throughout:
 **the kernel adapts to the stock vendor's 4.14 ABI — the vendor partition is never patched; vendor
 tweaks are done with a Magisk overlay instead.** (One narrow exception: the
 [GSI vendor fstab patcher](tools/patch_vendor_fstab.sh) flips a `nofail` flag on a partition
@@ -64,6 +66,173 @@ Feed a kernel log (text or a binary ramoops/pmsg dump) to
 **"Triage a boot log"** GitHub Action — and it matches the log against a database of known
 signatures and tells you which fault fired and where its fix is documented. See
 [`bring-up/boot-log-signatures.md`](bring-up/boot-log-signatures.md).
+
+## Current GSI Port Engine contract (authoritative as of 2026-12-04)
+
+This section describes the **current** `.github/workflows/gsi-port.yml` implementation. Older dated development-log entries below are historical snapshots; where they describe ZIP output, ext4 output, older compression support, or an earlier feature scope, this section and the current workflow file take precedence.
+
+### Target and non-goals
+
+- Primary target profile: **Samsung Galaxy A31 SM-A315F**, MediaTek **MT6768 / Helio P65**, stock vendor baseline **Android 12 / A315FXXS5DXB1**, documented kernel baseline **4.14.186**.
+- The workflow is a **system-image-only** pipeline. Its final image artifact is exactly **`system.img` in EROFS**. It does not produce a flashable ZIP, boot/vendor/odm image, super image, or full firmware package.
+- EXT4 and EROFS are supported **source** filesystems for extraction/editing. The final output is EROFS only.
+- The stock vendor is not silently modified by this GSI workflow. Vendor/HAL/RIL/audio/camera/sensor/kernel incompatibilities that require vendor, boot, DT, or kernel changes are findings for a separate, explicitly authorized workflow.
+- A successful GitHub build is not proof of a successful Android boot, working radio/camera/audio, correct SELinux runtime behavior, or device-kernel EROFS compatibility.
+
+### The correct GitHub Action
+
+Run **Actions → Port GSI for A31 (SM-A315F) → Run workflow**. The implementation is `.github/workflows/gsi-port.yml`.
+
+Do not confuse it with **GSI Port Workbench**: the workbench is an intake/analysis tool and is not the image-edit/rebuild workflow.
+
+The current manual inputs are:
+
+| Input | Required/default | Meaning |
+|---|---|---|
+| `gsi_url` | Required | Direct URL to a system image/archive, OTA `payload.bin`, or raw/Android-sparse `super.img`. |
+| `label` | `gsi` | Run/output label; 1–60 permitted characters. |
+| `lcd_density` | `420` | Density value injected by the current system recipe; accepted range 100–1000. |
+| `erofs_compression` | `lz4hc` | Output encoder: `lz4` or `lz4hc`. |
+| `erofs_compression_level` | `12` | Integer 1–12; meaningful for LZ4HC. |
+| `system_partition_limit_bytes` | Blank | Exact target logical-system capacity. Blank means capacity is **NOT_ASSESSED**, not that the image is guaranteed to fit. |
+| `payload_slot` | `auto` | OTA slot selection: `auto`, `a`, or `b`. |
+| `archive_member` | Blank | Exact safe relative member path when ZIP/7z/TAR contains ambiguous system-image candidates. |
+| `super_metadata_slot` | `0` | LP metadata-copy index 0 or 1; this is not the Android A/B slot. |
+| `super_partition` | `system` | Exact logical partition: `system`, `system_a`, or `system_b`. |
+| `mirror` | `true` | Also attempt a GoFile mirror. GitHub artifact upload remains the primary result. |
+
+For a direct Pixeldrain download URL, paste the **direct file/API URL**, not a preview page. The workflow downloads on the GitHub-hosted runner; it does not require the image to be uploaded into this repository or downloaded to the operator's computer. Direct downloads are bounded to 16 GiB. HTML/text responses, empty files, unsafe archive paths, ambiguous image selection, unsupported filesystems, and invalid input values are rejected or retained as intake diagnostics rather than being represented as successful ports.
+
+### Processing stages
+
+1. **Validate inputs** — validate URL presence, label, density, compression, level, LP slot/partition selection, archive member path, and optional capacity.
+2. **Prepare runner** — free disk space and install filesystem/image utilities. The OTA payload dumper is pinned to release 2.1.0 and its archive SHA-256 is checked before installation.
+3. **Download source** — download the direct URL, or resolve a GoFile share. The source is retained in the job workspace for diagnosis.
+4. **Normalize the container safely**:
+   - raw EXT4/EROFS image;
+   - ZIP/7z/TAR image archive, with exact member selection when ambiguous;
+   - XZ, gzip, LZ4, Zstandard and Android sparse wrappers where supported;
+   - OTA payload extraction through pinned `payload-dumper-go`;
+   - raw or sparse dynamic `super.img` extraction using AOSP LP tools in an isolated container, with an explicit metadata-copy index and exact system partition name.
+5. **Gate unsupported layouts** — F2FS/unknown filesystems are diagnostic-only. If OTA/super contains a separate `system_ext` partition, the workflow deliberately stops before porting and records that a separate merge audit/review is required. The audit is read-only; it does not merge the trees.
+6. **Prepare the source tree** — EXT4 is checked and mounted read/write. EROFS is mounted read-only, copied with metadata preservation, and compared against a source snapshot before edits.
+7. **Apply the current A31 system pass** — the workflow invokes `gsi/compat_engine.py` for the selected SM-A315F profile and configured density. The workflow may add APK overlays supplied in `gsi/a31-overlays/`. The compatibility engine is a staged inventory/audit engine; do not interpret every stage as an automatic repair.
+8. **Rebuild** — `tools/erofs_rebuild.py` creates the final EROFS `system.img` using the selected LZ4/LZ4HC mode and level.
+9. **Capacity gate** — when an exact byte limit is supplied, compare the built image size against it. An over-limit image fails. If no limit is supplied, the build can continue but the result is not certified to fit the target logical partition.
+10. **Post-build verification** — confirm EROFS format, read-only mount the result, verify the requested density exists, and compare the rebuilt tree against the pre-build manifest.
+11. **Publish artifacts** — upload the image-only artifact `a31-system-image`; upload forensic reports as `a31-filesystem-verification`. If normalization cannot proceed, upload intake diagnostics as `a31-gsi-intake-diagnostics`. A GoFile mirror is attempted only when enabled.
+
+### Output and verification semantics
+
+| Result | Meaning |
+|---|---|
+| `a31-system-image` | Contains the final EROFS `system.img`; only created after the source is processable and rebuild/post-build checks pass. |
+| `a31-filesystem-verification` | Intake status, compatibility report, EROFS rebuild report, source/output metadata manifests and relevant LP extraction report when available. |
+| `a31-gsi-intake-diagnostics` | Source/normalization diagnostics when the input cannot safely enter the editable pipeline. |
+| `partition_capacity_status=PASS` | Output byte size is within the exact capacity supplied by the operator. |
+| `partition_capacity_status=NOT_ASSESSED` | No exact capacity was supplied. Do not call the output flash-fit. |
+| `post_build_verification=PASS` | Host-side EROFS mount, density and recorded filesystem-tree metadata checks passed. This is not an A31 boot test. |
+
+The metadata comparison records available file content hashes, file types, modes, numeric uid/gid, timestamps, symlink targets, hard-link relationships and readable xattrs. The host's ability to expose SELinux xattrs depends on its LSM/mount environment; an unavailable label view must remain explicitly incomplete, not be reported as a verified match.
+
+### Port Engine: diagnosis is not the same as repair
+
+There are two related but distinct components:
+
+- `gsi/compat_engine.py`: the 20-stage A31 compatibility inventory/audit invoked by the main port workflow. It inventories evidence across system properties, init services, BPF/APEX, framework/HAL candidates, VINTF, ELF/linker and related compatibility domains. Many findings require human review and target-specific evidence.
+- `tools/port_engine.py`: boot-log signature diagnosis plus guarded recipe proposal/application support. It matches known log signatures, correlates signatures, consults the historical patch-knowledge database, and can generate proposals only from explicit recipes whose file paths and SHA-256 preconditions match.
+
+The Port Engine's supported automatic edit primitives are intentionally narrow: `set_property` and a unique exact-text replacement, both protected by file SHA-256 preconditions. A recipe must match a detected signature and target file; unsafe paths, missing files, duplicate targets, hash mismatches, or non-unique replacement text are rejected. Applying requires explicit `--apply`, a tree and a recipe file. The historical knowledge base is **advisory only**: knowledge matches never become patch operations automatically. Unknown signatures remain diagnostic-only.
+
+Relevant local interfaces:
+
+```sh
+# Diagnose a text or binary ramoops/pmsg/last_kmsg capture:
+python3 -I tools/triage-bootlog.py path/to/console-ramoops.txt
+
+# The Port Engine emits a diagnosis/report and, where eligible, a guarded proposal:
+python3 tools/port_engine.py path/to/boot.log --report port-engine-report.json --patch port-engine-proposal.json
+
+# Read-only property-context audit / other subsystem audits:
+# See each tool's --help and docs/06-gsi-porting.md before running.
+```
+
+Do not treat a report, a suggested historical patch, or a generated proposal as applied. Review the report and proposal, verify every precondition, then use the explicit apply path only after the patch has a target-specific justification and a rollback plan.
+
+### Two known One UI 9.5 boot blockers recorded in the signature database
+
+These signatures were added as **fatal diagnostics**. They do not currently constitute automatic repairs:
+
+1. **SELinux policy v29 / ioctl extended permissions** — `secilc`/libsepol reports that policy version 29 cannot encode ioctl extended-permission rules. This is a policy compilation/load failure, not an ordinary AVC denial. Permissive mode cannot make an invalid binary policy compile. Inspect the exact CIL inputs and requested output policy version; verify the target kernel's supported policy version before considering a version change. If the target cannot load a newer version, adapt only the incompatible rules after semantic analysis and validate the merged policy. Never blindly bump the version or globally delete `allowxperm`.
+2. **Duplicate property-context prefix** — init reports a duplicate prefix for `init.svc.vendor.wvkprov_server_hal`, then fails to initialize the property area. Audit all applicable `property_contexts` sources (system, system_ext, product, vendor and odm), compare match type and SELinux context, and identify the correct partition owner. Reconcile only the proven duplicate and rerun the relevant serializer/boot validation. Do not disable the HAL merely because its service name appears in the error.
+
+These are separate failures observed in separate boot captures. Do not merge their traces into one causal chain without evidence. The read-only property-context audit can identify duplicate prefix keys and conflicting contexts; the signatures explain the failure. Neither feature proves that the offending policy/context was modified or that the device now boots.
+
+### Historical Claude patch knowledge and variant safety
+
+`gsi/patch_knowledge.json` contains historical records distilled from:
+
+- `RESUMEN_PROYECTO_A31.md`
+- `ColorOS17_PYB110_Patches_Log.txt`
+- `All_Systems_Patches_List.txt`
+
+The records are a searchable evidence base, not a universal patch script. Their historical device label is **SM-A315G**, while this repository's active target profile is **SM-A315F**. Both are MT6768 variants, but that alone does not prove identical firmware, vendor blobs, partition capacity, ELF builds, offsets, HAL versions or SELinux policy. Every proposed reuse must be revalidated against the exact target artifacts.
+
+Historical binary offsets are not safe to apply without the donor/target file SHA-256, ELF build ID, architecture, file size, expected instruction bytes and surrounding control flow. A filename match or a successful boot on another ROM/variant is not sufficient evidence. The database's own policy keeps historical matches at human-review status; it never silently auto-applies them.
+
+### A31 EROFS support: what is known and what remains untested
+
+The recorded SM-A315F kernel source evidence is branch `A315FXXS5DXB1`, commit `7094c6dc05cfe30576d0f01bf0109bcc1c369ed5`. Its `a31_defconfig` enables `CONFIG_EROFS_FS=y`, `CONFIG_EROFS_FS_ZIP=y` and `CONFIG_EROFS_FS_XATTR=y`; the inspected EROFS source includes the documented VLE and flat-compression inode layouts and uses the LZ4 decompressor.
+
+LZ4HC is an image-builder/encoder choice; it produces LZ4 streams decoded by the kernel's LZ4 decompressor. This is **static source/config evidence only**. It does not prove that the exact installed kernel binary can mount the exact generated image. A host Ubuntu EROFS mount test is not an A31 device-kernel mount test. The profile explicitly records A31 runtime mount validation as not performed.
+
+### Target facts that must be measured, not guessed
+
+- **Exact model:** active profile SM-A315F; historical patch notes are SM-A315G. Revalidate across variants.
+- **System partition capacity:** profile capacity is currently unset/unverified. Historical records contain conflicting candidate sizes (5,988,556,800 and 5,995,782,144 bytes). Obtain the exact value from the target firmware's LP metadata or device block mapping. Never infer capacity from the donor image's size.
+- **Partition layout:** the documented A31 profile places `system_ext` content under `/system/system_ext`; a donor with a separate logical `system_ext` is gated for manual merge review. Do not assume it can be copied automatically.
+- **Vendor compatibility:** system-only edits cannot repair a missing/incompatible vendor HAL, modem/RIL, camera, audio, sensor, DT or kernel interface.
+- **Kernel/API compatibility:** no universal Android API ceiling is asserted. Compatibility is build- and subsystem-specific.
+
+### Security and data-integrity rules
+
+- Use direct, trusted source URLs; keep access tokens, passwords, private download cookies and other secrets out of commits, README examples, workflow inputs and logs.
+- Never treat an arbitrary archive as safe to extract wholesale. Use bounded extraction and exact member selection; reject absolute paths, traversal components and unsafe symlinks.
+- Keep donor inputs read-only where the workflow specifies; preserve the original source image and record hashes/provenance.
+- Do not delete duplicate-looking files, HALs, services, properties or policy rules based only on names. Establish ownership, references, contexts and runtime dependency first.
+- Do not change vendor, boot, odm, super metadata, fstab or partition layout from the system-only workflow.
+- Keep patches reviewable, hash-locked, transactional where supported, and reversible. If a precondition fails, stop instead of forcing the edit.
+- A capacity-unverified output is not flash-ready. Back up device data and retain a known-good recovery path before any physical test; use the repository's recovery-safe test method.
+
+### Validation status and known gaps
+
+The recorded CI run #800 passed 223 repository unit tests plus workflow lint and the listed synthetic/host-side extraction, EROFS and analyzer checks. Dedicated VINTF, evidence-pipeline and ELF-audit runs were also recorded as passing. Those results validate code paths and fixtures exercised by CI; they do not establish an end-to-end One UI 9.5 port or a physical SM-A315F boot.
+
+Still not established by the current repository evidence:
+
+- A full end-to-end run on the user's original One UI 9.5 RAW EXT4 image.
+- A verified repair for either of the two fatal One UI 9.5 SELinux/property-context failures.
+- Runtime mount of the generated EROFS image by the exact A31 kernel binary.
+- Exact target partition-capacity verification for the intended firmware.
+- Physical boot and hardware validation on SM-A315F.
+- Automatic application of binary/DEX, SELinux, VINTF, HAL/ELF, BPF/APEX or separate-system_ext repairs.
+
+Keep PR #12 in Draft until the missing target-specific and physical-device evidence exists. CI green means the tested software checks passed; it is not a boot-success badge.
+
+### Current implementation references
+
+- Main image workflow: [`.github/workflows/gsi-port.yml`](.github/workflows/gsi-port.yml)
+- Workbench/analysis workflow: [`.github/workflows/gsi-workbench.yml`](.github/workflows/gsi-workbench.yml)
+- Compatibility engine: [`gsi/compat_engine.py`](gsi/compat_engine.py)
+- Target profiles: [`gsi/target_profiles.json`](gsi/target_profiles.json)
+- Historical patch knowledge: [`gsi/patch_knowledge.json`](gsi/patch_knowledge.json)
+- Boot signatures: [`tools/boot-signatures.json`](tools/boot-signatures.json)
+- Guarded boot-log Port Engine: [`tools/port_engine.py`](tools/port_engine.py)
+- Property-context audit: [`tools/property_context_audit.py`](tools/property_context_audit.py)
+- EROFS rebuild: [`tools/erofs_rebuild.py`](tools/erofs_rebuild.py)
+- Tree metadata manifest: [`tools/tree_metadata.py`](tools/tree_metadata.py)
+- Detailed GSI operating guide: [`docs/06-gsi-porting.md`](docs/06-gsi-porting.md)
+- Getting started: [`docs/GETTING-STARTED.md`](docs/GETTING-STARTED.md)
 
 ## Activity log
 
@@ -132,7 +301,7 @@ these two.
 
 ## Getting started
 
-New here? Read [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) — what the repo is, every feature, and exactly how to run the three GitHub Actions.
+New here? Start with [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) for repository orientation, then use the current workflow contract above and [docs/06-gsi-porting.md](docs/06-gsi-porting.md) for GSI-specific operation. The README's current workflow contract takes precedence over older instructions in dated historical notes.
 
 
 ## GSI Port Engine development log
