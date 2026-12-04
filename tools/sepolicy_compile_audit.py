@@ -163,6 +163,8 @@ def scan_cil_features(files):
 
         for match in nlmsg_token_pattern.finditer(source):
             found["nlmsg_token_count"] += 1
+            line = source.count("\\n", 0, match.start()) + 1
+            evidence.append({"path": str(path), "line": line, "feature": "nlmsg_token"})
     return {**found, "evidence": evidence}
 
 
