@@ -160,41 +160,42 @@ def main() -> int:
         else:
             try:
                 ET.parse(donor)
+            except (ET.ParseError, OSError) as exc:
+                media_action = "blocked"
+                media_reason = f"Donor XML validation failed; no file was copied: {exc}"
+            else:
                 if args.apply:
-                    report_path.parent.mkdir(parents=True, exist_ok=True)
-                    plan = {"schema_version": 1, "operations": [{
-                        "action": "copy",
-                        "source": "etc/media_profiles_V1_0.xml",
-                        "target": "etc/media_profiles_vendor.xml",
-                        "source_sha256": sha256(donor)
-                    }]}
-                    with tempfile.TemporaryDirectory(prefix="vendor-media-plan-", dir=str(report_path.parent)) as tmp:
-                        plan_path = Path(tmp) / "plan.json"
-                        plan_path.write_text(json.dumps(plan))
-                        tx.execute(plan_path, vendor, vendor, transaction_report, backup_dir, True)
-                    mutations.append({
-                        "operation": "transactional_copy",
-                        "source": "etc/media_profiles_V1_0.xml",
-                        "destination": "etc/media_profiles_vendor.xml",
-                        "source_sha256": sha256(donor),
-                        "result_sha256": sha256(destination),
-                        "transaction_report": str(transaction_report),
-                        "backup_dir": str(backup_dir),
-                        "reason": "GSI explicitly references the missing vendor media profile path; donor XML parses successfully"
-                    })
-                    media_action = "applied"
-                    media_reason = "Copied the validated vendor media profile through the hash-gated transaction engine; rollback removes the new file."
+                    try:
+                        report_path.parent.mkdir(parents=True, exist_ok=True)
+                        plan = {"schema_version": 1, "operations": [{
+                            "action": "copy",
+                            "source": "etc/media_profiles_V1_0.xml",
+                            "target": "etc/media_profiles_vendor.xml",
+                            "source_sha256": sha256(donor)
+                        }]}
+                        with tempfile.TemporaryDirectory(prefix="vendor-media-plan-", dir=str(report_path.parent)) as tmp:
+                            plan_path = Path(tmp) / "plan.json"
+                            plan_path.write_text(json.dumps(plan))
+                            tx.execute(plan_path, vendor, vendor, transaction_report, backup_dir, True)
+                        mutations.append({
+                            "operation": "transactional_copy",
+                            "source": "etc/media_profiles_V1_0.xml",
+                            "destination": "etc/media_profiles_vendor.xml",
+                            "source_sha256": sha256(donor),
+                            "result_sha256": sha256(destination),
+                            "transaction_report": str(transaction_report),
+                            "backup_dir": str(backup_dir),
+                            "reason": "GSI explicitly references the missing vendor media profile path; donor XML parses successfully"
+                        })
+                        media_action = "applied"
+                        media_reason = "Copied the validated vendor media profile through the hash-gated transaction engine; rollback removes the new file."
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        media_action = "blocked"
+                        media_reason = f"Vendor patch transaction failed and no further changes will be attempted: {exc}"
+                        fatal_error = str(exc)
                 else:
                     media_action = "eligible_dry_run"
                     media_reason = "Exact GSI property reference and valid donor XML found; rerun with --apply to copy."
-            except ET.ParseError as exc:
-                media_action = "blocked"
-                media_reason = f"Donor XML is malformed; no vendor mutation was attempted: {exc}"
-            except (OSError, ValueError, RuntimeError) as exc:
-                media_action = "blocked"
-                media_reason = f"Validated vendor patch transaction failed: {exc}"
-                if args.apply:
-                    fatal_error = str(exc)
 
     policy_files = [str(p.relative_to(vendor)) for p in vendor.rglob("*.cil") if p.is_file() and not p.is_symlink()]
     system_policy = [str(p.relative_to(system)) for p in system.rglob("*.cil") if p.is_file() and not p.is_symlink()]
