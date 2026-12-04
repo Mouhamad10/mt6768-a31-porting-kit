@@ -36,11 +36,11 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: a31-vendor-audit-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
-  actions: read
 
 jobs:
   audit:
