@@ -40,6 +40,17 @@ class HalElfLinkerAuditTests(unittest.TestCase):
         self.assertEqual("abi_mismatch_candidate", edge["status"])
         self.assertIn("machine", edge["providers"][0]["abi_differences"])
 
+
+    def test_internal_symlink_alias_resolves_dt_needed(self):
+        system = self.tree("system", [self.record("system", "lib64/libcamera.so",
+                                                  "libcamera.so", ["libvendorcam.so"])])
+        provider = self.record("vendor", "lib64/libvendorcam.so.1", "libvendorcam.so.1", [])
+        provider["symlink_aliases"] = ["lib64/libvendorcam.so"]
+        vendor = self.tree("vendor", [provider])
+        edge = mod.build_report(system, vendor, [])["dependency_edges"][0]
+        self.assertEqual("provider_candidate_found", edge["status"])
+        self.assertEqual("lib64/libvendorcam.so.1", edge["providers"][0]["path"])
+
     def test_missing_vendor_is_not_reported_as_missing_device_library(self):
         system = self.tree("system", [self.record("system", "lib64/libx.so", "libx.so",
                                                   ["vendor-only.so"])])
