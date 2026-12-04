@@ -11,7 +11,7 @@ def candidate(p):
  n=p.name.lower(); return n.endswith(".capex") or n.endswith("_compressed.apex")
 def target_name(p):
  n=p.name
- return n[:-6]+".apex" if n.lower().endswith(".capex") else n[:-15]+".apex"
+ return n[:-6]+".apex" if n.lower().endswith(".capex") else n[:-16]+".apex"
 def extract_original(src,dst):
  if not zipfile.is_zipfile(src): raise ValueError("compressed APEX is not a ZIP container")
  with zipfile.ZipFile(src) as z:
