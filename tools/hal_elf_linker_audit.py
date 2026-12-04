@@ -75,13 +75,12 @@ def parse_linker_configs(root, partition, errors):
                     if isinstance(value, dict):
                         for key, child in value.items():
                             name = prefix + ("." if prefix else "") + str(key)
-                            if isinstance(child, (dict, list)):
-                                flatten(child, name)
-                            elif "namespace." in name or name in ("dir.system", "dir.vendor", "dir.product", "dir.odm"):
-                                props.setdefault(name, []).append({"value": str(child), "line": None})
+                            flatten(child, name)
                     elif isinstance(value, list):
                         for index, child in enumerate(value):
                             flatten(child, prefix + "." + str(index))
+                    elif "namespace." in prefix or prefix in ("dir.system", "dir.vendor", "dir.product", "dir.odm"):
+                        props.setdefault(prefix, []).append({"value": str(value), "line": None})
                 flatten(parsed)
             else:
                 for line_no, line in enumerate(content.splitlines(), 1):
