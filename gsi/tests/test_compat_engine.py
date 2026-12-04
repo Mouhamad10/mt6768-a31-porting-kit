@@ -270,6 +270,6 @@ class EngineTests(unittest.TestCase):
             self.assertEqual("needs-review",stage["status"])
             self.assertEqual(1,stage["details"]["invalid_count"])
             self.assertEqual(1,stage["details"]["multi_root_or_fragment_count"])
-            self.assertEqual(1,stage["details"]["empty_placeholder_count")
+            self.assertEqual(1,stage["details"]["empty_placeholder_count"])
 
 if __name__=="__main__": unittest.main()
