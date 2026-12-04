@@ -1,0 +1,31 @@
+name: HAL ELF Linker audit tests
+
+on:
+  push:
+    branches: [a31-erofs-forensic-audit]
+    paths:
+      - 'tools/hal_elf_linker_audit.py'
+      - 'tests/test_hal_elf_linker_audit.py'
+      - '.github/workflows/hal-elf-linker-audit.yml'
+  pull_request:
+    paths:
+      - 'tools/hal_elf_linker_audit.py'
+      - 'tests/test_hal_elf_linker_audit.py'
+      - '.github/workflows/hal-elf-linker-audit.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hal-elf-linker-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run HAL ELF Linker regression tests
+        run: python3 -m unittest discover -s tests -p 'test_hal_elf_linker_audit.py' -v
+      - name: Check CLI help
+        run: python3 tools/hal_elf_linker_audit.py --help
