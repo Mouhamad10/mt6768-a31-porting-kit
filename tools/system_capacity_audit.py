@@ -43,6 +43,33 @@ def assess(image: Path, profile_data: dict[str, Any], model: str = "SM-A315F") -
         headroom = max(0, limit - image_size)
         status = "PASS_FIT" if fits else "BLOCKED_OVERSIZE"
 
+    group_max = profile.get("system_partition_group_maximum_size_bytes")
+    group_allocated = profile.get("super_group_allocated_partition_bytes")
+    alignment = profile.get("super_partition_alignment_bytes")
+    group_data_verified = (
+        positive_int(group_max) and positive_int(group_allocated)
+        and positive_int(alignment) and profile.get("system_partition_group") is not None
+    )
+    resize_target = None
+    resize_growth = None
+    group_headroom = None
+    resize_fits_group = None
+    remaining_group_headroom = None
+    if group_data_verified and verified:
+        resize_target = ((image_size + alignment - 1) // alignment) * alignment
+        resize_growth = max(0, resize_target - limit)
+        group_headroom = max(0, group_max - group_allocated)
+        resize_fits_group = resize_growth <= group_headroom
+        remaining_group_headroom = max(0, group_headroom - resize_growth)
+        if fits:
+            resize_status = "NOT_REQUIRED_IMAGE_FITS_CURRENT_PARTITION"
+        elif resize_fits_group:
+            resize_status = "STOCK_GROUP_HEADROOM_SUFFICIENT_LIVE_DEVICE_CONFIRMATION_REQUIRED"
+        else:
+            resize_status = "INSUFFICIENT_STOCK_GROUP_HEADROOM"
+    else:
+        resize_status = "NOT_VERIFIED_GROUP_METADATA_OR_PARTITION_CAPACITY"
+
     return {
         "schema": "a31-system-capacity-audit-v1",
         "status": status,
@@ -61,6 +88,16 @@ def assess(image: Path, profile_data: dict[str, Any], model: str = "SM-A315F") -
         "super_allocated_partition_bytes": profile.get("super_allocated_partition_bytes"),
         "super_unallocated_bytes": profile.get("super_unallocated_bytes"),
         "system_partition_resize_status": profile.get("system_partition_resize_status", "not_verified"),
+        "system_partition_group": profile.get("system_partition_group"),
+        "system_partition_group_maximum_size_bytes": group_max if positive_int(group_max) else None,
+        "super_group_allocated_partition_bytes": group_allocated if positive_int(group_allocated) else None,
+        "system_partition_group_headroom_bytes": group_headroom,
+        "system_partition_resize_alignment_bytes": alignment if positive_int(alignment) else None,
+        "system_partition_resize_candidate_bytes": resize_target,
+        "system_partition_resize_growth_bytes": resize_growth,
+        "system_partition_resize_candidate_fits_stock_group": resize_fits_group,
+        "system_partition_group_headroom_after_resize_bytes": remaining_group_headroom,
+        "system_partition_resize_candidate_status": resize_status,
         "flash_ready": verified and fits is True,
         "limitations": [
             "A fit check against the current logical system partition does not prove bootability.",
