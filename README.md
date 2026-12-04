@@ -587,3 +587,10 @@ The GSI workflow now publishes `hal-elf-linker-audit.json`: ELF `DT_NEEDED` depe
 ### EROFS LZ4 / LZ4HC rebuild and post-build verification (Stage 7)
 
 Both compression modes remain supported; the GSI workflow defaults to LZ4HC level 12. The regression pipeline builds and mounts both modes, checks file/symlink round-trips, validates `fsck.erofs`, and exercises AOSP dynamic-super extraction for both slots. The image workflow verifies the rebuilt EROFS by read-only mount plus full source/output metadata comparison. A prior real One UI 9.5 build is recorded with image SHA-256 and 8,147-entry metadata PASS in [docs/erofs-rebuild-verification.md](docs/erofs-rebuild-verification.md). Boot is not inferred from build success.
+
+
+## A31 boot-compatibility repairs
+
+- Compressed APEX containers are transactionally flattened to their embedded signed original_apex payloads before EROFS rebuild; see docs/apex-compatibility-repair.md. Original containers are backed up and SHA-256 checked.
+- Framework DEX audit recognizes the DEX 041 extended 0x78-byte header instead of incorrectly rejecting it as a non-standard 0x70-byte header.
+- These are System-tree changes. No unverified binary offsets are transplanted from the SM-A315G ColorOS donor, and no Vendor/kernel files are modified by this stage.
