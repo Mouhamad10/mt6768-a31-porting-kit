@@ -155,9 +155,16 @@ python3 tools/port_engine.py path/to/boot.log --report port-engine-report.json -
 
 # Read-only property-context audit / other subsystem audits:
 # See each tool's --help and docs/06-gsi-porting.md before running.
+
+# Compare system-side property_contexts with separately extracted A31 vendor/odm:
+python3 gsi/property_contexts_audit.py system_tree \
+  --compare-tree vendor_tree --compare-tree odm_tree \
+  --output property-context-cross-tree.json
 ```
 
 Do not treat a report, a suggested historical patch, or a generated proposal as applied. Review the report and proposal, verify every precondition, then use the explicit apply path only after the patch has a target-specific justification and a rollback plan.
+
+The property-context audit is read-only. Its optional repeatable `--compare-tree` input can compare a GSI/system tree with separately extracted target vendor/odm trees; rules are tagged by source so cross-partition duplicate prefixes and differing contexts are traceable. It does not decide Android property-info precedence or repair rules. Prefix/exact overlaps remain review candidates until checked with the matching Android release parser.
 
 ### Two known One UI 9.5 boot blockers recorded in the signature database
 
