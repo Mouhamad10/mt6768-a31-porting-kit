@@ -1,9 +1,12 @@
 import importlib.util
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "tools" / "vendor_gsi_bridge.py"
+sys.path.insert(0, str(SCRIPT.parent))
+import patch_transaction as tx
 SPEC = importlib.util.spec_from_file_location("vendor_gsi_bridge", SCRIPT)
 MOD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MOD)
@@ -25,27 +28,40 @@ class VendorGsiBridgeTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_engine(self, apply=False):
-        import subprocess, sys
+        import subprocess
         report = self.root / "report.json"
+        transaction_report = self.root / "transaction.json"
+        backup_dir = self.root / "backups"
         cmd = [sys.executable, str(SCRIPT), "--vendor-root", str(self.vendor),
-               "--system-root", str(self.system), "--report", str(report)]
+               "--system-root", str(self.system), "--report", str(report),
+               "--transaction-report", str(transaction_report),
+               "--backup-dir", str(backup_dir)]
         if apply:
             cmd.append("--apply")
-        return subprocess.run(cmd, check=True, capture_output=True, text=True), report
+        proc = subprocess.run(cmd, check=True, capture_output=True, text=True)
+        return proc, report, transaction_report, backup_dir
 
-    def test_copy_only_with_exact_gsi_reference(self):
+    def test_copy_only_with_exact_gsi_reference_and_transactional_rollback(self):
         (self.system / "build.prop").write_text(
             "ro.build.version.sdk=37\nmedia.settings.xml=/vendor/etc/media_profiles_vendor.xml\n"
         )
-        self.run_engine(apply=True)
+        _, report_path, transaction_report, backup_dir = self.run_engine(apply=True)
         dst = self.vendor / "etc" / "media_profiles_vendor.xml"
         self.assertTrue(dst.is_file())
         self.assertEqual(dst.read_bytes(), (self.vendor / "etc" / "media_profiles_V1_0.xml").read_bytes())
+        report = __import__("json").loads(report_path.read_text())
+        self.assertEqual(report["status"], "PATCHED")
+        self.assertEqual(report["mutations"][0]["operation"], "transactional_copy")
+        self.assertEqual(__import__("json").loads(transaction_report.read_text())["status"], "applied")
+        tx.rollback(transaction_report, self.vendor, backup_dir)
+        self.assertFalse(dst.exists())
 
     def test_no_copy_without_exact_reference(self):
         (self.system / "build.prop").write_text("ro.build.version.sdk=37\n")
-        self.run_engine(apply=True)
+        _, _, transaction_report, backup_dir = self.run_engine(apply=True)
         self.assertFalse((self.vendor / "etc" / "media_profiles_vendor.xml").exists())
+        self.assertFalse(transaction_report.exists())
+        self.assertFalse(backup_dir.exists())
 
     def test_never_overwrites_existing_vendor_file(self):
         (self.system / "build.prop").write_text(
