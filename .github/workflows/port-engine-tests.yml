@@ -36,6 +36,12 @@ jobs:
           "$BIN" -h >/dev/null 2>&1
       - name: Unit tests
         run: python3 -m unittest discover -s tests -v
+      - name: Compressed APEX and DEX 041 repair tests
+        run: |
+          python3 -m py_compile tools/apex_flatten.py tools/framework_dex_audit.py
+          python3 -m unittest discover -s tools/tests -p 'test_apex_flatten.py' -v
+          python3 -m unittest discover -s tools/tests -p 'test_framework_dex_audit.py' -v
+
       - name: Verify guarded patch apply, post-image hashes and rollback
         run: |
           python3 -m unittest discover -s tests -p 'test_system_patch.py' -v
