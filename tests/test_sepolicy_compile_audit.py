@@ -94,6 +94,8 @@ class SepolicyCompileAuditTests(unittest.TestCase):
         report=json.loads(self.report.read_text())
         self.assertEqual(report["status"],"PASS")
         self.assertGreater(report["output_policy_size"],0)
+        self.assertNotIn("Usage:", report["host_secilc_version"])
+        self.assertIn(report["host_secilc_version_source"], ("--version", "dpkg-query:secilc", "dpkg-query failed", "--version unsupported"))
 
     def test_policy_version_above_target_kernel_max_is_blocked(self):
         self.write_matrix(33)
