@@ -59,7 +59,7 @@ jobs:
           {
             echo "## A315F Vendor fstab patch"
             echo "- Source: authentic Samsung SM-A315F FUS Vendor, firmware A315FXXS5DXB1"
-            echo "- Removed only the mandatory `product /product` fstab entry."
+            echo "- Removed the mandatory Product mount entry from Vendor fstab."
             echo "- Kept Vendor, ODM, system, AVB, encryption and all other entries unchanged."
             echo "- No System image, LP metadata, kernel, or SELinux policy was changed."
             echo "- This is an ext4 image integrity check, not a device boot test."
@@ -76,8 +76,14 @@ jobs:
           name: a31-a315f-vendor-product-removed-mosey-vintf
           path: |
             work/output/vendor-mosey-vintf.img
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload Vendor patch reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: a31-a315f-vendor-patch-report
+          path: |
             work/output/vendor-mosey-vintf.sha256
-            work/output/vendor-patched.img
             work/output/vendor-patched.sha256
             work/output/vendor-fstab-verified.txt
             work/output/fstab.mt6768
