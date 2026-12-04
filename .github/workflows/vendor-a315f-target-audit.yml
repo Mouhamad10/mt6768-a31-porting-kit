@@ -38,6 +38,10 @@ on:
         description: "Optional exact target logical System size in bytes after device-specific repartition; overrides stock FUS System size only"
         required: false
         default: ""
+      vendor_patch_run_id:
+        description: "Workflow run that produced the A315F Vendor image with the removed Product fstab entry"
+        required: false
+        default: "47416037896"
       kernel_base_version:
         description: "A31 Android kernel base version (not the A41 kernel)"
         required: false
@@ -91,14 +95,28 @@ jobs:
           repository: Mouhamad10/mt6768-a31-porting-kit
           run-id: 47381622264
           github-token: ${{ github.token }}
+      - name: Download Vendor image with Product fstab entry removed
+        uses: actions/download-artifact@v4
+        with:
+          name: a31-a315f-vendor-product-removed
+          path: work/vendor-patched-artifact
+          repository: Mouhamad10/mt6768-a31-porting-kit
+          run-id: ${{ inputs.vendor_patch_run_id || '47416037896' }}
+          github-token: ${{ github.token }}
       - name: Verify authentic Vendor provenance and extract ext4 read-only
         run: |
           set -euo pipefail
           mkdir -p work/vendor work/vendor/vendor-a315f-root work/vendor/vendor-a315f-mount
           (cd work/vendor-artifact && sha256sum -c vendor/vendor-source.sha256)
-          cp work/vendor-artifact/vendor/vendor.img work/vendor/vendor-a315f.img
-          test "$(stat -c%s work/vendor/vendor-a315f.img)" = "793567232"
-          echo "c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6  work/vendor/vendor-a315f.img" | sha256sum -c -
+          test -s work/vendor-patched-artifact/vendor-patched.img
+          PATCHED_SHA="$(awk '{print $1}' work/vendor-patched-artifact/vendor-patched.sha256)"
+          echo "$PATCHED_SHA  work/vendor-patched-artifact/vendor-patched.img" | sha256sum -c -
+          test -s work/vendor-patched-artifact/fstab.mt6768
+          ! grep -qE '^[[:space:]]*product[[:space:]]+/product[[:space:]]' work/vendor-patched-artifact/fstab.mt6768
+          grep -qE '^[[:space:]]*vendor[[:space:]]+/vendor[[:space:]]' work/vendor-patched-artifact/fstab.mt6768
+          cp work/vendor-patched-artifact/vendor-patched.img work/vendor/vendor-a315f.img
+          test "$(stat -c%s work/vendor/vendor-a315f.img)" = "770576384"
+          echo "$PATCHED_SHA  work/vendor/vendor-a315f.img" | sha256sum -c -
           python3 - <<'PY'
           import json
           p=json.load(open("work/vendor-artifact/vendor/vendor-provenance.json"))
@@ -126,6 +144,7 @@ jobs:
           sudo umount work/vendor/vendor-a315f-mount
           sudo chown -R "$USER":"$USER" work/vendor/vendor-a315f-root
           test -s work/vendor/vendor-a315f-root/etc/selinux/vendor_property_contexts
+          ! grep -qE '^[[:space:]]*product[[:space:]]+/product[[:space:]]' work/vendor/vendor-a315f-root/etc/fstab.*
 
       - name: Download verified A31 EROFS system image artifact
         uses: actions/download-artifact@v4
