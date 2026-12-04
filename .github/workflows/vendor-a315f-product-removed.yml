@@ -25,7 +25,7 @@ jobs:
       - name: Install ext4 tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends e2fsprogs
+          sudo apt-get install -y --no-install-recommends e2fsprogs attr
       - name: Download authentic A315F Vendor artifact
         uses: actions/download-artifact@v4
         with:
@@ -45,6 +45,10 @@ jobs:
           sudo bash tools/patch_vendor_fstab.sh work/output/vendor.img product --mode delete
           test -s work/output/vendor-patched.img
           test -s work/output/fstab.mt6768
+          sudo bash tools/add_mosey_vintf_stub.sh work/output/vendor-patched.img
+          test -s work/output/vendor-mosey-vintf.img
+          test -s work/output/manifest_mosey.xml
+          test -s work/output/mosey-vintf-stub-report.txt
           if grep -nE '^[[:space:]]*product[[:space:]]+/product[[:space:]]' work/output/fstab.mt6768; then
             echo "::error::A /product mount remains in Vendor fstab"
             exit 1
@@ -69,12 +73,17 @@ jobs:
       - name: Upload patched Vendor and verification
         uses: actions/upload-artifact@v4
         with:
-          name: a31-a315f-vendor-product-removed
+          name: a31-a315f-vendor-product-removed-mosey-vintf
           path: |
+            work/output/vendor-mosey-vintf.img
+            work/output/vendor-mosey-vintf.sha256
             work/output/vendor-patched.img
             work/output/vendor-patched.sha256
             work/output/vendor-fstab-verified.txt
             work/output/fstab.mt6768
             work/output/vendor-sepolicy-report.txt
+            work/output/manifest_mosey.xml
+            work/output/mosey-manifest-selinux-label.txt
+            work/output/mosey-vintf-stub-report.txt
           if-no-files-found: error
           retention-days: 30
