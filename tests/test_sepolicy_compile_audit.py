@@ -132,7 +132,7 @@ class SepolicyCompileAuditTests(unittest.TestCase):
 
     def test_nlmsg_xperm_is_blocked_for_kernel_without_netlink_xperm(self):
         path=self.system/"system/etc/selinux/plat_sepolicy.cil"
-        path.write_text("\\n(permissionx route_messages (nlmsg netlink_route_socket (0x12)))\\n(allowx domain_a domain_b route_messages)\\n")
+        path.write_text("\\n(permissionx route_messages (nlmsg netlink_route_socket (0x12)))\\n(allowx domain_a domain_b socket_class route_messages)\\n")
         fake=self.fake_secilc()
         result=self.run_cli(fake,"--target-kernel-policy-max","31",
                             "--target-kernel-nlmsg-xperm","unsupported")
