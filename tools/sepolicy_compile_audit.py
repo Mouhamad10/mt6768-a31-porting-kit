@@ -115,6 +115,14 @@ def scan_cil_features(files):
             found["netlink_xperm_policycap"] = True
             line = source.count("\n", 0, match.start()) + 1
             evidence.append({"path": str(path), "line": line, "feature": "netlink_xperm_policycap"})
+        for match in nlmsg_token_pattern.finditer(source):
+            found["nlmsg_token_count"] += 1
+            line = source.count("\n", 0, match.start()) + 1
+            evidence.append({"path": str(path), "line": line, "feature": "nlmsg_token"})
+        for match in xperm_rule_pattern.finditer(source):
+            found["xperm_rule_count"] += 1
+            line = source.count("\n", 0, match.start()) + 1
+            evidence.append({"path": str(path), "line": line, "feature": "xperm_rule", "rule": match.group(1)})
     return {**found, "evidence": evidence}
 
 
