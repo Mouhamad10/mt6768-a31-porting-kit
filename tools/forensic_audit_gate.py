@@ -129,6 +129,7 @@ def assess(
     )
 
     blockers: list[str] = []
+    warnings: list[str] = []
     if not pair_assessment_complete:
         blockers.append("A31 pair assessment is missing or incomplete; target/system/vendor identity cannot be verified.")
     if not vendor_bridge_complete:
@@ -162,7 +163,6 @@ def assess(
                 "The aligned System resize candidate exceeds the verified stock LP group headroom "
                 f"({resize_group_headroom} bytes available)."
             )
-    warnings: list[str] = []
     if sepolicy.get("target_kernel_feature_compatible") is False:
         blockers.append("The scanned CIL contains active nlmsg extended-permission rules, but the target kernel lacks netlink_xperm support.")
     elif sepolicy.get("target_kernel_feature_compatible") is None:
