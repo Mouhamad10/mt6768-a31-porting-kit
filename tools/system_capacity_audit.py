@@ -37,6 +37,8 @@ def lp_metadata_values(lp_report: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(system, dict) or not positive_int(system.get("size_bytes")):
         raise ValueError("LP metadata report has no valid system partition size")
     group_name = system.get("group_name")
+    if not isinstance(group_name, str) or not group_name:
+        raise ValueError("LP metadata System partition has no valid group name")
     capacity = lp_report.get("capacity_analysis")
     groups = capacity.get("groups") if isinstance(capacity, dict) else None
     if not isinstance(groups, list):
@@ -54,6 +56,14 @@ def lp_metadata_values(lp_report: dict[str, Any]) -> dict[str, Any]:
     total_allocated = capacity.get("total_allocated_partition_bytes")
     if not positive_int(total_allocated):
         raise ValueError("LP metadata report has no total allocated partition size")
+    group_allocated_sum = sum(
+        item.get("allocated_partition_bytes", 0)
+        for item in groups if isinstance(item, dict)
+        and isinstance(item.get("allocated_partition_bytes", 0), int)
+        and not isinstance(item.get("allocated_partition_bytes", 0), bool)
+    )
+    if group_allocated_sum != total_allocated:
+        raise ValueError("LP metadata group allocations do not sum to total allocated partition bytes")
     backing = lp_report.get("backing_block_device")
     if not isinstance(backing, dict):
         raise ValueError("LP metadata report has no backing block device metadata")
