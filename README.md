@@ -764,3 +764,28 @@ its final artifact/report must be checked before changing the SELinux status.
    Lumi Vendor remains audit-only.
 6. Verify exact System LP capacity, then perform a controlled A31 mount/boot test and
    collect fresh ramoops. No flash readiness or boot success is claimed now.
+
+
+### A315F LP metadata recovery and System capacity blocker — 2026-12-04
+
+The exact Samsung FUS AP package was reprocessed in run [#14 / 47381622264](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47381622264).
+Its `super-extraction-report.json` proves the stock LP metadata copy 0 layout:
+`super=6,794,772,480` bytes; alignment `1,048,576`; group `main`
+maximum `6,790,578,176` bytes; allocated `6,200,852,480`; headroom
+`589,725,696` bytes. The group contains system `4,282,175,488`, vendor
+`793,567,232`, product `1,120,759,808`, and odm `4,349,952` bytes.
+
+Run #60 System image is `4,556,623,872` bytes, so it exceeds the current System
+logical partition by `274,448,384` bytes. The 1 MiB-aligned resize candidate is
+`4,557,111,296` bytes, requiring `274,935,808` bytes of group growth and leaving
+`314,789,888` bytes under the stock `main` group maximum. This proves the candidate
+fits the **stock FUS group ceiling**, not that the current phone has the same LP metadata.
+No resize, super repack or flash was performed. Live-device `lpdump`, active
+`blockdev --getsize64`, metadata slot, group maximum and alignment remain mandatory.
+The current image remains blocked for the current partition and is not flash-ready.
+
+Forensic run [#96 / 47380918592](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47380918592)
+completed static audit execution successfully against the exact A315F pair, then
+correctly failed the compatibility gate on the current-partition oversize. The
+group-aware capacity code in this branch now reports the aligned resize candidate
+and remaining group headroom separately; a candidate never sets `flash_ready=true`.
