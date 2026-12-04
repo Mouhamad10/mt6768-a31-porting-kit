@@ -351,6 +351,8 @@ def matrix_compatibility(target_entries, donor_entries, parse_errors, target_roo
 
 
 def compare(target, donor):
+    target = pathlib.Path(target)
+    donor = pathlib.Path(donor)
     parse_errors = {"target": [], "donor": []}
     target_root_metadata = []
     donor_root_metadata = []
