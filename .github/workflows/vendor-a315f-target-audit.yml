@@ -12,6 +12,17 @@ on:
       - "tools/vintf_compare.py"
       - "tools/sepolicy_compile_audit.py"
       - "tools/forensic_audit_gate.py"
+  pull_request:
+    branches: [vendor-lumi-gsi-bridge]
+    paths:
+      - ".github/workflows/vendor-a315f-target-audit.yml"
+      - "tools/a31_pair_assessment.py"
+      - "tools/vendor_gsi_bridge.py"
+      - "tools/system_tree_audit.py"
+      - "gsi/property_contexts_audit.py"
+      - "tools/vintf_compare.py"
+      - "tools/sepolicy_compile_audit.py"
+      - "tools/forensic_audit_gate.py"
   workflow_dispatch:
     inputs:
       system_image_run_id:
@@ -39,7 +50,15 @@ jobs:
       - name: Install EROFS, ext4 and ELF tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs binutils curl gzip python3 secilc
+          sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs binutils curl gzip python3
+          # Ubuntu 24.04's secilc 3.5 only understands ioctl permissionx.
+          # Android 17 CIL can contain nlmsg permissionx; use the signed Ubuntu
+          # 26.10 (stonking) SELinux 3.11 packages with the matching libsepol.
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu stonking universe" | sudo tee /etc/apt/sources.list.d/selinux-stonking.list
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y --no-install-recommends "libsepol2=3.11-1" "secilc=3.11-1"
+          test "$(dpkg-query -W -f='${Version}' libsepol2)" = "3.11-1"
+          test "$(dpkg-query -W -f='${Version}' secilc)" = "3.11-1"
 
       - name: Download previously verified A315F-labelled Lumi vendor artifact
         uses: actions/download-artifact@v4
