@@ -460,7 +460,6 @@ def vendor_account_reference_evidence(system_root: Path, vendor_root: Path) -> d
         system_root / "system/product/etc/init",
         system_root / "product/etc/init",
         vendor_root / "etc/init",
-        vendor_root / "etc/init/hw",
     ]
     for root in roots:
         if not root.is_dir():
