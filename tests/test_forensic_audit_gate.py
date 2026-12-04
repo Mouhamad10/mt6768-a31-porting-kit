@@ -110,6 +110,14 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertFalse(report["ci_gate_passed"])
         self.assertEqual(report["pair"]["flash_readiness"], "NOT_ASSESSED")
 
+    def test_wrong_target_model_or_kernel_fails_pair_identity_gate(self):
+        sepolicy, pair, vintf = fixtures()
+        pair["target"]["model"] = "SM-A315G"
+        report = gate.assess(sepolicy, pair, vintf)
+        self.assertFalse(report["pair_assessment_complete"])
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertFalse(report["target_identity_valid"])
+
     def test_vintf_parse_errors_fail_gate(self):
         report = gate.assess(*fixtures(parse_errors=[{"file": "broken.xml"}]))
         self.assertFalse(report["ci_gate_passed"])
