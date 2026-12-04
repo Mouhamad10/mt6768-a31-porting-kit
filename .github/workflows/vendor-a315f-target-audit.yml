@@ -39,9 +39,9 @@ on:
         required: false
         default: ""
       vendor_patch_run_id:
-        description: "Workflow run that produced the A315F Vendor image with the removed Product fstab entry"
+        description: "Workflow run that produced the A315F Vendor image with Product removed and the Mosey VINTF declaration"
         required: false
-        default: "47416037896"
+        default: "47417384476"
       kernel_base_version:
         description: "A31 Android kernel base version (not the A41 kernel)"
         required: false
@@ -95,27 +95,43 @@ jobs:
           repository: Mouhamad10/mt6768-a31-porting-kit
           run-id: 47381622264
           github-token: ${{ github.token }}
-      - name: Download Vendor image with Product fstab entry removed
+      - name: Download Vendor image with Product removed and Mosey VINTF declaration
         uses: actions/download-artifact@v4
         with:
-          name: a31-a315f-vendor-product-removed
+          name: a31-a315f-vendor-product-removed-mosey-vintf
           path: work/vendor-patched-artifact
           repository: Mouhamad10/mt6768-a31-porting-kit
-          run-id: ${{ inputs.vendor_patch_run_id || '47416037896' }}
+          run-id: ${{ inputs.vendor_patch_run_id || '47417384476' }}
+          github-token: ${{ github.token }}
+      - name: Download small Vendor patch verification report
+        uses: actions/download-artifact@v4
+        with:
+          name: a31-a315f-vendor-patch-report
+          path: work/vendor-patch-report
+          repository: Mouhamad10/mt6768-a31-porting-kit
+          run-id: ${{ inputs.vendor_patch_run_id || '47417384476' }}
           github-token: ${{ github.token }}
       - name: Verify authentic Vendor provenance and extract ext4 read-only
         run: |
           set -euo pipefail
           mkdir -p work/vendor work/vendor/vendor-a315f-root work/vendor/vendor-a315f-mount
           (cd work/vendor-artifact && sha256sum -c vendor/vendor-source.sha256)
-          test -s work/vendor-patched-artifact/vendor-patched.img
-          PATCHED_SHA="$(awk '{print $1}' work/vendor-patched-artifact/vendor-patched.sha256)"
-          echo "$PATCHED_SHA  work/vendor-patched-artifact/vendor-patched.img" | sha256sum -c -
-          test -s work/vendor-patched-artifact/fstab.mt6768
-          ! grep -qE '^[[:space:]]*product[[:space:]]+/product[[:space:]]' work/vendor-patched-artifact/fstab.mt6768
-          grep -qE '^[[:space:]]*vendor[[:space:]]+/vendor[[:space:]]' work/vendor-patched-artifact/fstab.mt6768
-          cp work/vendor-patched-artifact/vendor-patched.img work/vendor/vendor-a315f.img
-          test "$(stat -c%s work/vendor/vendor-a315f.img)" = "770576384"
+          test -s work/vendor-patched-artifact/vendor-mosey-vintf.img
+          PATCHED_SHA="$(awk '{print $1}' work/vendor-patch-report/vendor-mosey-vintf.sha256)"
+          echo "$PATCHED_SHA  work/vendor-patched-artifact/vendor-mosey-vintf.img" | sha256sum -c -
+          test -s work/vendor-patch-report/fstab.mt6768
+          ! grep -qE '^[[:space:]]*product[[:space:]]+/product[[:space:]]' work/vendor-patch-report/fstab.mt6768
+          grep -qE '^[[:space:]]*vendor[[:space:]]+/vendor[[:space:]]' work/vendor-patch-report/fstab.mt6768
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          m=ET.parse("work/vendor-patch-report/manifest_mosey.xml").getroot()
+          h=m.find("./hal")
+          assert m.get("type")=="device" and h is not None and h.get("format")=="aidl"
+          assert h.findtext("name")=="com.google.android.moseyservice"
+          assert h.findtext("fqname")=="IMoseyService/default"
+          PY
+          cp work/vendor-patched-artifact/vendor-mosey-vintf.img work/vendor/vendor-a315f.img
+          echo "$PATCHED_SHA  work/vendor/vendor-a315f.img" | sha256sum -c -
           echo "$PATCHED_SHA  work/vendor/vendor-a315f.img" | sha256sum -c -
           python3 - <<'PY'
           import json
@@ -145,6 +161,7 @@ jobs:
           sudo chown -R "$USER":"$USER" work/vendor/vendor-a315f-root
           test -s work/vendor/vendor-a315f-root/etc/selinux/vendor_property_contexts
           ! grep -qE '^[[:space:]]*product[[:space:]]+/product[[:space:]]' work/vendor/vendor-a315f-root/etc/fstab.*
+          test -s work/vendor/vendor-a315f-root/etc/vintf/manifest/manifest_mosey.xml
 
       - name: Download verified A31 EROFS system image artifact
         uses: actions/download-artifact@v4
