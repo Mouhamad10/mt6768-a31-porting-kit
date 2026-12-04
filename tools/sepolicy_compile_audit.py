@@ -90,10 +90,10 @@ def scan_cil_features(files):
     found = {"nlmsg_xperm": False, "ioctl_xperm": False, "netlink_xperm_policycap": False}
     evidence = []
     permission_pattern = re.compile(
-        r"\\(\\s*permissionx\\s+([^\\s()]+)\\s+\\(\\s*(nlmsg|ioctl)\\b",
+        r"\(\s*permissionx\s+([^\s()]+)\s+\(\s*(nlmsg|ioctl)\b",
         re.S,
     )
-    policycap_pattern = re.compile(r"\\(\\s*policycap\\s+netlink_xperm\\b")
+    policycap_pattern = re.compile(r"\(\s*policycap\s+netlink_xperm\b")
     for path in files:
         try:
             source = path.read_text(errors="replace")
@@ -101,7 +101,7 @@ def scan_cil_features(files):
             continue
         # CIL comments begin with ';'. Ignore them so examples in comments do not
         # become false positive feature requirements.
-        source = re.sub(r";[^\\n]*", "", source)
+        source = re.sub(r";[^\n]*", "", source)
         for match in permission_pattern.finditer(source):
             name, kind = match.group(1), match.group(2)
             key = "nlmsg_xperm" if kind == "nlmsg" else "ioctl_xperm"
