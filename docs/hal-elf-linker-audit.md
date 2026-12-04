@@ -46,3 +46,8 @@ The GSI workflow additionally downloads the published A31 Lumi vendor reference 
 When verification and mount succeed, the workflow passes `--vendor-tree vendor-root` and records cross-partition dependency candidates. If download, hash verification, decompression or read-only mount fails, it records the reason and runs the system-only audit; vendor dependencies remain explicitly unassessed. The mounted image is never modified.
 
 This is the published Lumi vendor reference, not a claim that every user's currently flashed vendor partition is byte-identical. If the device uses a different vendor build, compare against that exact extracted vendor tree before making a final device-specific compatibility decision.
+
+
+## APEX provider coverage
+
+The audit can mount flat APEX payload images read-only with --scan-apex-payloads. ELF SONAME/DT_NEEDED providers inside APEX payloads are then included in dependency resolution; this prevents ordinary APEX-resident libraries (runtime, ICU, stats and tethering libraries) from being falsely reported as absent from System/Vendor trees. Each payload is unmounted after scanning. This remains static evidence and does not emulate linker namespaces or prove runtime loading.
