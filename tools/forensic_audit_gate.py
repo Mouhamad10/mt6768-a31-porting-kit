@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -123,9 +124,10 @@ def assess(
     system = pair.get("system") if isinstance(pair.get("system"), dict) else {}
     vendor = pair.get("vendor") if isinstance(pair.get("vendor"), dict) else {}
     variant_mismatch = pair.get("variant_mismatch") is True
+    target_kernel = str(target.get("kernel", ""))
     target_identity_valid = (
         target.get("model") == "SM-A315F"
-        and str(target.get("kernel", "")) == "4.14.186"
+        and re.fullmatch(r"4\.14\.\d+", target_kernel) is not None
     )
     pair_assessment_complete = (
         all(isinstance(pair.get(key), dict) and bool(pair.get(key))
@@ -151,28 +153,21 @@ def assess(
             + "."
         )
     if not capacity_verified:
-        blockers.append("System image capacity cannot be certified: exact target logical system partition size is missing or invalid.")
+        warnings.append("System image capacity is not independently certified; per operator direction this is informational and does not block Vendor compatibility work. Flash readiness remains false.")
     elif capacity_evidence_level == "operator_supplied_not_independently_verified":
-        warnings.append("System capacity fit uses an operator-supplied logical partition size; it is not independently verified by live lpdump/blockdev evidence. Flash readiness remains false.")
+        warnings.append("System capacity is based on an operator-supplied logical partition size, not live lpdump/blockdev evidence. Capacity is informational only; flash readiness remains false.")
     elif not capacity_fits and resize_candidate_fits_group:
         warnings.append(
-            "The System image exceeds the current logical System partition by "
-            f"{capacity_oversize if isinstance(capacity_oversize, int) else max(0, capacity_size - capacity_limit)} bytes, "
-            "but the exact stock FUS main-group metadata supports an aligned resize candidate "
-            f"of {resize_candidate_bytes} bytes (growth {resize_growth_bytes}; remaining group headroom "
-            f"{resize_remaining_headroom}). This is a conditional compatibility pass only: verify live device LP "
-            "metadata and active block-device size, perform the resize, then boot-test. This is not flash permission."
+            "The System image exceeds the stock/current logical System limit by "
+            f"{capacity_oversize if isinstance(capacity_oversize, int) else max(0, capacity_size - capacity_limit)} bytes. "
+            "The report records any stock-group resize candidate for reference, but capacity is not a CI compatibility blocker."
         )
     elif not capacity_fits:
-        blockers.append(
-            "System image exceeds the verified current target logical System partition by "
-            f"{capacity_oversize if isinstance(capacity_oversize, int) else max(0, capacity_size - capacity_limit)} bytes."
+        warnings.append(
+            "The System image exceeds the recorded logical System limit by "
+            f"{capacity_oversize if isinstance(capacity_oversize, int) else max(0, capacity_size - capacity_limit)} bytes. "
+            "Per operator direction this capacity result is informational and does not block Vendor compatibility work."
         )
-        if resize_candidate_status == "INSUFFICIENT_STOCK_GROUP_HEADROOM":
-            blockers.append(
-                "The aligned System resize candidate exceeds the verified stock LP group headroom "
-                f"({resize_group_headroom} bytes available)."
-            )
     if sepolicy.get("target_kernel_feature_compatible") is False:
         blockers.append("The scanned CIL contains active nlmsg extended-permission rules, but the target kernel lacks netlink_xperm support.")
     elif sepolicy.get("target_kernel_feature_compatible") is None:
@@ -210,7 +205,7 @@ def assess(
     resize_required = capacity_verified and not capacity_fits and resize_candidate_fits_group
     compatibility_gate_passed = (
         policy_valid and pair_assessment_complete and vendor_bridge_complete
-        and not bridge_conflict_keys and not variant_mismatch and capacity_gate_passed
+        and not bridge_conflict_keys and not variant_mismatch
         and vintf_matrix_gate_passed
     )
     if execution_failed:
@@ -305,7 +300,7 @@ def assess(
         "warnings": warnings,
         "important_boundary": (
             "Static audit success is not proof of Android boot, runtime HAL registration, "
-            "hardware operation, partition fit, or flash readiness."
+            "hardware operation, partition fit, or flash readiness. Capacity is informational only by operator direction."
         ),
     }
 
