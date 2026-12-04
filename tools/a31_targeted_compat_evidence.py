@@ -420,6 +420,110 @@ def compressed_apex_evidence(system_root: Path) -> dict[str, Any]:
     return {"count": len(results), "packages": results}
 
 
+KNOWN_SAMSUNG_VENDOR_IDS = {
+    "vendor_dsms": {"uid": 5031, "gid": 5031, "evidence": "Samsung A34/S23 FE vendor group and AID_VENDOR_DSMS definitions"},
+    "vendor_knoxcore": {"uid": 5250, "gid": 5250, "evidence": "Samsung A34/S23 FE vendor account definitions"},
+    "vendor_audit": {"uid": 5555, "gid": 5555, "evidence": "Samsung A34/S23 FE vendor account definitions"},
+    "vendor_secdir": {"uid": 5050, "gid": 5050, "evidence": "Samsung A34/S23 FE vendor group definitions"},
+    "vendor_flush_group": {"uid": None, "gid": 5666, "evidence": "Samsung A34/S23 FE vendor group definitions"},
+}
+
+
+def vendor_account_reference_evidence(system_root: Path, vendor_root: Path) -> dict[str, Any]:
+    passwd_path = vendor_root / "etc/passwd"
+    group_path = vendor_root / "etc/group"
+    passwd_text = safe_text(passwd_path)
+    group_text = safe_text(group_path)
+    passwd = {}
+    groups = {}
+    for line in passwd_text.splitlines():
+        if line and not line.startswith("#"):
+            fields = line.split(":")
+            if len(fields) >= 4:
+                try:
+                    passwd[fields[0]] = {"uid": int(fields[2]), "gid": int(fields[3])}
+                except ValueError:
+                    pass
+    for line in group_text.splitlines():
+        if line and not line.startswith("#"):
+            fields = line.split(":")
+            if len(fields) >= 3:
+                try:
+                    groups[fields[0]] = {"gid": int(fields[2])}
+                except ValueError:
+                    pass
+
+    references = {}
+    roots = [
+        system_root / "system/etc/init",
+        system_root / "system_ext/etc/init",
+        system_root / "system/product/etc/init",
+        system_root / "product/etc/init",
+        vendor_root / "etc/init",
+        vendor_root / "etc/init/hw",
+    ]
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*.rc")):
+            try:
+                if path.stat().st_size > 1024 * 1024:
+                    continue
+            except OSError:
+                continue
+            text = safe_text(path)
+            if not text:
+                continue
+            service_name = None
+            for line_no, raw in enumerate(text.splitlines(), 1):
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                service_match = re.match(r"service\s+(\S+)", line)
+                if service_match:
+                    service_name = service_match.group(1)
+                    continue
+                tokens = line.split()
+                if not tokens or tokens[0] not in ("user", "group"):
+                    continue
+                directive = tokens[0]
+                names = tokens[1:2] if directive == "user" else tokens[1:]
+                for name in names:
+                    if not name.startswith("vendor_"):
+                        continue
+                    record = references.setdefault(name, {"user_refs": [], "group_refs": []})
+                    record["user_refs" if directive == "user" else "group_refs"].append({
+                        "file": str(path.relative_to(system_root)) if path.is_relative_to(system_root) else str(path.relative_to(vendor_root)),
+                        "line": line_no,
+                        "service": service_name,
+                    })
+
+    missing_users = []
+    missing_groups = []
+    for name, refs in sorted(references.items()):
+        if refs["user_refs"] and name not in passwd:
+            missing_users.append(name)
+        if refs["group_refs"] and name not in groups:
+            missing_groups.append(name)
+
+    candidates = {
+        name: KNOWN_SAMSUNG_VENDOR_IDS[name]
+        for name in sorted(set(missing_users + missing_groups))
+        if name in KNOWN_SAMSUNG_VENDOR_IDS
+    }
+    return {
+        "passwd_present": passwd_path.is_file(),
+        "group_present": group_path.is_file(),
+        "vendor_passwd_accounts": {k: v for k, v in sorted(passwd.items()) if k.startswith("vendor_")},
+        "vendor_group_accounts": {k: v for k, v in sorted(groups.items()) if k.startswith("vendor_")},
+        "references": references,
+        "missing_vendor_users": missing_users,
+        "missing_vendor_groups": missing_groups,
+        "known_samsung_id_candidates": candidates,
+        "decision": "Add only referenced missing accounts with a donor-verified UID/GID after collision checks; do not invent IDs.",
+    }
+
+
 def mosey_hal_evidence(vendor_root: Path) -> dict[str, Any]:
     """Distinguish a static VINTF declaration from an installed/runtime Mosey HAL."""
     manifest = vendor_root / "etc/vintf/manifest/manifest_mosey.xml"
@@ -499,6 +603,7 @@ def assess(system_root: Path, vendor_root: Path) -> dict[str, Any]:
         "system_root": str(system_root),
         "vendor_root": str(vendor_root),
         "platform_gids": platform_gid_evidence(system_root, vendor_root),
+        "vendor_account_references": vendor_account_reference_evidence(system_root, vendor_root),
         "malformed_default_permissions": malformed_default_permissions_evidence(system_root),
         "c2_default0": c2_default0_evidence(vendor_root),
         "mosey_hal": mosey_hal_evidence(vendor_root),
