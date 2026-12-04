@@ -833,13 +833,13 @@ postcondition test. A build artifact is not a bootable-ROM certification.
 ### Workflow intake correction (2026-12-04)
 
 The first rerun after adding the SELinux compile gate stopped before GSI extraction: the
-cross-repository Lumi release-asset request used this repository's `GITHUB_TOKEN` against the
-separate `oneos-a31` repository and received HTTP 403. The workflow now downloads the validated
-public release `browser_download_url` without that cross-repository token, while retaining the
-release metadata checks for exact asset name, declared size and pinned SHA-256 before extraction.
-This changes only the transport/authentication path; it does not relax source integrity checks.
-The corrected workflow is run #46; its completion is required before this intake correction and
-the new split-policy compile gate can be counted as CI-verified.
+cross-repository Lumi release-asset request received HTTP 403. A direct public
+`browser_download_url` was also intermittently rejected with HTTP 403, so that workaround was
+not retained. The system workflow now downloads the already verified Lumi EROFS artifact from
+this same repository (run `47299808771`), then checks the exact 457,768,960-byte size and pinned
+SHA-256 `b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d` before extraction.
+This removes the cross-repository dependency without relaxing source integrity checks. The first
+full run with this same-repository source and the corrected SELinux 3.11 build is pending.
 
 
 SELinux references used for this gate: [SELinuxProject 3.11 release](https://github.com/SELinuxProject/selinux/releases/tag/3.11),
