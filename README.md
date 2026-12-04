@@ -995,3 +995,8 @@ The earlier 69-entry donor-only count came from a raw XML inventory that mixed f
 The forensic gate now fails closed on VINTF matrix FAIL, INCOMPLETE or UNVERIFIED states. `PASS_WITH_PARTIAL_COVERAGE` is accepted only when required matrix HALs match, with an explicit warning for optional omissions or absent device-matrix coverage. This remains a static approximation, not a substitute for Android `checkvintf` or runtime service registration.
 
 The default-permissions repair is now a preflighted all-or-nothing transaction: both candidate files and all postconditions are checked before either is changed; hash mismatch, invalid XML, symlink or backup collision prevents all writes. Backups are created before mutation, and rollback is attempted for any failed write.
+
+
+### VNDK 31 presence confirmed in the audited System tree
+
+The audited System APEX inventory includes `system/apex/com.android.vndk.v31.apex` (alongside v30, v32, v33 and v34), while the authentic A315F Vendor reports `ro.vndk.version=31`. Therefore the concern is **not** that the System tree lacks a VNDK 31 APEX. The remaining SDK 37 / Vendor VNDK 31 work is to verify the actual VNDK 31 payload contents, linker namespace search paths and Vendor `DT_NEEDED`/symbol resolution against that payload. Presence alone is not a runtime ABI pass.
