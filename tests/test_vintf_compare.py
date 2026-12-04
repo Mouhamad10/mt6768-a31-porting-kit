@@ -89,5 +89,118 @@ class Tests(unittest.TestCase):
                 compare(target, donor)
 
 
+    def test_framework_matrix_required_hal_is_matched_with_version_range(self):
+        with tempfile.TemporaryDirectory() as td:
+            target, donor = self.make_trees(td)
+            (target / "etc/vintf/compatibility_matrix.xml").write_text(
+                '<compatibility-matrix version="1.0" type="framework">'
+                '<hal format="hidl" optional="false"><name>android.hardware.foo</name>'
+                '<version>1.0-2</version><interface><name>IFoo</name>'
+                '<instance>default</instance></interface></hal></compatibility-matrix>'
+            )
+            (donor / "etc/vintf/manifest.xml").write_text(
+                '<manifest><hal format="hidl" name="android.hardware.foo" version="1.1">'
+                '<interface name="IFoo"><instance>default</instance></interface></hal></manifest>'
+            )
+            result = compare(target, donor)
+            matrix = result["matrix_compatibility"]
+            self.assertEqual(matrix["framework_requirement_count"], 1)
+            self.assertEqual(len(matrix["framework"]["satisfied"]), 1)
+            self.assertEqual(matrix["framework"]["missing_required"], [])
+            self.assertNotEqual(matrix["status"], "FAIL")
+
+    def test_missing_required_framework_matrix_hal_is_a_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            target, donor = self.make_trees(td)
+            (target / "etc/vintf/compatibility_matrix.xml").write_text(
+                '<compatibility-matrix type="framework"><hal format="hidl">'
+                '<name>android.hardware.foo</name><version>1.0</version>'
+                '<interface><name>IFoo</name><instance>default</instance></interface>'
+                '</hal></compatibility-matrix>'
+            )
+            (donor / "etc/vintf/manifest.xml").write_text("<manifest/>")
+            result = compare(target, donor)
+            matrix = result["matrix_compatibility"]
+            self.assertEqual(matrix["status"], "FAIL")
+            self.assertEqual(len(matrix["framework"]["missing_required"]), 1)
+
+    def test_optional_missing_matrix_hal_is_not_a_required_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            target, donor = self.make_trees(td)
+            (target / "etc/vintf/compatibility_matrix.xml").write_text(
+                '<compatibility-matrix type="framework"><hal format="hidl" optional="true">'
+                '<name>android.hardware.optional</name><version>1.0</version>'
+                '<interface><name>IOptional</name><instance>default</instance></interface>'
+                '</hal></compatibility-matrix>'
+            )
+            (donor / "etc/vintf/manifest.xml").write_text("<manifest/>")
+            result = compare(target, donor)
+            matrix = result["matrix_compatibility"]
+            self.assertEqual(matrix["status"], "PASS_WITH_PARTIAL_COVERAGE")
+            self.assertEqual(matrix["framework"]["missing_required"], [])
+            self.assertEqual(len(matrix["framework"]["missing_optional"]), 1)
+
+    def test_framework_matrix_version_outside_range_is_reported(self):
+        with tempfile.TemporaryDirectory() as td:
+            target, donor = self.make_trees(td)
+            (target / "etc/vintf/compatibility_matrix.xml").write_text(
+                '<compatibility-matrix type="framework"><hal format="hidl">'
+                '<name>android.hardware.foo</name><version>1.0-2</version>'
+                '<interface><name>IFoo</name><instance>default</instance></interface>'
+                '</hal></compatibility-matrix>'
+            )
+            (donor / "etc/vintf/manifest.xml").write_text(
+                '<manifest><hal format="hidl" name="android.hardware.foo" version="1.3">'
+                '<interface name="IFoo"><instance>default</instance></interface></hal></manifest>'
+            )
+            result = compare(target, donor)
+            matrix = result["matrix_compatibility"]
+            self.assertEqual(matrix["status"], "FAIL")
+            self.assertEqual(len(matrix["framework"]["incompatible_versions"]), 1)
+
+    def test_device_matrix_requirements_are_checked_against_system_manifest(self):
+        with tempfile.TemporaryDirectory() as td:
+            target, donor = self.make_trees(td)
+            (target / "etc/vintf/manifest.xml").write_text(
+                '<manifest><hal format="aidl" name="android.frameworks.foo" version="1">'
+                '<interface name="IFoo"><instance>default</instance></interface></hal></manifest>'
+            )
+            (donor / "etc/vintf/compatibility_matrix.xml").write_text(
+                '<compatibility-matrix type="device"><hal format="aidl">'
+                '<name>android.frameworks.foo</name><version>1</version>'
+                '<interface><name>IFoo</name><instance>default</instance></interface>'
+                '</hal></compatibility-matrix>'
+            )
+            result = compare(target, donor)
+            matrix = result["matrix_compatibility"]
+            self.assertEqual(len(matrix["device"]["satisfied"]), 1)
+            self.assertEqual(matrix["device"]["missing_required"], [])
+
+    def test_regex_instance_matches_manifest_instance(self):
+        with tempfile.TemporaryDirectory() as td:
+            target, donor = self.make_trees(td)
+            (target / "etc/vintf/compatibility_matrix.xml").write_text(
+                '<compatibility-matrix type="framework"><hal format="hidl">'
+                '<name>android.hardware.foo</name><version>1.0</version>'
+                '<interface><name>IFoo</name><regex-instance>foo/[0-9]+</regex-instance></interface>'
+                '</hal></compatibility-matrix>'
+            )
+            (donor / "etc/vintf/manifest.xml").write_text(
+                '<manifest><hal format="hidl" name="android.hardware.foo" version="1.0">'
+                '<interface name="IFoo"><instance>foo/0</instance></interface></hal></manifest>'
+            )
+            result = compare(target, donor)
+            self.assertEqual(len(result["matrix_compatibility"]["framework"]["satisfied"]), 1)
+
+    def test_matrix_parse_error_marks_matrix_assessment_incomplete(self):
+        with tempfile.TemporaryDirectory() as td:
+            target, donor = self.make_trees(td)
+            (target / "etc/vintf/compatibility_matrix.xml").write_text("<compatibility-matrix")
+            (donor / "etc/vintf/manifest.xml").write_text("<manifest/>")
+            result = compare(target, donor)
+            self.assertFalse(result["comparison_complete"])
+            self.assertEqual(result["matrix_compatibility"]["status"], "INCOMPLETE")
+
+
 if __name__ == "__main__":
     unittest.main()
