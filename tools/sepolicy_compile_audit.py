@@ -140,7 +140,7 @@ def scan_cil_features(files):
             evidence.append({"path": str(path), "line": line, "feature": "netlink_xperm_policycap"})
 
         for match in rule_pattern.finditer(source):
-            rule, source_type, target_type, permissionx_id = match.groups()
+            rule, source_type, target_type, class_name, permissionx_id = match.groups()
             kind = permission_kinds.get(permissionx_id)
             if kind is None:
                 kind = permission_kinds.get(permissionx_id.split(".")[-1])
