@@ -30,10 +30,10 @@ class PropertyContextsAuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
             (root / "system_property_contexts").write_text(
-                "init.svc.vendor.wvkprov_server_hal prefix u:object_r:system_prop:s0\\n"
+                "init.svc.vendor.wvkprov_server_hal prefix u:object_r:system_prop:s0\n"
             )
             (root / "vendor_property_contexts").write_text(
-                "init.svc.vendor.wvkprov_server_hal prefix u:object_r:vendor_prop:s0\\n"
+                "init.svc.vendor.wvkprov_server_hal prefix u:object_r:vendor_prop:s0\n"
             )
             report = MODULE.audit(root)
             rows = report["duplicate_prefix_keys"]["init.svc.vendor.wvkprov_server_hal"]
@@ -52,8 +52,8 @@ class PropertyContextsAuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
             (root / "vendor_property_contexts").write_text(
-                "init.svc.demo prefix u:object_r:demo_prop:s0\\n"
-                "init.svc.demo prefix u:object_r:demo_prop:s0\\n"
+                "init.svc.demo prefix u:object_r:demo_prop:s0\n"
+                "init.svc.demo prefix u:object_r:demo_prop:s0\n"
             )
             report = MODULE.audit(root)
             self.assertIn("init.svc.demo", report["duplicate_prefix_keys"])
