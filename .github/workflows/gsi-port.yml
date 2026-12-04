@@ -553,9 +553,9 @@ jobs:
           tar -xzf "$ROOT/libsepol-3.11.tar.gz" -C "$ROOT/src"
           tar -xzf "$ROOT/secilc-3.11.tar.gz" -C "$ROOT/src"
           SEPOL_DIR="$(find "$ROOT/src" -type f -path '*/src/Makefile' -print -quit | sed 's#/src/Makefile$##')"
-          # Match only the project-root Makefile; the broader pattern can select secilc/docs/Makefile.
-          SECILC_MAKEFILE="$(find "$ROOT/src" -type f -path '*/secilc/Makefile' -print -quit)"
-          SECILC_DIR="$(dirname "$SECILC_MAKEFILE")"
+          # The release archive extracts to this directory; never select docs/Makefile.
+          SECILC_DIR="$ROOT/src/secilc-3.11"
+          test -f "$SECILC_DIR/Makefile"
           test -n "$SEPOL_DIR" && test -f "$SEPOL_DIR/src/Makefile"
           test -n "$SECILC_DIR" && test -f "$SECILC_DIR/Makefile"
           make -C "$SEPOL_DIR/src" DISABLE_SHARED=y
