@@ -10,6 +10,7 @@ on:
       - "tools/system_tree_audit.py"
       - "gsi/property_contexts_audit.py"
       - "tools/vintf_compare.py"
+      - "tools/sepolicy_compile_audit.py"
   workflow_dispatch:
     inputs:
       gsi_url:
@@ -36,7 +37,7 @@ jobs:
       - name: Install EROFS, ext4 and ELF tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs binutils curl gzip python3
+          sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs binutils curl gzip python3 secilc
 
       - name: Download and verify the SM-A315F Lumi EROFS vendor release
         env:
@@ -107,9 +108,14 @@ jobs:
           set +e
           sudo python3 tools/vintf_compare.py work/system-root work/vendor/vendor-a315f-root \
             --output work/vintf-static-comparison.json > work/vintf-audit.log 2>&1
-          sudo chown "$USER":"$USER" work/vintf-static-comparison.json
           echo "$?" > work/vintf-audit.exit-code
+          sudo python3 tools/sepolicy_compile_audit.py \
+            --system-root work/system-root --vendor-root work/vendor/vendor-a315f-root \
+            --report work/sepolicy-compile-audit.json --timeout 600
+          echo "$?" > work/sepolicy-compile.exit-code
           set -e
+          sudo chown "$USER":"$USER" work/vintf-static-comparison.json \
+            work/sepolicy-compile-audit.json work/vintf-audit.exit-code work/sepolicy-compile.exit-code
           sudo umount work/system-root
           echo "The EROFS vendor source was audited read-only and was not rebuilt or modified."
 
@@ -131,6 +137,8 @@ jobs:
             work/vintf-static-comparison.json
             work/vintf-audit.log
             work/vintf-audit.exit-code
+            work/sepolicy-compile-audit.json
+            work/sepolicy-compile.exit-code
             work/gsi-source.sha256
             work/system-input.sha256
           if-no-files-found: warn
