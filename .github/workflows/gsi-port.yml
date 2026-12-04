@@ -35,7 +35,7 @@ on:
       system_partition_limit_bytes:
         description: "Exact target system logical-partition capacity in bytes; blank means capacity is not verified"
         required: false
-        default: ""
+        default: "5995782144"
       payload_slot:
         description: "Slot to extract from A/B OTA payloads when both system slots exist"
         required: true
@@ -527,7 +527,7 @@ jobs:
           COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
           COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
-          SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '' }}
+          SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '5995782144' }}
         run: |
           set -e
           cd work
