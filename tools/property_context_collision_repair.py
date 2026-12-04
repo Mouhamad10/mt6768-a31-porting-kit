@@ -170,8 +170,12 @@ def main():
                         if command.startswith("/vendor/"):
                             rel=command[len("/vendor/"):]
                             binary=vendor/rel
-                            if binary.is_file() and not binary.is_symlink():
-                                service_binaries.append({"file":rel,"sha256":file_sha(binary),"size":binary.stat().st_size})
+                            try:
+                                resolved=binary.resolve(strict=True)
+                                if resolved.is_relative_to(vendor) and resolved.is_file():
+                                    service_binaries.append({"file":rel,"resolved_file":resolved.relative_to(vendor).as_posix(),
+                                                            "sha256":file_sha(resolved),"size":resolved.stat().st_size})
+                            except OSError: pass
                         vendor_service_rc.append({"file":p.relative_to(vendor).as_posix(),"line":no,
                                                   "text":line.strip()[:300],"command":command})
             except OSError: pass
