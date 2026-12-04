@@ -58,7 +58,7 @@ class SepolicyCompileAuditTests(unittest.TestCase):
     def test_explicit_kernel_max_is_used_when_matrix_version_is_absent(self):
         (self.system/"system/etc/vintf/compatibility_matrix.device.xml").unlink()
         fake=self.root/"fake-secilc-fallback"
-        fake.write_text("#!/bin/sh\\nif [ \"$1\" = \"--version\" ]; then echo fake-secilc; exit 0; fi\\nwhile [ \"$#\" -gt 0 ]; do if [ \"$1\" = \"-o\" ]; then shift; printf 'policy-binary' > \"$1\"; exit 0; fi; shift; done\\nexit 9\\n")
+        fake.write_text("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo fake-secilc; exit 0; fi\nwhile [ \"$#\" -gt 0 ]; do if [ \"$1\" = \"-o\" ]; then shift; printf 'policy-binary' > \"$1\"; exit 0; fi; shift; done\nexit 9\n")
         fake.chmod(0o755)
         cmd=[sys.executable,str(Path(audit.__file__)),"--system-root",str(self.system),
              "--vendor-root",str(self.vendor),"--report",str(self.report),"--secilc",str(fake),
@@ -72,7 +72,7 @@ class SepolicyCompileAuditTests(unittest.TestCase):
 
     def test_matrix_requirement_above_target_kernel_max_is_blocked(self):
         fake=self.root/"fake-secilc-never-run"
-        fake.write_text("#!/bin/sh\\nexit 0\\n")
+        fake.write_text("#!/bin/sh\nexit 0\n")
         fake.chmod(0o755)
         cmd=[sys.executable,str(Path(audit.__file__)),"--system-root",str(self.system),
              "--vendor-root",str(self.vendor),"--report",str(self.report),"--secilc",str(fake),
