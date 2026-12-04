@@ -36,12 +36,14 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
         policy_result = "PASS_ASSUMED_VERSION"
     elif policy_status == "TARGET_KERNEL_FEATURE_INCOMPATIBLE" and host_compile_passed:
         policy_result = "HOST_COMPILE_PASS_TARGET_FEATURE_INCOMPATIBLE"
+    elif policy_status == "TARGET_KERNEL_FEATURE_UNVERIFIED" and host_compile_passed:
+        policy_result = "HOST_COMPILE_PASS_TARGET_FEATURE_UNVERIFIED"
     elif policy_status == "TARGET_KERNEL_INCOMPATIBLE" and host_compile_passed:
         policy_result = "HOST_COMPILE_PASS_POLICY_VERSION_INCOMPATIBLE"
     else:
         policy_result = "HOST_COMPILE_FAIL" if not host_compile_passed else "TARGET_COMPATIBILITY_FAIL"
 
-    target_feature_compatible = sepolicy.get("target_kernel_feature_compatible") is not False
+    target_feature_compatible = sepolicy.get("target_kernel_feature_compatible") is True
     policy_valid = (
         policy_result in ("PASS_EXACT_FCM", "PASS_ASSUMED_VERSION")
         and target_feature_compatible
@@ -70,7 +72,9 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
     blockers: list[str] = []
     warnings: list[str] = []
     if sepolicy.get("target_kernel_feature_compatible") is False:
-        blockers.append("The scanned CIL contains nlmsg extended-permission use, but the target kernel lacks netlink_xperm support.")
+        blockers.append("The scanned CIL contains active nlmsg extended-permission rules, but the target kernel lacks netlink_xperm support.")
+    elif sepolicy.get("target_kernel_feature_compatible") is None:
+        blockers.append("Target SELinux feature compatibility is unverified: netlink_xperm/nlmsg is declared, but active nlmsg allowx references were not proven.")
     cil_features = sepolicy.get("cil_features", {})
     if ((cil_features.get("netlink_xperm_policycap") or cil_features.get("nlmsg_xperm"))
             and cil_features.get("active_nlmsg_xperm_rule_count", 0) == 0):
@@ -88,10 +92,11 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
 
     # A variant mismatch is a compatibility blocker, but not an audit-execution
     # failure: this workflow is intended to detect and report such findings.
-    execution_failed = not policy_valid or not vintf_complete
+    execution_failed = not host_compile_passed or not vintf_complete
+    compatibility_gate_passed = policy_valid and not variant_mismatch
     if execution_failed:
         overall = "AUDIT_FAILED"
-    elif blockers:
+    elif not compatibility_gate_passed:
         overall = "AUDIT_COMPLETE_WITH_COMPATIBILITY_BLOCKERS"
     elif warnings:
         overall = "AUDIT_COMPLETE_WITH_ASSUMPTIONS"
@@ -101,7 +106,9 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
     return {
         "schema": "a31-forensic-audit-gate-v1",
         "status": overall,
-        "ci_gate_passed": not execution_failed,
+        "ci_gate_passed": not execution_failed and compatibility_gate_passed,
+        "audit_execution_passed": not execution_failed,
+        "compatibility_gate_passed": compatibility_gate_passed,
         "selinux": {
             "result": policy_result,
             "host_compile_passed": host_compile_passed,
