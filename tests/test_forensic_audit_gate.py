@@ -15,6 +15,7 @@ def fixtures(policy_status="PASS", assumed=False, returncode=0, output_size=4096
         "status": policy_status, "returncode": returncode, "output_policy_size": output_size,
         "kernel_version_assumed": assumed, "kernel_sepolicy_version": "31",
         "target_kernel_policy_max": 31, "target_kernel_policy_compatible": compatible,
+        "target_kernel_feature_compatible": True,
         "reason": "fixture", "stderr": "",
     }
     pair = {
