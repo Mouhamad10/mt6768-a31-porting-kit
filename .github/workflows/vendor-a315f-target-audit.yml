@@ -38,6 +38,20 @@ on:
         description: "Optional exact target logical System size in bytes after device-specific repartition; overrides stock FUS System size only"
         required: false
         default: ""
+      kernel_base_version:
+        description: "A31 Android kernel base version (not the A41 kernel)"
+        required: false
+        default: "4.14.357"
+      kernel_bpf_backport:
+        description: "Reported BPF backport baseline; independently verify against the Android kernel tree"
+        required: false
+        default: "5.15"
+      kernel_test_status:
+        description: "Evidence status for the A31 kernel"
+        type: choice
+        options: [not_tested, openwrt_only, android_device_tested]
+        required: false
+        default: "openwrt_only"
 
 permissions:
   contents: read
@@ -167,7 +181,11 @@ jobs:
           sudo python3 tools/a31_pair_assessment.py \
             --vendor-root work/vendor/vendor-a315f-root \
             --system-root work/system-root --target-model SM-A315F \
-            --kernel 4.14.186 --report work/a31-pair-assessment.json
+            --kernel "${{ inputs.kernel_base_version || '4.14.357' }}" \
+            --kernel-bpf-backport "${{ inputs.kernel_bpf_backport || '5.15' }}" \
+            --kernel-evidence operator_supplied_unverified \
+            --kernel-test-status "${{ inputs.kernel_test_status || 'openwrt_only' }}" \
+            --report work/a31-pair-assessment.json
           sudo chown "$USER":"$USER" work/a31-pair-assessment.json
           sudo timeout 25m python3 tools/system_tree_audit.py work/system-root \
             --report work/system-audit.json --props-report work/system-audit.txt
