@@ -904,8 +904,7 @@ workflow series whose Vendor variant was positively verified as **SM-A315F**, no
   hard-link groups matched.
 - `intake-status.json`: `vendor_pair_status=MATCH`, `vendor_variant_detected=A315F`,
   `post_build_verification=PASS`.
-- **Not flash-ready yet:** exact System logical-partition capacity remains null and
-  `partition_capacity_status=NOT_ASSESSED`; no A31 kernel mount or physical boot test was run.
+- **Not flash-ready yet:** exact stock System LP size is 4,282,175,488 bytes and this image is 274,448,384 bytes too large for the current partition. The stock `main` LP group has a theoretical aligned resize candidate, but live-device metadata has not been checked; no A31 kernel mount or physical boot test was run.
 
 **Repairs actually applied to this image**
 1. Density: `ro.sf.lcd_density=420` in the System top-level `system/build.prop` only.
@@ -951,12 +950,12 @@ workflow series whose Vendor variant was positively verified as **SM-A315F**, no
   bytes were modified.
 
 **Next validation gates**
-1. Recover the exact A315F `super` LP metadata from the same Samsung FUS AP package and
-   determine the real System logical partition size. Firmware discovery run #14
-   (`47381622264`) was started with LP extraction metadata retained.
-2. Complete forensic audit run #96 (`47380918592`) against System run #60; its
-   workflow default was corrected to use `47378564396`, not the earlier A315G-based
-   diagnostic image.
+1. Verify the live phone's LP metadata, active `system` block-device size and
+   `main` group maximum before considering a System resize. The stock FUS metadata
+   and group headroom are now recorded in the section below.
+2. Audit run #96 (`47380918592`) completed against exact System run #60 and exact
+   A315F Vendor. Static audit execution passed; the compatibility gate failed only
+   because the System image exceeds the current partition. Its reports are retained.
 3. Resolve only confirmed System-side blockers (including syscall 441/`epoll_pwait2`,
    BPF userspace objects, compressed APEX activation, vendor AID/GID mappings and
    linker namespace requirements) with exact file hashes/build IDs and regression
@@ -964,3 +963,45 @@ workflow series whose Vendor variant was positively verified as **SM-A315F**, no
 4. After exact capacity and static repair gates pass, test the image on the A31 and
    collect first-stage init, linker, SELinux and HAL registration logs. Until then,
    `NOT_BOOT_TESTED` and `NOT_FLASH_READY` remain the correct status.
+
+
+### Exact A315F LP group capacity and System resize candidate (2026-12-04)
+
+Firmware discovery run [#14 / 47381622264](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47381622264)
+completed from Samsung FUS model `SM-A315F`, region `ILP`, build
+`A315FXXS5DXB1`. Artifact `a31-a315f-stock-vendor` ID `15864216682`
+contains `vendor/super-extraction-report.json` and the pinned stock Vendor image.
+The report is from raw LP metadata copy 0 of the exact AP package; no phone IMEI or
+serial was used and nothing was flashed.
+
+**Verified stock LP metadata**
+- Backing `super`: 6,794,772,480 bytes; LP alignment: 1,048,576 bytes.
+- `main` group maximum: 6,790,578,176 bytes.
+- Current partitions in `main`: system 4,282,175,488; vendor 793,567,232;
+  product 1,120,759,808; odm 4,349,952 bytes.
+- Current `main` allocation: 6,200,852,480 bytes.
+- Theoretical group headroom: 589,725,696 bytes.
+- The raw super backing-space upper bound is 593,920,000 bytes; this is not itself
+  permission to resize.
+
+**Run #60 image fit**
+- EROFS image: 4,556,623,872 bytes; current stock System logical partition:
+  4,282,175,488 bytes; current-partition oversize: 274,448,384 bytes.
+- With 1 MiB alignment, a resize candidate is 4,557,111,296 bytes
+  (growth 274,935,808 bytes).
+- That candidate would leave 314,789,888 bytes of the stock `main` group maximum
+  unused, so it fits the **stock firmware's theoretical group ceiling**.
+- This does **not** certify the live phone's current metadata. The device may have
+  been updated, resized or repartitioned. `lpdump` from the actual device, active
+  logical partition size via `blockdev --getsize64`, metadata-slot identity, group
+  maximum and alignment must all be checked before any resize or flash.
+- The image remains `BLOCKED_OVERSIZE` for the current partition and
+  `flash_ready=false`. No automatic LP resize, `super.img` repack or flash was
+  performed.
+
+Forensic audit run [#96 / 47380918592](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47380918592)
+used the exact A315F System run #60 and exact A315F stock Vendor. Static audit execution
+passed; the compatibility gate correctly failed because the image exceeds the current
+System partition. Its uploaded report is artifact `a31-a315f-stock-vendor-audit-oneui95-a315f-stock`
+ID `15865340080`. The follow-up code now reports the aligned resize candidate and
+remaining group headroom separately, without turning that candidate into flash permission.
