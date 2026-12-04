@@ -17,7 +17,7 @@ class PropertyContextRepairTests(unittest.TestCase):
         (self.vendor/"etc/selinux").mkdir(parents=True)
         (self.vendor/"etc/selinux/vendor_property_contexts").write_text(
             "init.svc.vendor.wvkprov_server_hal u:object_r:vendor_wvkprov_prop:s0 prefix\n")
-        (self.vendor/"etc/selinux/vendor_sepolicy.cil").write_text("(type vendor_wvkprov_prop)\n")
+        (self.vendor/"etc/selinux/vendor_sepolicy.cil").write_text("(type vendor_wvkprov_prop)\n(allow bsd_31_0 vendor_wvkprov_prop (file (read getattr map open)))\n")
         (self.vendor/"etc/init").mkdir(parents=True)
         (self.vendor/"etc/init/vendor.samsung.hardware.security.widevine.keyprov@1.0-service.rc").write_text(
             "service vendor.wvkprov_server_hal /vendor/bin/vendor.samsung.hardware.security.widevine.keyprov@1.0-service\\n")
