@@ -43,7 +43,9 @@ class SystemCapacityAuditTests(unittest.TestCase):
     def test_image_fits_verified_partition(self):
         result = audit.assess(self.image, self.profile(limit=1200))
         self.assertEqual(result["status"], "PASS_FIT")
-        self.assertTrue(result["flash_ready"])
+        self.assertTrue(result["capacity_gate_passed"])
+        self.assertFalse(result["flash_ready"])
+        self.assertEqual("NOT_ESTABLISHED_CAPACITY_AUDIT_ONLY", result["flash_readiness_status"])
         self.assertEqual(result["headroom_bytes"], 200)
 
     def test_oversize_image_is_not_flash_ready(self):
