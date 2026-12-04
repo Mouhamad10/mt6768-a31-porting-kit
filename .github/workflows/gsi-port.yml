@@ -14,6 +14,9 @@ on:
     branches: [a31-erofs-forensic-audit]
     paths:
       - 'run-requests/oneui95-boot-patch-run.txt'
+  pull_request:
+    paths:
+      - 'run-requests/oneui95-boot-patch-run.txt'
   workflow_dispatch:
     inputs:
       gsi_url:
