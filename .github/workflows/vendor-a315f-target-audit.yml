@@ -24,6 +24,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   audit:
@@ -39,40 +40,24 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends erofs-utils e2fsprogs binutils curl gzip python3 secilc
 
-      - name: Download and verify the SM-A315F Lumi EROFS vendor release
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - name: Download previously verified A315F-labelled Lumi vendor artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: a31-lumi-a315f-vendor-audit-oneui95-a315f-lumi
+          path: work/vendor-artifact
+          repository: Mouhamad10/mt6768-a31-porting-kit
+          run-id: 47299808771
+          github-token: ${{ github.token }}
+      - name: Verify vendor artifact and extract EROFS
         run: |
           set -euo pipefail
           mkdir -p work/vendor
-          curl -fLsS --retry 6 --retry-all-errors --retry-delay 5 \
-            https://api.github.com/repos/Mouhamad10/oneos-a31/releases/tags/vendor-lumi-erofs-v1 \
-            -o work/vendor/release.json
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          release=json.loads(Path("work/vendor/release.json").read_text())
-          assert release.get("tag_name")=="vendor-lumi-erofs-v1"
-          assets=[x for x in release.get("assets",[]) if x.get("name")=="vendor_a31_mlxmm_erofs.img"]
-          assert len(assets)==1
-          asset=assets[0]
-          assert asset.get("digest")=="sha256:b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d"
-          assert asset.get("size")==457768960
-          PY
-          if ! curl -fLsS -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/octet-stream" --retry 3 --retry-all-errors --retry-delay 5 \
-            https://api.github.com/repos/Mouhamad10/oneos-a31/releases/assets/773549377 \
-            -o work/vendor/vendor-a315f.erofs.img; then
-            echo "GitHub asset API failed; trying the public release download URL."
-            curl -fL --retry 6 --retry-all-errors --retry-delay 8 \
-              https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-erofs-v1/vendor_a31_mlxmm_erofs.img \
-              -o work/vendor/vendor-a315f.erofs.img
-          fi
+          cp work/vendor-artifact/vendor/vendor-a315f.erofs.img work/vendor/vendor-a315f.erofs.img
+          test -s work/vendor/vendor-a315f.erofs.img
           echo "b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d  work/vendor/vendor-a315f.erofs.img" | sha256sum -c -
-          mkdir -p work/vendor/vendor-a315f-root
-          fsck.erofs --extract=work/vendor/vendor-a315f-root work/vendor/vendor-a315f.erofs.img
-          test -d work/vendor/vendor-a315f-root
-          sha256sum work/vendor/vendor-a315f.erofs.img > work/vendor/vendor-a315f-source.sha256
+          test "$(stat -c%s work/vendor/vendor-a315f.erofs.img)" = "457768960"
+          sudo fsck.erofs --extract=work/vendor/vendor-a315f-root work/vendor/vendor-a315f.erofs.img
+          test -d work/vendor/vendor-a315f-root/etc/selinux
 
       - name: Download and extract the selected RAW GSI
         env:
