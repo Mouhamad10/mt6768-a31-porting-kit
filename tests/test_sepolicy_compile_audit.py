@@ -47,7 +47,7 @@ class SepolicyCompileAuditTests(unittest.TestCase):
 
     def test_fake_secilc_pass_produces_policy_report(self):
         fake=self.root/"fake-secilc"
-        fake.write_text("#!/bin/sh\nwhile [ \"$1\" != \"\" ]; do if [ \"$1\" = \"-o\" ]; then shift; printf policy > \"$1\"; fi; shift; done\nexit 0\n")
+        fake.write_text("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo fake-secilc; exit 0; fi\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"-o\" ]; then shift; printf 'policy-binary' > \"$1\"; exit 0; fi\n  shift\ndone\necho 'missing -o output argument' >&2\nexit 9\n")
         fake.chmod(0o755)
         cmd=[sys.executable,str(Path(audit.__file__)),"--system-root",str(self.system),
              "--vendor-root",str(self.vendor),"--report",str(self.report),"--secilc",str(fake)]
