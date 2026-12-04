@@ -1,0 +1,85 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import forensic_audit_gate as gate
+
+
+def fixtures(policy_status="PASS", assumed=False, returncode=0, output_size=4096,
+             compatible=True, vintf_complete=True, parse_errors=None, variant_mismatch=False):
+    sepolicy = {
+        "status": policy_status, "returncode": returncode, "output_policy_size": output_size,
+        "kernel_version_assumed": assumed, "kernel_sepolicy_version": "31",
+        "target_kernel_policy_max": 31, "target_kernel_policy_compatible": compatible,
+        "reason": "fixture", "stderr": "",
+    }
+    pair = {
+        "target": {"model": "SM-A315F", "kernel": "4.14.186"},
+        "system": {"sdk": 37},
+        "vendor": {"vndk": 31, "fingerprint": "samsung/a31nsxx/a31:12/A315GXXU5DXJ1"},
+        "variant_mismatch": variant_mismatch, "boot_compatibility": "NOT_ASSESSED",
+        "flash_readiness": "NOT_ASSESSED",
+    }
+    vintf = {
+        "comparison_complete": vintf_complete, "parse_errors": parse_errors or [],
+        "donor_only_entries": [{}, {}, {}], "assessment": "static XML inventory comparison only",
+    }
+    return sepolicy, pair, vintf
+
+
+class ForensicAuditGateTests(unittest.TestCase):
+    def test_exact_success_passes(self):
+        report = gate.assess(*fixtures())
+        self.assertEqual(report["status"], "AUDIT_COMPLETE")
+        self.assertTrue(report["ci_gate_passed"])
+        self.assertEqual(report["selinux"]["result"], "PASS_EXACT_FCM")
+
+    def test_assumed_version_is_not_mislabeled_exact(self):
+        report = gate.assess(*fixtures(policy_status="PASS_ASSUMED_POLICY_VERSION", assumed=True))
+        self.assertEqual(report["status"], "AUDIT_COMPLETE_WITH_ASSUMPTIONS")
+        self.assertTrue(report["ci_gate_passed"])
+        self.assertEqual(report["selinux"]["result"], "PASS_ASSUMED_VERSION")
+        self.assertTrue(any("assumed fallback" in x for x in report["warnings"]))
+
+    def test_failed_assumed_compile_fails_ci_gate(self):
+        report = gate.assess(*fixtures(policy_status="FAIL_ASSUMED_POLICY_VERSION",
+                                       assumed=True, returncode=255, output_size=0))
+        self.assertEqual(report["status"], "AUDIT_FAILED")
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertTrue(any("Split SELinux" in x for x in report["blockers"]))
+
+    def test_variant_mismatch_is_reported_without_hiding_audit_completion(self):
+        report = gate.assess(*fixtures(variant_mismatch=True))
+        self.assertEqual(report["status"], "AUDIT_COMPLETE_WITH_COMPATIBILITY_BLOCKERS")
+        self.assertTrue(report["ci_gate_passed"])
+        self.assertEqual(report["pair"]["flash_readiness"], "NOT_ASSESSED")
+
+    def test_vintf_parse_errors_fail_gate(self):
+        report = gate.assess(*fixtures(parse_errors=[{"file": "broken.xml"}]))
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertEqual(report["vintf"]["parse_error_count"], 1)
+
+    def test_cli_writes_json_and_markdown_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy, pair, vintf = fixtures(policy_status="FAIL_ASSUMED_POLICY_VERSION",
+                                           assumed=True, returncode=255, output_size=0)
+            for name, data in (("policy", policy), ("pair", pair), ("vintf", vintf)):
+                (root / f"{name}.json").write_text(json.dumps(data))
+            cmd = [sys.executable, str(Path(gate.__file__)),
+                   "--sepolicy", str(root / "policy.json"), "--pair", str(root / "pair.json"),
+                   "--vintf", str(root / "vintf.json"), "--output", str(root / "summary.json"),
+                   "--summary", str(root / "summary.md")]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            saved = json.loads((root / "summary.json").read_text())
+            self.assertEqual(saved["status"], "AUDIT_FAILED")
+            self.assertIn("Split SELinux policy", (root / "summary.md").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
