@@ -13,7 +13,9 @@ on:
       - "tools/property_context_collision_repair.py"
       - "tests/test_property_context_collision_repair.py"
       - "tools/vintf_compare.py"
-      - "tests/test_vintf_compare.py"
+      - "tests/test_vintf_compare.py tests/test_sepolicy_compile_audit.py"
+      - "tools/sepolicy_compile_audit.py"
+      - "tests/test_sepolicy_compile_audit.py"
       - ".github/workflows/vendor-gsi-bridge-ci.yml"
   pull_request:
     paths:
@@ -31,9 +33,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Python syntax and unit tests
         run: |
-          python3 -m py_compile tools/vendor_gsi_bridge.py tools/patch_transaction.py tools/a31_pair_assessment.py tools/property_context_collision_repair.py tools/vintf_compare.py tests/test_vendor_gsi_bridge.py tests/test_patch_transaction.py tests/test_a31_pair_assessment.py tests/test_property_context_collision_repair.py tests/test_vintf_compare.py
+          python3 -m py_compile tools/vendor_gsi_bridge.py tools/patch_transaction.py tools/a31_pair_assessment.py tools/property_context_collision_repair.py tools/vintf_compare.py tools/sepolicy_compile_audit.py tests/test_vendor_gsi_bridge.py tests/test_patch_transaction.py tests/test_a31_pair_assessment.py tests/test_property_context_collision_repair.py tests/test_vintf_compare.py
           python3 -m unittest discover -s tests -p "test_vendor_gsi_bridge.py" -v
           python3 -m unittest discover -s tests -p "test_patch_transaction.py" -v
           python3 -m unittest discover -s tests -p "test_a31_pair_assessment.py" -v
           python3 -m unittest discover -s tests -p "test_property_context_collision_repair.py" -v
           python3 -m unittest discover -s tests -p "test_vintf_compare.py" -v
+          python3 -m unittest discover -s tests -p "test_sepolicy_compile_audit.py" -v
