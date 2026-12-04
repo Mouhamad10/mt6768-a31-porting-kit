@@ -552,7 +552,7 @@ jobs:
             --target-kernel-policy-max 31
           sudo chown "$USER":"$USER" sepolicy-compile-report.json
           python3 - <<'PY'
-          import json
+          import json, os
           r=json.load(open("sepolicy-compile-report.json"))
           print("Split SELinux compile:",r["status"],
                 "kernel_sepolicy_version=",r.get("kernel_sepolicy_version"),
@@ -560,7 +560,7 @@ jobs:
                 "vendor_policy=",r.get("vendor_plat_sepolicy_version"),
                 "policy_files=",len(r.get("policy_files",[])),
                 "returncode=",r.get("returncode"))
-          with open("../$GITHUB_STEP_SUMMARY","a") as out:
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as out:
               out.write("## Split SELinux policy compile\\n")
               out.write(f"- Status: **{r['status']}**\\n")
               out.write(f"- Kernel policy version: **{r.get('kernel_sepolicy_version')}** (assumed: {r.get('kernel_version_assumed')})\\n")
