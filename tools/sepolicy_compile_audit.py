@@ -104,7 +104,7 @@ def scan_cil_features(files):
     policycap_pattern = re.compile(r"[(]\s*policycap\s+netlink_xperm\b")
     rule_pattern = re.compile(
         r"[(]\s*(allowx|auditallowx|dontauditx|neverallowx)\s+"
-        r"([^\s()]+)\s+([^\s()]+)\s+([^\s()]+)\s*[)]",
+        r"([^\s()]+)\s+([^\s()]+)\s+([^\s()]+)\s+([^\s()]+)\s*[)]",
     )
     inline_nlmsg_rule_pattern = re.compile(
         r"[(]\s*(allowx|auditallowx|dontauditx|neverallowx)\s+"
