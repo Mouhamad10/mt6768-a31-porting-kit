@@ -1,6 +1,10 @@
 name: Bridge A31 Lumi vendor with selected GSI
 
 on:
+  push:
+    branches: [vendor-lumi-gsi-bridge]
+    paths:
+      - ".github/workflows/vendor-lumi-gsi-bridge.yml"
   workflow_dispatch:
     inputs:
       gsi_url:
@@ -35,15 +39,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends e2fsprogs file curl gzip python3
 
       - name: Download and verify official A31 Lumi vendor release asset
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p work/vendor-source
-          gh release download vendor-lumi-ext4-v1 \
-            --repo Mouhamad10/oneos-a31 \
-            --pattern vendor_a31_lumi.img.gz \
-            --dir work/vendor-source
+          curl -fL --retry 6 --retry-all-errors --retry-delay 5 \\
+            https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz \\
+            -o work/vendor-source/vendor_a31_lumi.img.gz
           test -s work/vendor-source/vendor_a31_lumi.img.gz
           echo "5b04a1d931a461ed946fa07e6f7aef771f127253b629ce499dfe92883b267ef0  work/vendor-source/vendor_a31_lumi.img.gz" | sha256sum -c -
           gzip -dc work/vendor-source/vendor_a31_lumi.img.gz > work/vendor.img
@@ -54,7 +55,7 @@ jobs:
 
       - name: Download and extract RAW GSI
         env:
-          GSI_URL: ${{ inputs.gsi_url }}
+          GSI_URL: ${{ inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}
         run: |
           set -euo pipefail
           cd work
@@ -68,7 +69,7 @@ jobs:
 
       - name: Mount both filesystems and apply evidence-gated vendor bridge
         env:
-          APPLY: ${{ inputs.apply_vendor_patches }}
+          APPLY: ${{ github.event_name == 'push' || inputs.apply_vendor_patches }}
         run: |
           set -euo pipefail
           mkdir -p work/vendor-root work/system-root
@@ -93,7 +94,7 @@ jobs:
       - name: Publish vendor image and forensic report
         uses: actions/upload-artifact@v4
         with:
-          name: a31-lumi-vendor-bridge-${{ inputs.label }}
+          name: a31-lumi-vendor-bridge-${{ inputs.label || 'oneui95-lumi-a31' }}
           path: |
             work/vendor.img
             work/vendor-gsi-bridge-report.json
