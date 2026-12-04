@@ -110,20 +110,7 @@ jobs:
               alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf sh -ec '
                 apk add --no-cache android-tools-lpdump=35.0.2-r21 android-tools-lpunpack=35.0.2-r21 android-tools-simg2img=35.0.2-r21 python3
                 lpdump --slot=0 --json /super.img > /output/lp-metadata.json
-                PARTITION="$(python3 - <<'PY'
-          import json
-          data=json.load(open("/output/lp-metadata.json"))
-          names=[p.get("name","") for p in data.get("partitions",[])]
-          preferred=[n for n in names if n in ("vendor","vendor_a")]
-          if len(preferred)==1:
-              print(preferred[0])
-          else:
-              candidates=[n for n in names if n.startswith("vendor")]
-              if len(candidates)!=1:
-                  raise SystemExit("Cannot safely choose one vendor partition from LP metadata: "+repr(candidates))
-              print(candidates[0])
-          PY
-          )"
+                PARTITION=$(python3 -c "import json; d=json.load(open(\\\"/output/lp-metadata.json\\\")); names=[p.get(\\\"name\\\",\\\"\\\") for p in d.get(\\\"partitions\\\",[])]; preferred=[n for n in names if n in (\\\"vendor\\\",\\\"vendor_a\\\")]; candidates=preferred if len(preferred)==1 else [n for n in names if n.startswith(\\\"vendor\\\")]; assert len(candidates)==1, candidates; print(candidates[0])")
                 python3 /tools/super_image_extract.py /super.img /output/super-extracted --slot 0 --partition "$PARTITION" --max-bytes 17179869184
                 chown -R "$HOST_UID:$HOST_GID" /output
               '
