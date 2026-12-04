@@ -1,6 +1,6 @@
 {
   "schema": "a31-gsi-patch-knowledge-v1",
-  "updated": "2026-12-03",
+  "updated": "2026-12-04",
   "policy": {
     "purpose": "Evidence-backed A31 GSI porting knowledge. This database describes historical fixes; it is not an auto-patch list.",
     "automatic_application": false,
@@ -47,6 +47,14 @@
         "Claude historical patch set: SM-A315G"
       ],
       "impact": "All historical binary offsets and vendor edits require exact A315F target artifact validation before reuse."
+    },
+    {
+      "id": "lumi_vendor_fingerprint_variant_mismatch",
+      "values": [
+        "Lumi EROFS release tag and asset label SM-A315F",
+        "vendor_dlkm and odm_dlkm build fingerprints identify SM-A315G"
+      ],
+      "impact": "Treat the Lumi vendor image as a cross-variant donor until exact A315F vendor firmware, HALs and modem compatibility are proven; keep vendor edits audit-only by default."
     }
   ],
   "patches": [
@@ -1733,6 +1741,45 @@
       "automation_class": "vendor_fstab_manual_out_of_scope",
       "auto_apply": false,
       "known_bad_alternative": "Changing the stale entry to nofail regressed the tested device to an earlier first-stage failure; do not use nofail as a universal workaround."
+    },
+    {
+      "id": "property_contexts.wvkprov_duplicate_system_ext_vendor",
+      "name": "Remove the exact duplicate system_ext prefix when the vendor wvkprov mapping is authoritative",
+      "subsystem": "SELinux/property_contexts/init",
+      "scope": "system/system_ext/etc/selinux/system_ext_property_contexts only",
+      "source_file": "One UI 9.5 + Lumi EROFS forensic artifact; prior A31 boot-log notes in RESUMEN_PROYECTO_A31.md",
+      "source_section": "property-context collision / init property-area fatal error",
+      "source_device_model": "SM-A315F target GSI paired with Lumi vendor release labelled A315F; vendor DLKM fingerprints identify A315G",
+      "status": "implemented_by_dedicated_guarded_tool_and_validated_on_one_pair",
+      "conditions": [
+        "Cross-tree audit finds exactly two prefix definitions for init.svc.vendor.wvkprov_server_hal",
+        "System definition is exactly wvkprov_prop in system_ext_property_contexts",
+        "Vendor definition is exactly vendor_wvkprov_prop in vendor_property_contexts",
+        "Vendor CIL declares vendor_wvkprov_prop and contains the bsd_31_0 read allow rule",
+        "Vendor init RC declares vendor.wvkprov_server_hal",
+        "Property-context parsing has zero errors"
+      ],
+      "required_evidence": [
+        "Exact system and vendor property-context file paths, line numbers and SHA-256",
+        "Vendor CIL type declaration and bsd_31_0 read allow rule",
+        "Vendor init service declaration",
+        "Pre-patch and post-patch property_contexts_audit JSON",
+        "Patch transaction backup and rollback report"
+      ],
+      "validation": [
+        "Remove only the system_ext duplicate line; do not change vendor_property_contexts or CIL",
+        "Post-audit must show no duplicate or conflicting prefix for the targeted key",
+        "Patch transaction must retain rollback backup",
+        "EROFS rebuild, fsck.erofs and tree metadata verification must pass"
+      ],
+      "automation_class": "rule_specific_hash_gated_transaction_with_postcondition_and_rollback",
+      "auto_apply": false,
+      "known_bad_alternatives": [
+        "Do not set SELinux permissive",
+        "Do not delete the vendor property-context definition",
+        "Do not rewrite CIL type declarations without a separate policy compile analysis",
+        "Do not generalize this rule to other service prefixes"
+      ]
     }
   ],
   "rom_outcomes": [
