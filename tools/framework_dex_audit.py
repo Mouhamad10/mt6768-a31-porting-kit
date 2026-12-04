@@ -12,7 +12,8 @@ import zlib
 DEX_MAGIC = re.compile(rb"^dex\n(0[0-9]{2})\0$")
 MAX_DEX = 10000
 MAX_ARCHIVE_MEMBERS = 20000
-MAX_TEXT_BYTES = 4 * 1024 * 1024\nMAX_DEX_BYTES = 256 * 1024 * 1024
+MAX_TEXT_BYTES = 4 * 1024 * 1024
+MAX_DEX_BYTES = 256 * 1024 * 1024
 
 
 def rel(path, root):
