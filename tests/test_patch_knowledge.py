@@ -45,6 +45,14 @@ class PatchKnowledgeTests(unittest.TestCase):
         self.assertGreater(len(self.db["rom_outcomes"]), 0)
         self.assertGreater(len(self.db["known_failures"]), 0)
 
+    def test_android17_netlink_xperm_failure_is_recorded_as_audit_only(self):
+        failure = next(x for x in self.db["known_failures"]
+                       if x["id"] == "oneui17_a31_netlink_xperm_kernel_mismatch")
+        self.assertIn("netlink_xperm", failure["symptom"])
+        self.assertIn("audit-only", failure["automation"])
+        unresolved = {x["id"] for x in self.db["unresolved_facts"]}
+        self.assertIn("oneui95_exact_kernel_sepolicy_fcm_missing", unresolved)
+
     def test_nofail_fstab_regression_is_preserved(self):
         patch = next(x for x in self.db["patches"] if x["id"] == "fstab.product_delete_not_nofail")
         self.assertFalse(patch["auto_apply"])
