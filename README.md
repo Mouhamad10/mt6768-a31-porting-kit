@@ -820,3 +820,24 @@ forensic workflow. It collects only evidence for the known candidates:
 This tool is read-only. It does not disable services, delete GIDs, remove C2 instances,
 patch libc, strip BPF objects, unpack/re-sign APEX files or mutate Vendor. Those repairs
 will be considered only after the exact evidence identifies a real A31 incompatibility.
+
+
+### Compatibility-engine false-positive corrections and two remaining XML repair candidates
+
+The 20-stage engine was corrected using the actual run #60 findings:
+- Stage 6 now treats `ro.vndk.version` as Vendor-scope data and recognizes partition-scoped
+  `ro.product.*` / `ro.*.build.fingerprint` values instead of reporting absent legacy
+  unqualified keys as System defects.
+- Stage 8 resolves Android absolute paths against the extracted System tree and classifies
+  `/vendor`, `/odm`, `/apex`, `/data`, `/storage`, and DLKM targets as external mount
+  points. The 52 old “dangling” links were predominantly valid mount/APEX aliases, not
+  files to delete or recreate.
+- Stage 20 separates multi-root Samsung data files (ADP/ASKS/RPAB/protection-list family)
+  and empty placeholders from malformed standard XML documents. It no longer labels all
+  of them as the same XML parse failure.
+
+Two standard default-permission XML files remain genuine repair candidates in run #60:
+`default-permissions-com.samsung.petservice.xml` (malformed XML declaration) and
+`default-permissions-com.samsung.android.simagent.xml` (unclosed token). The targeted
+evidence tool now captures their exact raw text, SHA-256 and parser error. No automatic
+closing tags, permission grants or deletions are applied until the raw bytes are reviewed.
