@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-MAPPING_RE = re.compile(r"^(\\d+)\\.0\\.cil$")
+MAPPING_RE = re.compile(r"^(\d+)\.0\.cil$")
 
 
 def detect_fs(img: Path) -> str:
@@ -60,7 +60,7 @@ def list_mapping_ext4(img: Path) -> list[str]:
         raise RuntimeError(
             "could not determine whether /etc/selinux/mapping exists: " + stat.strip()
         )
-    if not re.search(r"Type:\\s+directory", stat):
+    if not re.search(r"Type:\s+directory", stat):
         raise RuntimeError("/etc/selinux/mapping exists but is not a directory")
 
     listing = _run_debugfs("ls -l /etc/selinux/mapping", img)
@@ -118,7 +118,7 @@ def main() -> None:
         print(__doc__)
         raise SystemExit(1)
     vendor_vers = sys.argv[1].strip()
-    if not re.fullmatch(r"\\d+(?:\\.0)?", vendor_vers):
+    if not re.fullmatch(r"\d+(?:\.0)?", vendor_vers):
         print(f"'{vendor_vers}' does not look like a plat_sepolicy_vers.txt value (e.g. 31.0)")
         raise SystemExit(1)
     needed = f"{vendor_vers.split('.')[0]}.0.cil"
