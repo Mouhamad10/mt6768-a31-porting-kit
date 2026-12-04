@@ -87,13 +87,16 @@ def build_inputs(system: Path, vendor: Path, fallback_kernel_policy_version=None
 
 def scan_cil_features(files):
     """Inventory policy features that require matching target-kernel support."""
-    found = {"nlmsg_xperm": False, "ioctl_xperm": False, "netlink_xperm_policycap": False}
+    found = {"nlmsg_xperm": False, "ioctl_xperm": False, "netlink_xperm_policycap": False,
+             "nlmsg_token_count": 0, "xperm_rule_count": 0}
     evidence = []
     permission_pattern = re.compile(
         r"[(]\s*permissionx\s+([^\s()]+)\s+[(]\s*(nlmsg|ioctl)\b",
         re.S,
     )
     policycap_pattern = re.compile(r"[(]\s*policycap\s+netlink_xperm\b")
+    nlmsg_token_pattern = re.compile(r"\\bnlmsg\\b")
+    xperm_rule_pattern = re.compile(r"[(]\\s*(allowx|auditallowx|dontauditx|neverallowx)\\b")
     for path in files:
         try:
             source = path.read_text(errors="replace")
@@ -186,17 +189,18 @@ def main():
     report["policy_files"]=[{"path":str(p),"sha256":digest(p),"size":p.stat().st_size} for p in files]
     cil_features=scan_cil_features(files)
     report["cil_features"]=cil_features
-    requires_nlmsg_support = cil_features["nlmsg_xperm"] or cil_features["netlink_xperm_policycap"]
+    requires_nlmsg_support = cil_features["nlmsg_xperm"] or cil_features["nlmsg_token_count"] > 0
     if requires_nlmsg_support and args.target_kernel_nlmsg_xperm=="unsupported":
         report["target_kernel_feature_compatible"]=False
-        if cil_features["nlmsg_xperm"]:
-            report["unsupported_policy_features"].append("nlmsg_xperm")
-        if cil_features["netlink_xperm_policycap"]:
-            report["unsupported_policy_features"].append("netlink_xperm_policycap")
+        report["unsupported_policy_features"].append("nlmsg_xperm")
     elif args.target_kernel_nlmsg_xperm=="supported":
         report["target_kernel_feature_compatible"]=True
-    elif not requires_nlmsg_support:
+    elif not requires_nlmsg_support and not cil_features["netlink_xperm_policycap"]:
         report["target_kernel_feature_compatible"]=True
+    else:
+        # A policycap declaration without any detected nlmsg token/rule is not
+        # enough to prove that the target kernel will execute the new xperm path.
+        report["target_kernel_feature_compatible"]=None
     with tempfile.TemporaryDirectory(prefix="a31-sepolicy-compile-") as tmp:
         output=Path(tmp)/"compiled_sepolicy"
         cmd=[binary,"-m","-M","true","-G","-N","-c",kernel_version,
@@ -216,7 +220,7 @@ def main():
                     report["reason"]=f"Policy version {kernel_version} exceeds A31 kernel maximum {args.target_kernel_policy_max}."
                 elif report["target_kernel_feature_compatible"] is False:
                     report["status"]="TARGET_KERNEL_FEATURE_INCOMPATIBLE"
-                    report["reason"]="Policy requests netlink_xperm (via CIL policycap and/or nlmsg xperm), but the exact target kernel does not implement it."
+                    report["reason"]="Policy contains nlmsg extended-permission use, but the exact target kernel does not implement netlink_xperm."
                 elif assumed:
                     report["status"]="PASS_ASSUMED_POLICY_VERSION"
                     report["reason"]="CIL compiled at explicit target-kernel fallback version; exact FCM version is absent."
