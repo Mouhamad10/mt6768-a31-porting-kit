@@ -151,6 +151,20 @@ def main():
                     netd_reboot.append({"file":p.relative_to(s).as_posix(),"line":no,"text":line.strip()})
         except OSError: pass
 
+    wvkprov_evidence=[]
+    for root,label in ((s,"system"),(v,"vendor")):
+        for p in root.rglob("*"):
+            if p.is_symlink() or not p.is_file(): continue
+            rel=p.relative_to(root).as_posix()
+            interesting=("property_context" in p.name.lower() or p.suffix==".cil" or
+                         p.suffix==".rc" or "wvkprov" in p.name.lower())
+            if not interesting: continue
+            try:
+                for no,line in enumerate(p.read_text(errors="replace").splitlines(),1):
+                    if "wvkprov" in line.lower():
+                        wvkprov_evidence.append({"tree":label,"file":rel,"line":no,"text":line.strip()[:500]})
+            except OSError: pass
+
     review=[]
     if variant_mismatch:
         review.append({"id":"vendor_variant_mismatch","severity":"high","evidence":{"target":a.target_model,"vendor_fingerprint":vendor_fp,"vendor_variant":vendor_variant},
@@ -199,6 +213,7 @@ def main():
       "media_profiles_gsi_references":media_refs,
       "unknown_vendor_platform_gids":platform_groups,
       "netd_reboot_on_failure":netd_reboot,
+      "wvkprov_evidence":wvkprov_evidence,
       "review_candidates":review,
       "automatic_mutations":[],
       "boot_compatibility":"NOT_ASSESSED",
