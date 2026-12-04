@@ -604,3 +604,17 @@ through the existing system-only EROFS workflow independently.
 - The bridge workflow now runs the existing system/vendor ELF tree audits, cross-tree property-context audit, and static VINTF inventory, and publishes those reports with the vendor image.
 - **Image integrity correction:** ext4 fsck and a read-write mount can update journal/superblock metadata even when no file patch is applied. If the bridge reports zero mutations, the workflow now restores the exact original vendor image and verifies the output SHA-256 equals the source SHA-256. No metadata-only "modified" vendor image is presented as a patched result.
 - Android SDK 37 with vendor VNDK 31 and the historical SM-A315G vendor fingerprint are review signals, not automatic proof of boot failure. Exact BPF/libc patching still requires per-file SHA-256, ELF build-id, architecture, and expected instruction bytes; no historical binary offsets are applied automatically.
+
+
+### Confirmed One UI 9.5 boot-critical property-context repair
+
+The One UI 9.5 / SDK 37 GSI and Lumi vendor pair were scanned together. The audit found the same exact property prefix in two files with different SELinux types:
+
+- `system/system_ext/etc/selinux/system_ext_property_contexts`: `init.svc.vendor.wvkprov_server_hal ... wvkprov_prop:s0`
+- `etc/selinux/vendor_property_contexts`: `init.svc.vendor.wvkprov_server_hal ... vendor_wvkprov_prop:s0`
+
+The vendor CIL declares `vendor_wvkprov_prop` and grants the `bsd_31_0` read rule; the vendor init tree also declares `vendor.wvkprov_server_hal`. The guarded transaction removes only the duplicate system_ext property-context line, leaves the vendor context and CIL untouched, records the original SHA-256, and stores a rollback backup. The post-patch cross-tree audit reports zero duplicate prefixes and zero parse errors. This directly addresses the previously observed init property-area fatal error; it is not a general SELinux permissive change.
+
+A GitHub build completed with an EROFS `system.img` using LZ4HC level 12 (4,556,623,872 bytes); `fsck.erofs` and tree-metadata verification passed. The output is not marked flash-ready because the exact A31 system partition capacity is still unverified, and no physical-device boot test has been run.
+
+The Lumi EROFS release labelled SM-A315F still exposes A315G vendor/ODM DLKM fingerprints. Keep that cross-variant risk explicit; do not assume the release label alone proves A315F modem/HAL equivalence. The VINTF comparator was also narrowed to actual `etc/vintf` XML so unrelated Samsung configuration XML no longer creates false parse failures.
