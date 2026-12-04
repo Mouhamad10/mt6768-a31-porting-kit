@@ -1,4 +1,4 @@
-name: Bridge A31 Lumi vendor with selected GSI
+name: Audit A315G Lumi EXT4 donor against selected GSI (no automatic donor edits)
 
 on:
   push:
@@ -22,10 +22,15 @@ on:
         required: true
         default: "oneui95-lumi-a31"
       apply_vendor_patches:
-        description: "Apply only evidence-gated vendor edits (otherwise audit only)"
+        description: "Apply the narrow media-profile copy to the A315G-fingerprint donor"
         type: boolean
         required: true
-        default: true
+        default: false
+      acknowledge_a315g_donor_risk:
+        description: "Explicitly acknowledge that this EXT4 donor contains A315G fingerprints, not proven A315F identity"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -95,7 +100,7 @@ jobs:
 
       - name: Mount, bridge and run read-only pair audits
         env:
-          APPLY: ${{ github.event_name != 'workflow_dispatch' || inputs.apply_vendor_patches }}
+          APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply_vendor_patches && inputs.acknowledge_a315g_donor_risk }}
         run: |
           set -euo pipefail
           mkdir -p work/vendor-root work/system-root
@@ -170,7 +175,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: a31-lumi-vendor-bridge-${{ inputs.label || 'oneui95-lumi-a31' }}
+          name: a31-lumi-a315g-vendor-donor-audit-${{ inputs.label || 'oneui95-lumi-a31' }}
           path: |
             work/vendor.img
             work/vendor-gsi-bridge-report.json
