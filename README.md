@@ -622,3 +622,14 @@ The Lumi EROFS release labelled SM-A315F still exposes A315G vendor/ODM DLKM fin
 The EXT4 Lumi release is treated as an A315G-fingerprint donor, not as a proven A315F target vendor. Its workflow defaults to audit-only; an explicit manual dispatch must both enable donor editing and acknowledge the cross-variant risk. The separate A315F-labelled EROFS release is also fingerprint-checked before it is used as the system-policy reference.
 
 The public A31 kernel source baseline `A315FXXS5DXB1` declares `POLICYDB_VERSION_MAX=31` and `POLICYDB_VERSION_XPERMS_IOCTL=30` in `security/selinux/include/security.h`. The One UI GSI's FCM `kernel-sepolicy-version` must therefore be no greater than 31 for this kernel baseline. The split-CIL compile audit is being run against the exact GSI/vendor pair; host compilation and target-kernel policy loadability are tracked separately.
+
+
+### 2026-12-04 — full forensic audit result (run 47335060130)
+
+- The audit job completed all acquisition and static-analysis steps: verified vendor/system artifacts were downloaded and extracted; system/vendor ELF inventories completed; cross-tree property-context audit completed with 2,209 rules, zero parse errors, zero exact conflicts, zero duplicate prefixes and zero conflicting prefix contexts; VINTF comparison completed with zero XML parse errors and 69 vendor-only entries.
+- The pair assessment identified target SM-A315F / kernel 4.14.186, System SDK 37, Vendor VNDK 31, and Vendor fingerprint `samsung/a31nsxx/a31:12/SP1A.210812.016/A315GXXU5DXJ1:user/release-keys`. The A315G fingerprint is a cross-variant blocker; the pair remains REVIEW_REQUIRED.
+- Split SELinux host compilation succeeded using the explicit fallback policy version 31 and produced a 2,068,981-byte policy. This is host compilation only, not target-kernel load proof. The scanner reported `TARGET_KERNEL_FEATURE_UNVERIFIED` because the policycap/permission declarations were present but active nlmsg allowx use was not established by the then-current scanner.
+- The forensic gate correctly returned `AUDIT_COMPLETE_WITH_COMPATIBILITY_BLOCKERS`: audit execution PASS, compatibility gate FAIL. The failure is intentional and must not be bypassed. The A315G vendor mismatch independently remains a blocker even after the unused-netlink-declaration classification is corrected.
+- The vendor bridge reported two fstab findings and one VINTF `default0` candidate, but made zero mutations. System and Vendor images were not modified by this audit.
+- No boot compatibility, flash readiness, target partition capacity, or physical-device boot success is established by this run.
+- Follow-up: apply the more precise unused `netlink_xperm` declaration classification from PR #15, rerun the same forensic audit, then obtain a Vendor artifact whose embedded fingerprints establish SM-A315F identity before attempting to clear the pairing blocker.
