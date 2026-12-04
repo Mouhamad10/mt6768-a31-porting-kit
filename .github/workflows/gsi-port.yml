@@ -4,10 +4,10 @@ name: Port GSI for A31 (SM-A315F)
 # Current scope: bounded intake, OTA/super logical-partition extraction, ext4/EROFS source-tree editing, A31 density/overlay pass, and EROFS-only system.img rebuild/verification.
 # OTA payload.bin uses pinned payload-dumper-go; raw/sparse super.img uses isolated AOSP LP tools. Separate system_ext remains gated for review.
 #
-# Honest scope: a GSI is the SYSTEM partition only, so this edits /system (density, props,
-# RRO overlays, size). Vendor-side problems (audio/RIL/sensor HALs) are NOT fixable from a GSI
-# - those come from the stock A31 vendor or a different GSI variant. The recipe grows as tweaks
-# are proven on-device; see docs/06-gsi-porting.md.
+# Honest scope: output remains system.img only. Vendor HAL implementations are not rewritten;
+# the exact A31 vendor tree is used as evidence for cross-tree repairs such as a proven
+# property-context collision. All other vendor-side HAL/RIL/audio changes remain separate.
+# The recipe grows only when exact file-level evidence and postconditions exist.
 
 on:
   push:
@@ -17,6 +17,7 @@ on:
       - tools/property_context_collision_repair.py
       - tools/patch_transaction.py
       - tools/a31_pair_assessment.py
+      - tools/vintf_compare.py
       - gsi/property_contexts_audit.py
   workflow_dispatch:
     inputs:
