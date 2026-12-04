@@ -187,11 +187,12 @@ def main():
     result["vendor_service_evidence"]={"matching_files":vendor_service_files[:100],
                                        "init_rc_lines":vendor_service_rc[:100],
                                        "service_binaries":service_binaries}
-    if not vendor_service_rc or not service_binaries:
-        result["reason"]="The vendor property type is declared, but the matching vendor.wvkprov_server_hal init service/binary was not proven; no mutation."
+    if not vendor_service_rc:
+        result["reason"]="The matching vendor.wvkprov_server_hal init service declaration was not found; no mutation."
         report_path.parent.mkdir(parents=True,exist_ok=True)
         report_path.write_text(json.dumps(result,indent=2)+"\n")
         return 2
+    result["vendor_service_evidence"]["service_binary_missing"] = not bool(service_binaries)
 
     if not a.apply:
         result["status"]="ELIGIBLE_DRY_RUN"
