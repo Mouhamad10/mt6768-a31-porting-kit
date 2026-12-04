@@ -59,7 +59,7 @@ def fixtures(policy_status="PASS", assumed=False, returncode=0, output_size=4096
         "reason": "fixture", "stderr": "",
     }
     pair = {
-        "target": {"model": "SM-A315F", "kernel": "4.14.186"},
+        "target": {"model": "SM-A315F", "kernel": "4.14.357", "reported_bpf_backport": "5.15", "kernel_test_status": "openwrt_only"},
         "system": {"sdk": 37},
         "vendor": {"vndk": 31, "fingerprint": "samsung/a31nsxx/a31:12/A315GXXU5DXJ1"},
         "variant_mismatch": variant_mismatch, "boot_compatibility": "NOT_ASSESSED",
@@ -201,20 +201,27 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertFalse(report["pair_assessment_complete"])
         self.assertFalse(report["ci_gate_passed"])
         self.assertFalse(report["target_identity_valid"])
+        pair["target"]["model"] = "SM-A315F"
+        pair["target"]["kernel"] = "6.1.0"
+        report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
+        self.assertFalse(report["pair_assessment_complete"])
+        self.assertFalse(report["target_identity_valid"])
 
     def test_vintf_parse_errors_fail_gate(self):
         report = gate.assess(*fixtures(parse_errors=[{"file": "broken.xml"}]))
         self.assertFalse(report["ci_gate_passed"])
         self.assertEqual(report["vintf"]["parse_error_count"], 1)
 
-    def test_oversize_system_image_blocks_compatibility_not_audit_execution(self):
+    def test_oversize_system_image_is_informational_not_a_compatibility_blocker(self):
         sepolicy, pair, vintf, bridge, _ = fixtures()
         capacity = capacity_fixture(status="BLOCKED_OVERSIZE", image_size=1300, limit=1200)
         report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertTrue(report["audit_execution_passed"])
-        self.assertFalse(report["compatibility_gate_passed"])
-        self.assertFalse(report["ci_gate_passed"])
+        self.assertTrue(report["compatibility_gate_passed"])
+        self.assertTrue(report["ci_gate_passed"])
+        self.assertFalse(report["system_capacity"]["capacity_gate_passed"])
         self.assertEqual(report["system_capacity"]["oversize_bytes"], 100)
+        self.assertTrue(any("informational" in x for x in report["warnings"]))
 
     def test_operator_supplied_capacity_is_an_explicit_assumption(self):
         sepolicy, pair, vintf, bridge, capacity = fixtures()
@@ -265,13 +272,15 @@ class ForensicAuditGateTests(unittest.TestCase):
             report["system_capacity"]["flash_readiness_status"],
         )
 
-    def test_unverified_system_capacity_blocks_flash_gate(self):
+    def test_unverified_system_capacity_is_informational_and_not_a_flash_claim(self):
         sepolicy, pair, vintf, bridge, _ = fixtures()
         capacity = capacity_fixture(status="CAPACITY_UNVERIFIED", verified=False)
         report = gate.assess(sepolicy, pair, vintf, bridge, capacity)
         self.assertTrue(report["audit_execution_passed"])
-        self.assertFalse(report["compatibility_gate_passed"])
-        self.assertTrue(any("capacity cannot be certified" in x for x in report["blockers"]))
+        self.assertTrue(report["compatibility_gate_passed"])
+        self.assertTrue(report["ci_gate_passed"])
+        self.assertFalse(report["system_capacity"]["flash_ready"])
+        self.assertTrue(any("not independently certified" in x for x in report["warnings"]))
 
     def test_missing_vendor_bridge_fails_closed(self):
         sepolicy, pair, vintf, _, capacity = fixtures()
