@@ -657,7 +657,7 @@ alone as proof of a complete build identity. Keep the intake hashes above attach
 and artifact reference.
 
 **Actions run:** [System port run #43](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47363714599)
-and [Lumi/vendor bridge run #?](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47363714563).
+and [Lumi/vendor bridge run #22](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47363714563).
 The vendor bridge artifact is an independent audit of the same normalized system input; it is not
 the patched system output.
 
