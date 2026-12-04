@@ -7,10 +7,10 @@ import re
 
 RULES = [
     ("kernel_fault", re.compile(r"Kernel panic - not syncing|Unable to handle kernel|Internal error: Oops|BUG: unable to handle kernel", re.I), "high"),
-    ("tombstone", re.compile(r"Fatal signal [0-9]+|tombstoned|\\bSIG(SEGV|ABRT|BUS|ILL)\\b", re.I), "medium"),
+    ("tombstone", re.compile(r"Fatal signal [0-9]+|tombstoned|\bSIG(SEGV|ABRT|BUS|ILL)\b", re.I), "medium"),
     ("reboot", re.compile(r"reboot[, :]|shutdown_command|sys.powerctl|sec_reboot", re.I), "medium"),
     ("linker_missing", re.compile(r"cannot locate symbol|library .* not found|dlopen failed|CANNOT LINK EXECUTABLE", re.I), "medium"),
-    ("selinux_denial", re.compile(r"avc: *denied|\\bSELinux.*denied", re.I), "low"),
+    ("selinux_denial", re.compile(r"avc: *denied|\bSELinux.*denied", re.I), "low"),
     ("init_service", re.compile(r"Service .* (exited with status|failed)|init: .*failed", re.I), "low"),
     ("apex_failure", re.compile(r"APEX.*(fail|error)|apexd.*(fail|error)", re.I), "low"),
 ]
@@ -21,7 +21,7 @@ def _cluster(events):
     for event in events:
         key = (
             event["type"],
-            re.sub(r"\\b(?:pid|PID)\\s*[:=]?\\s*\\d+\\b", "PID", event["text"]),
+            re.sub(r"\b(?:pid|PID)\s*[:=]?\s*\d+\b", "PID", event["text"]),
         )
         clusters.setdefault(key, []).append(event["line"])
     summary = [
@@ -96,7 +96,7 @@ def main():
         max_events=args.max_events,
     )
     pathlib.Path(args.output).write_text(
-        json.dumps(result, indent=2) + "\\n", encoding="utf-8"
+        json.dumps(result, indent=2) + "\n", encoding="utf-8"
     )
     print(
         "Evidence events: %d; clusters: %d%s"
