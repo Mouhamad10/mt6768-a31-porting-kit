@@ -529,7 +529,11 @@ jobs:
           set -euo pipefail
           cd work
           # These audits only read the extracted system tree; they do not alter policy or files.
-          sudo python3 ../kit/gsi/property_contexts_audit.py sysroot --output property-context-audit.json
+          if mountpoint -q vendor-root; then
+            sudo python3 ../kit/gsi/property_contexts_audit.py sysroot --compare-tree vendor-root --output property-context-audit.json
+          else
+            sudo python3 ../kit/gsi/property_contexts_audit.py sysroot --output property-context-audit.json
+          fi
           sudo python3 ../kit/tools/system_tree_audit.py sysroot --report system-tree-audit.json --props-report system-tree-audit.txt
           # Stage 5: system-side ELF dependencies, linker namespace evidence, HAL declarations and init services.
           # Mounted vendor is an SM-A315G comparison donor only, not the SM-A315F target vendor; findings are comparative and cannot certify target-device compatibility.
