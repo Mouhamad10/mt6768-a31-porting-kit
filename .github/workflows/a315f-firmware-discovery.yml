@@ -44,7 +44,7 @@ jobs:
           import json, pathlib, re
           p=pathlib.Path("a315f-fus-history.txt")
           text=p.read_text(errors="replace") if p.exists() else ""
-          matches=sorted(set(re.findall(r"A315FXXS5DXB1[^\\s,;]*", text)))
+          matches=sorted(set(re.findall(r"A315FXXS5DXB1[^\s,;]*", text)))
           result={
               "model":"SM-A315F",
               "region":"ILP",
@@ -56,7 +56,7 @@ jobs:
               "firmware_download_performed":False,
               "imei_or_serial_used":False,
           }
-          pathlib.Path("a315f-fus-discovery.json").write_text(json.dumps(result,indent=2)+"\\n")
+          pathlib.Path("a315f-fus-discovery.json").write_text(json.dumps(result,indent=2)+"\n")
           print(json.dumps({k:v for k,v in result.items() if k!="history_excerpt"},indent=2))
           PY
 
