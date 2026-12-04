@@ -48,6 +48,34 @@ class PropertyContextsAuditTests(unittest.TestCase):
             )
             self.assertTrue(report["safety"]["read_only"])
 
+    def test_cross_tree_system_vendor_prefix_collision(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            system = root / "system"
+            vendor = root / "vendor"
+            system.mkdir()
+            vendor.mkdir()
+            (system / "plat_property_contexts").write_text(
+                "init.svc.vendor.wvkprov_server_hal u:object_r:system_prop:s0 prefix\\n"
+            )
+            (vendor / "vendor_property_contexts").write_text(
+                "init.svc.vendor.wvkprov_server_hal u:object_r:vendor_prop:s0 prefix\\n"
+            )
+            report = MODULE.audit(system, compare_roots=[vendor])
+            key = "init.svc.vendor.wvkprov_server_hal"
+            rows = report["conflicting_prefix_contexts"][key]
+            self.assertEqual(2, len(rows))
+            self.assertEqual({"primary", "compare_1"}, {row["source"] for row in rows})
+            self.assertEqual(
+                {"system_prop", "vendor_prop"},
+                {row["context"].split(":")[2] for row in rows},
+            )
+            self.assertEqual(
+                {"plat_property_contexts", "vendor_property_contexts"},
+                {row["file"] for row in rows},
+            )
+            self.assertTrue(report["safety"]["read_only"])
+
     def test_duplicate_identical_prefix_is_reported_but_not_conflicting(self):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
