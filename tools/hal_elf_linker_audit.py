@@ -10,6 +10,8 @@ import json
 import pathlib
 import re
 import subprocess
+import tempfile
+import zipfile
 import xml.etree.ElementTree as ET
 
 MAX_CONFIG_BYTES = 4 * 1024 * 1024
@@ -217,6 +219,59 @@ def scan_tree(root, partition, errors):
     }
 
 
+
+def scan_apex_payloads(system_root, errors):
+    """Mount each flat APEX payload read-only and index its ELF providers."""
+    root = pathlib.Path(system_root).resolve(strict=True)
+    rows = []
+    for apex in sorted(root.rglob("*.apex")):
+        if not apex.is_file() or apex.is_symlink():
+            continue
+        rel = apex.relative_to(root).as_posix()
+        try:
+            with zipfile.ZipFile(apex) as archive:
+                info = next((item for item in archive.infolist()
+                             if item.filename == "apex_payload.img" and not item.is_dir()), None)
+                if info is None:
+                    raise ValueError("flat APEX has no apex_payload.img")
+                if info.file_size <= 0 or info.file_size > 4 * 1024 * 1024 * 1024:
+                    raise ValueError("APEX payload size outside supported range")
+                with tempfile.TemporaryDirectory(prefix="a31-apex-elf-") as temp:
+                    temp_root = pathlib.Path(temp)
+                    payload = temp_root / "apex_payload.img"
+                    mountpoint = temp_root / "mnt"
+                    mountpoint.mkdir()
+                    with archive.open(info) as source, payload.open("wb") as target:
+                        copied = 0
+                        while True:
+                            chunk = source.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            copied += len(chunk)
+                            if copied > info.file_size:
+                                raise ValueError("APEX payload expanded beyond ZIP member size")
+                            target.write(chunk)
+                    if copied != info.file_size:
+                        raise ValueError("APEX payload size differs from ZIP directory")
+                    mount_result = subprocess.run(
+                        ["mount", "-o", "loop,ro,noload", str(payload), str(mountpoint)],
+                        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+                    if mount_result.returncode:
+                        raise RuntimeError("read-only APEX payload mount failed: " + mount_result.stderr.strip())
+                    try:
+                        tree = scan_tree(mountpoint, "apex:" + apex.name, errors)
+                        rows.append({"apex": rel, "payload_sha256": sha256(payload),
+                                     "elf_count": len(tree["elf"]), "tree": tree})
+                    finally:
+                        unmount = subprocess.run(["umount", str(mountpoint)], text=True,
+                                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+                        if unmount.returncode:
+                            errors.append({"partition": "apex:" + apex.name, "path": rel,
+                                           "error": "APEX payload unmount failed: " + unmount.stderr.strip()})
+        except (OSError, RuntimeError, ValueError, zipfile.BadZipFile, subprocess.TimeoutExpired) as exc:
+            errors.append({"partition": "apex:" + apex.name, "path": rel, "error": str(exc)})
+    return rows
+
 def compare_abi(requester, provider):
     keys = ("machine", "elf_class", "endianness")
     return {key: {"requester": requester.get(key), "provider": provider.get(key)}
@@ -224,8 +279,10 @@ def compare_abi(requester, provider):
             and requester.get(key) != provider.get(key)}
 
 
-def build_report(system, vendor, errors):
-    all_records = system["elf"] + (vendor["elf"] if vendor else [])
+def build_report(system, vendor, errors, apex_trees=None):
+    apex_trees = apex_trees or []
+    apex_records = [item for row in apex_trees for item in row["tree"]["elf"]]
+    all_records = system["elf"] + (vendor["elf"] if vendor else []) + apex_records
     providers = collections.defaultdict(list)
     for item in all_records:
         providers[item["soname"]].append(item)
@@ -282,11 +339,14 @@ def build_report(system, vendor, errors):
         "vendor_root": vendor["root"] if vendor else None,
         "vendor_tree_supplied": vendor is not None,
         "elf_count": len(all_records),
+        "apex_payload_count": len(apex_trees),
+        "apex_payload_elf_count": len(apex_records),
+        "apex_payloads": [{"apex": row["apex"], "payload_sha256": row["payload_sha256"], "elf_count": row["elf_count"]} for row in apex_trees],
         "elf": all_records,
         "dependency_edges": dependencies,
         "dependency_summary": dict(collections.Counter(x["status"] for x in dependencies)),
-        "linker_configs": system["linker_configs"] + (vendor["linker_configs"] if vendor else []),
-        "vintf_hals": system["vintf_hals"] + (vendor["vintf_hals"] if vendor else []),
+        "linker_configs": system["linker_configs"] + (vendor["linker_configs"] if vendor else []) + [x for row in apex_trees for x in row["tree"]["linker_configs"]],
+        "vintf_hals": system["vintf_hals"] + (vendor["vintf_hals"] if vendor else []) + [x for row in apex_trees for x in row["tree"]["vintf_hals"]],
         "init_services": service_links,
         "errors": errors,
         "interpretation": [
@@ -304,15 +364,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("system_tree", help="Extracted system-side tree")
     parser.add_argument("--vendor-tree", help="Optional matching stock A31 vendor/odm tree")
+    parser.add_argument("--scan-apex-payloads", action="store_true",
+                        help="mount flat APEX payload images read-only and include their ELF providers")
     parser.add_argument("--output", default="hal-elf-linker-audit.json")
     args = parser.parse_args()
     errors = []
     system = scan_tree(args.system_tree, "system", errors)
     vendor = scan_tree(args.vendor_tree, "vendor", errors) if args.vendor_tree else None
-    report = build_report(system, vendor, errors)
+    apex_trees = scan_apex_payloads(args.system_tree, errors) if args.scan_apex_payloads else []
+    report = build_report(system, vendor, errors, apex_trees)
     pathlib.Path(args.output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"output": args.output, "elf_count": report["elf_count"],
                       "dependency_summary": report["dependency_summary"],
+                      "apex_payload_count": report["apex_payload_count"],
+                      "apex_payload_elf_count": report["apex_payload_elf_count"],
                       "vintf_hal_count": len(report["vintf_hals"]),
                       "init_service_count": len(report["init_services"]),
                       "vendor_tree_supplied": report["vendor_tree_supplied"],
