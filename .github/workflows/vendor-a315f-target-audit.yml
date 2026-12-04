@@ -1,4 +1,4 @@
-name: Audit SM-A315F Lumi EROFS vendor against One UI GSI
+name: Audit authentic SM-A315F stock Vendor against One UI GSI
 
 on:
   push:
@@ -13,7 +13,7 @@ on:
       - "tools/sepolicy_compile_audit.py"
       - "tools/forensic_audit_gate.py"
   pull_request:
-    branches: [vendor-lumi-gsi-bridge]
+    branches: [vendor-lumi-gsi-bridge, a31-forensic-audit-gate]
     paths:
       - ".github/workflows/vendor-a315f-target-audit.yml"
       - "tools/a31_pair_assessment.py"
@@ -28,11 +28,11 @@ on:
       system_image_run_id:
         description: "GitHub Actions run ID that produced the verified a31-system-image artifact"
         required: true
-        default: "47299303600"
+        default: "47378564396"
       label:
         description: "Artifact label"
         required: true
-        default: "oneui95-a315f-lumi"
+        default: "oneui95-a315f-stock"
 
 permissions:
   contents: read
@@ -64,24 +64,49 @@ jobs:
           test "$(dpkg-query -W -f='${Version}' libsepol2)" = "3.11-1"
           test "$(dpkg-query -W -f='${Version}' secilc)" = "3.11-1"
 
-      - name: Download previously verified A315F-labelled Lumi vendor artifact
+      - name: Download authentic A315F stock Vendor artifact from Samsung FUS
         uses: actions/download-artifact@v4
         with:
-          name: a31-lumi-a315f-vendor-audit-oneui95-a315f-lumi
+          name: a31-a315f-stock-vendor
           path: work/vendor-artifact
           repository: Mouhamad10/mt6768-a31-porting-kit
-          run-id: 47299808771
+          run-id: 47381622264
           github-token: ${{ github.token }}
-      - name: Verify vendor artifact and extract EROFS
+      - name: Verify authentic Vendor provenance and extract ext4 read-only
         run: |
           set -euo pipefail
-          mkdir -p work/vendor
-          cp work/vendor-artifact/vendor/vendor-a315f.erofs.img work/vendor/vendor-a315f.erofs.img
-          test -s work/vendor/vendor-a315f.erofs.img
-          echo "b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d  work/vendor/vendor-a315f.erofs.img" | sha256sum -c -
-          test "$(stat -c%s work/vendor/vendor-a315f.erofs.img)" = "457768960"
-          sudo fsck.erofs --extract=work/vendor/vendor-a315f-root work/vendor/vendor-a315f.erofs.img
-          test -d work/vendor/vendor-a315f-root/etc/selinux
+          mkdir -p work/vendor work/vendor/vendor-a315f-root work/vendor/vendor-a315f-mount
+          (cd work/vendor-artifact && sha256sum -c vendor/vendor-source.sha256)
+          cp work/vendor-artifact/vendor/vendor.img work/vendor/vendor-a315f.img
+          test "$(stat -c%s work/vendor/vendor-a315f.img)" = "793567232"
+          echo "c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6  work/vendor/vendor-a315f.img" | sha256sum -c -
+          python3 - <<'PY'
+          import json
+          p=json.load(open("work/vendor-artifact/vendor/vendor-provenance.json"))
+          assert p["model"]=="SM-A315F"
+          assert p["vendor_variant"]=="A315F"
+          assert p["firmware_version"]=="A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1"
+          assert p["vendor_fingerprint"]=="samsung/a31xx/a31:12/SP1A.210812.016/A315FXXS5DXB1:user/release-keys"
+          assert p["vendor_image_sha256"]=="c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6"
+          lp=json.load(open("work/vendor-artifact/vendor/super-extraction-report.json"))
+          assert lp["status"]=="PASS"
+          assert lp["metadata_slot"]==0
+          system=next(x for x in lp["available_partitions"] if x["name"]=="system")
+          assert system["group_name"]=="main" and system["size_bytes"]==4282175488
+          main=next(x for x in lp["capacity_analysis"]["groups"] if x["name"]=="main")
+          assert main["maximum_size_bytes"]==6790578176
+          assert main["allocated_partition_bytes"]==6200852480
+          assert main["remaining_within_group_bytes"]==589725696
+          assert lp["backing_block_device"]["alignment_bytes"]=="1048576"
+          assert lp["backing_block_device"]["size_bytes"]==6794772480
+          assert lp["input"]["sha256"]=="5d041ddb7313b76b4efd7c80642ed6a188f4ab4e2ae2c4359c04128b0017a68f"
+          PY
+          test "$(sudo blkid -p -o value -s TYPE work/vendor/vendor-a315f.img)" = "ext4"
+          sudo mount -o loop,ro,noload work/vendor/vendor-a315f.img work/vendor/vendor-a315f-mount
+          sudo cp -a work/vendor/vendor-a315f-mount/. work/vendor/vendor-a315f-root/
+          sudo umount work/vendor/vendor-a315f-mount
+          sudo chown -R "$USER":"$USER" work/vendor/vendor-a315f-root
+          test -s work/vendor/vendor-a315f-root/etc/selinux/vendor_property_contexts
 
       - name: Download verified A31 EROFS system image artifact
         uses: actions/download-artifact@v4
@@ -89,7 +114,7 @@ jobs:
           name: a31-system-image
           path: work/system-image-artifact
           repository: Mouhamad10/mt6768-a31-porting-kit
-          run-id: ${{ inputs.system_image_run_id || '47299303600' }}
+          run-id: ${{ inputs.system_image_run_id || '47378564396' }}
           github-token: ${{ github.token }}
       - name: Download system build forensic reports
         uses: actions/download-artifact@v4
@@ -97,19 +122,25 @@ jobs:
           name: a31-filesystem-verification
           path: work/system-build-report
           repository: Mouhamad10/mt6768-a31-porting-kit
-          run-id: ${{ inputs.system_image_run_id || '47299303600' }}
+          run-id: ${{ inputs.system_image_run_id || '47378564396' }}
           github-token: ${{ github.token }}
-      - name: Verify and extract final EROFS system image
+      - name: Verify system image and audit exact LP capacity
         run: |
           set -euo pipefail
           mkdir -p work/system-root
           cp work/system-image-artifact/system.img work/system.img
           test -s work/system.img
           sha256sum work/system.img | tee work/system-image.sha256
-          echo "${{ inputs.system_image_run_id || '47299303600' }}" > work/system-image-run-id.txt
+          echo "${{ inputs.system_image_run_id || '47378564396' }}" > work/system-image-run-id.txt
           test -s work/system-build-report/erofs-rebuild-report.json
+          python3 tools/system_capacity_audit.py \
+            --image work/system.img --target-profile gsi/target_profiles.json \
+            --model SM-A315F \
+            --lp-report work/vendor-artifact/vendor/super-extraction-report.json \
+            --output work/system-capacity-audit.json
           sudo fsck.erofs --extract=work/system-root work/system.img
           test -d work/system-root/system/etc/selinux
+          sudo chown -R "$USER":"$USER" work/system-root work/vendor/vendor-a315f-root
 
       - name: Run A31 pair, ELF, property-context and VINTF audits
         run: |
@@ -154,23 +185,35 @@ jobs:
             work/sepolicy-compile-audit.json work/vintf-audit.exit-code work/sepolicy-compile.exit-code
           echo "The final EROFS system image and vendor source were audited read-only; neither image was modified."
 
+      - name: Collect targeted compatibility evidence (read-only)
+        run: |
+          set -euo pipefail
+          python3 tools/a31_targeted_compat_evidence.py \
+            --system-root work/system-root \
+            --vendor-root work/vendor/vendor-a315f-root \
+            --output work/a31-targeted-compat-evidence.json
+
       - name: Summarize and enforce forensic audit result
-        if: always() && hashFiles('work/sepolicy-compile-audit.json') != '' && hashFiles('work/a31-pair-assessment.json') != '' && hashFiles('work/vintf-static-comparison.json') != ''
+        if: always() && hashFiles('work/sepolicy-compile-audit.json') != '' && hashFiles('work/a31-pair-assessment.json') != '' && hashFiles('work/vintf-static-comparison.json') != '' && hashFiles('work/vendor-gsi-bridge-report.json') != '' && hashFiles('work/system-capacity-audit.json') != ''
         run: |
           python3 tools/forensic_audit_gate.py \
             --sepolicy work/sepolicy-compile-audit.json \
             --pair work/a31-pair-assessment.json \
             --vintf work/vintf-static-comparison.json \
+            --bridge work/vendor-gsi-bridge-report.json \
+            --capacity work/system-capacity-audit.json \
             --output work/forensic-audit-summary.json
 
       - name: Publish exact source image and forensic reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: a31-lumi-a315f-vendor-audit-${{ inputs.label || 'oneui95-a315f-lumi' }}
+          name: a31-a315f-stock-vendor-audit-${{ inputs.label || 'oneui95-a315f-stock' }}
           path: |
-            work/vendor/vendor-a315f.erofs.img
-            work/vendor/vendor-a315f-source.sha256
+            work/vendor/vendor-a315f.img
+            work/vendor-artifact/vendor/vendor-provenance.json
+            work/vendor-artifact/vendor/vendor-source.sha256
+            work/system-capacity-audit.json
             work/vendor-gsi-bridge-report.json
             work/a31-pair-assessment.json
             work/system-audit.json
@@ -184,6 +227,7 @@ jobs:
             work/sepolicy-compile-audit.json
             work/sepolicy-compile.exit-code
             work/forensic-audit-summary.json
+            work/a31-targeted-compat-evidence.json
             work/system-image.sha256
             work/system-image-run-id.txt
             work/system-build-report/**
