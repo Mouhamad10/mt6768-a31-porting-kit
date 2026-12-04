@@ -622,3 +622,12 @@ The Lumi EROFS release labelled SM-A315F still exposes A315G vendor/ODM DLKM fin
 The EXT4 Lumi release is treated as an A315G-fingerprint donor, not as a proven A315F target vendor. Its workflow defaults to audit-only; an explicit manual dispatch must both enable donor editing and acknowledge the cross-variant risk. The separate A315F-labelled EROFS release is also fingerprint-checked before it is used as the system-policy reference.
 
 The public A31 kernel source baseline `A315FXXS5DXB1` declares `POLICYDB_VERSION_MAX=31` and `POLICYDB_VERSION_XPERMS_IOCTL=30` in `security/selinux/include/security.h`. The One UI GSI's FCM `kernel-sepolicy-version` must therefore be no greater than 31 for this kernel baseline. The split-CIL compile audit is being run against the exact GSI/vendor pair; host compilation and target-kernel policy loadability are tracked separately.
+
+
+### 2026-12-04 — classify unused netlink_xperm declarations correctly
+
+- A policycap/declaration token alone is not an active runtime dependency.
+- The split-CIL scanner counts unclassified allowx-family references separately. Active nlmsg rules remain a hard incompatibility; unclassified references remain UNVERIFIED and fail closed.
+- If every scanned allowx-family rule is classified and none references nlmsg, an unused policycap or permissionx declaration is non-blocking for this kernel feature.
+- Regression tests cover policycap-only, unused nlmsg permissionx declarations, active nlmsg rules, ioctl-only rules, cross-file references, and unclassified references.
+- This does not clear the independent A315G vendor fingerprint mismatch, assumed FCM version, SDK 37/VNDK 31 ABI gap, partition-capacity uncertainty, or physical boot requirement.
