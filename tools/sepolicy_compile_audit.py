@@ -94,6 +94,7 @@ def scan_cil_features(files):
         "nlmsg_token_count": 0,
         "xperm_rule_count": 0,
         "active_nlmsg_xperm_rule_count": 0,
+        "unclassified_xperm_rule_count": 0,
     }
     evidence = []
     sources = []
@@ -147,6 +148,9 @@ def scan_cil_features(files):
             found["xperm_rule_count"] += 1
             if kind == "nlmsg":
                 found["active_nlmsg_xperm_rule_count"] += 1
+            elif kind is None:
+                # Unknown permissionx references indicate an incomplete scan.
+                found["unclassified_xperm_rule_count"] += 1
             line = source.count("\n", 0, match.start()) + 1
             evidence.append({
                 "path": str(path), "line": line, "feature": "xperm_rule",
@@ -242,15 +246,16 @@ def main():
     if requires_nlmsg_support and args.target_kernel_nlmsg_xperm=="unsupported":
         report["target_kernel_feature_compatible"]=False
         report["unsupported_policy_features"].append("active_nlmsg_xperm_rule")
+    elif cil_features["unclassified_xperm_rule_count"] > 0:
+        report["target_kernel_feature_compatible"]=None
+        report["unsupported_policy_features"].append("unclassified_xperm_rule")
     elif args.target_kernel_nlmsg_xperm=="supported":
         report["target_kernel_feature_compatible"]=True
-    elif (not requires_nlmsg_support and not cil_features["netlink_xperm_policycap"]
-          and not cil_features["nlmsg_xperm"] and cil_features["nlmsg_token_count"] == 0):
-        report["target_kernel_feature_compatible"]=True
     else:
-        # A policycap/declaration without an active allowx rule is not proof of
-        # a runtime netlink_xperm dependency; retain an explicit review state.
-        report["target_kernel_feature_compatible"]=None
+        # Declarations/policycap bits alone are not active use. If every
+        # allowx-family rule is classified and none uses nlmsg, this feature
+        # does not create a target-kernel dependency.
+        report["target_kernel_feature_compatible"]=True
     with tempfile.TemporaryDirectory(prefix="a31-sepolicy-compile-") as tmp:
         output=Path(tmp)/"compiled_sepolicy"
         cmd=[binary,"-m","-M","true","-G","-N","-c",kernel_version,
