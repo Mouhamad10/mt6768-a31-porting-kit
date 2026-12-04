@@ -39,8 +39,9 @@ def inspect_dex(data, source):
     actual_checksum = zlib.adler32(data[12:]) & 0xffffffff
     actual_signature = hashlib.sha1(data[32:]).hexdigest()
     errors = []
-    if header_size != 0x70:
-        errors.append("unexpected header_size")
+    expected_header_size = 0x78 if version == "041" else 0x70
+    if header_size != expected_header_size:
+        errors.append(f"unexpected header_size for DEX {version}: expected {expected_header_size}, got {header_size}")
     if endian not in (0x12345678, 0x78563412):
         errors.append("unsupported endian tag")
     if file_size != len(data):
@@ -49,7 +50,7 @@ def inspect_dex(data, source):
         errors.append("Adler-32 checksum mismatch")
     if signature != actual_signature:
         errors.append("SHA-1 signature mismatch")
-    result.update(version=version, header_size=header_size, file_size=file_size,
+    result.update(version=version, header_size=header_size, expected_header_size=expected_header_size, file_size=file_size,
                   endian_tag=hex(endian), checksum_ok=checksum == actual_checksum,
                   signature_ok=signature == actual_signature,
                   status="invalid" if errors else "valid", errors=errors)
