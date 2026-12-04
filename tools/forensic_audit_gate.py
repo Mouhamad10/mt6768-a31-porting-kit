@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Summarize A31 forensic audit reports and fail CI on incomplete/failed policy validation.
+Operator-supplied resized-device capacity is an explicit assumption, never live-device proof.
 
 A green audit workflow means the required static checks completed. It does not mean
 the GSI is bootable, flash-ready, or compatible with the target vendor.
