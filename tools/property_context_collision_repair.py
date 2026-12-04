@@ -151,7 +151,7 @@ def main():
     if not vendor_types or not vendor_read_allow:
         result["reason"]="Vendor context lacks the expected declared vendor_wvkprov_prop type or bsd_31_0 read allow rule; no mutation."
         report_path.parent.mkdir(parents=True,exist_ok=True)
-        report_path.write_text(json.dumps(result,indent=2)+"\\n")
+        report_path.write_text(json.dumps(result,indent=2)+"\n")
         return 2
 
     vendor_service_rc=[]
@@ -164,7 +164,7 @@ def main():
         if p.suffix==".rc":
             try:
                 for no,line in enumerate(p.read_text(errors="replace").splitlines(),1):
-                    match=re.match(r"\\s*service\\s+vendor\\.wvkprov_server_hal\\s+(\\S+)",line)
+                    match=re.match(r"\s*service\s+vendor\.wvkprov_server_hal\s+(\S+)",line)
                     if match:
                         command=match.group(1)
                         if command.startswith("/vendor/"):
