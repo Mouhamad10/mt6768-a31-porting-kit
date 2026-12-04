@@ -434,6 +434,47 @@ jobs:
             echo '{"stages":[{"stage":"all","status":"skipped","reason":"image passthrough or mount unavailable"}]}' > dist-compat-report.json
           fi
 
+      - name: Download and mount verified SM-A315F Lumi vendor reference
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          VENDOR_URL="https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz"
+          VENDOR_GZ_SHA256="a4c0fa5756b62c7e4d55940aed2bdf33cd4077dd89c8fbc93b1365b73d0c76df"
+          VENDOR_RAW_SHA256="5b04a1d931a461ed946fa07e6f7aef771f127253b629ce499dfe92883b267ef0"
+          mkdir -p vendor-root
+          if ! curl -fL --retry 4 --retry-all-errors --connect-timeout 30 --max-time 900 --max-filesize 500000000 "$VENDOR_URL" -o vendor_a31_lumi.img.gz; then
+            echo '{"status":"DOWNLOAD_FAILED","model":"SM-A315F","source":"A31 Lumi vendor release"}' > vendor-reference.json
+            exit 0
+          fi
+          if ! echo "$VENDOR_GZ_SHA256  vendor_a31_lumi.img.gz" | sha256sum -c -; then
+            echo '{"status":"COMPRESSED_SHA256_MISMATCH","model":"SM-A315F"}' > vendor-reference.json
+            exit 0
+          fi
+          if ! gzip -dc vendor_a31_lumi.img.gz > vendor_a31_lumi.img; then
+            echo '{"status":"DECOMPRESSION_FAILED","model":"SM-A315F"}' > vendor-reference.json
+            exit 0
+          fi
+          if ! echo "$VENDOR_RAW_SHA256  vendor_a31_lumi.img" | sha256sum -c -; then
+            echo '{"status":"RAW_SHA256_MISMATCH","model":"SM-A315F"}' > vendor-reference.json
+            exit 0
+          fi
+          if ! sudo mount -o loop,ro vendor_a31_lumi.img vendor-root; then
+            echo '{"status":"READ_ONLY_MOUNT_FAILED","model":"SM-A315F"}' > vendor-reference.json
+            exit 0
+          fi
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          p=pathlib.Path("vendor_a31_lumi.img")
+          gz=pathlib.Path("vendor_a31_lumi.img.gz")
+          data={"status":"MOUNTED_READ_ONLY","model":"SM-A315F","soc":"MT6768",
+                "source_url":"https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz",
+                "compressed_sha256":hashlib.sha256(gz.read_bytes()).hexdigest(),
+                "raw_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),
+                "mountpoint":"vendor-root","modifications":"NONE"}
+          pathlib.Path("vendor-reference.json").write_text(json.dumps(data,indent=2)+"\n")
+          PY
+
       - name: Run read-only boot-critical system audits
         if: steps.normalize.outputs.processable == 'true'
         run: |
@@ -444,7 +485,11 @@ jobs:
           sudo python3 ../kit/tools/system_tree_audit.py sysroot --report system-tree-audit.json --props-report system-tree-audit.txt
           # Stage 5: system-side ELF dependencies, linker namespace evidence, HAL declarations and init services.
           # No A31 vendor tree is bundled with this GSI intake, so vendor-only dependency resolution stays explicitly unassessed.
-          sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --output hal-elf-linker-audit.json
+          if mountpoint -q vendor-root; then
+            sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --vendor-tree vendor-root --output hal-elf-linker-audit.json
+          else
+            sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --output hal-elf-linker-audit.json
+          fi
           sudo chown "$USER":"$USER" property-context-audit.json system-tree-audit.json system-tree-audit.txt hal-elf-linker-audit.json
           python3 - <<'PY'
           import json, pathlib
@@ -465,6 +510,11 @@ jobs:
                 "init_services=",len(r["init_services"]),
                 "property_conflicts=",len(r["property_conflicts"]))
           PY
+
+      - name: Unmount verified A31 vendor reference
+        if: always() && steps.normalize.outputs.processable == 'true'
+        run: |
+          if mountpoint -q work/vendor-root; then sudo umount work/vendor-root; fi
 
       - name: Repack image-only output
         if: steps.normalize.outputs.processable == 'true'
@@ -603,6 +653,7 @@ jobs:
             work/system-tree-audit.json
             work/system-tree-audit.txt
             work/hal-elf-linker-audit.json
+            work/vendor-reference.json
             work/erofs-source-metadata.json
             work/erofs-extraction-check.json
             work/erofs-rebuild-report.json
