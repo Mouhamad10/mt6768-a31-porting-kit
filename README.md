@@ -789,3 +789,34 @@ completed static audit execution successfully against the exact A315F pair, then
 correctly failed the compatibility gate on the current-partition oversize. The
 group-aware capacity code in this branch now reports the aligned resize candidate
 and remaining group headroom separately; a candidate never sets `flash_ready=true`.
+
+
+### Exact Samsung FUS source and next targeted System repairs
+
+The recovered source is pinned more tightly than the earlier Vendor release:
+- Model/region/build: `SM-A315F / ILP / A315FXXS5DXB1`.
+- Firmware version tuple: `A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1`.
+- SamLoader: pinned `2.2.0`; no IMEI or serial was used.
+- Firmware ZIP SHA-256: `b607f00476451603ed4d761788e2de86c9c4ea264e9e111170b4b049955d2591`.
+- AP package: `AP_A315FXXS5DXB1_CL25681560_QB76737892_REV00_user_low_ship_MULTI_CERT_meta_OS12.tar.md5`.
+- AP SHA-256: `d5df32f1a536e8cc6f525c4c2d74dab41ceee09216ae5a01012bd1e649305774`.
+- Extracted Vendor SHA-256: `c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6`.
+- FUS run #14 artifact includes the exact Vendor image, provenance JSON and full LP group report.
+
+The remaining System-side candidates are not being patched by filename guesswork. A new
+read-only tool, `tools/a31_targeted_compat_evidence.py`, is wired into the exact-pair
+forensic workflow. It collects only evidence for the known candidates:
+1. The three `vendor_*` GIDs declared by One UI `platform.xml`, checked against the
+   exact A315F Vendor group/passwd/config files.
+2. The `IComponentStore/default0` manifest, matching Vendor init service and actual
+   C2 service binary strings/build identity.
+3. System BPF object ELF machine/sections/hashes, `bpfloader` and `netbpfload`
+   presence, and all BPF-related init RC declarations.
+4. Undefined `epoll_pwait2` dynamic imports across native System/Vendor ELF files,
+   plus the actual runtime APEX libc and selected Tethering APEX binaries/libraries.
+5. The 15 compressed APEX archive members, payload sizes and manifest/public-key
+   presence.
+
+This tool is read-only. It does not disable services, delete GIDs, remove C2 instances,
+patch libc, strip BPF objects, unpack/re-sign APEX files or mutate Vendor. Those repairs
+will be considered only after the exact evidence identifies a real A31 incompatibility.
