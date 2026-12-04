@@ -133,7 +133,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             android-sdk-libsparse-utils xz-utils zstd p7zip-full unzip wget \
-            erofs-utils e2fsprogs zip file lz4 xxd binutils
+            erofs-utils e2fsprogs zip file lz4 xxd binutils secilc
           PAYLOAD_DUMPER_URL="https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz"
           PAYLOAD_DUMPER_SHA256="bbbb53a71955c69272afdef7bc7e83a1bb1770f453d0c21dcaf61a3ba0463c11"
           curl -fL --retry 4 --max-filesize 10485760 "$PAYLOAD_DUMPER_URL" -o /tmp/payload-dumper-go.tar.gz
@@ -492,6 +492,37 @@ jobs:
           pathlib.Path("vendor-reference.json").write_text(json.dumps(data,indent=2)+"\n")
           PY
 
+      - name: Compile split SELinux policy against the A31 policy ceiling
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          if mountpoint -q vendor-root; then
+            set +e
+            sudo python3 ../kit/tools/sepolicy_compile_audit.py \
+              --system-root sysroot \
+              --vendor-root vendor-root \
+              --report sepolicy-compile-audit.json \
+              --target-kernel-policy-max 31 \
+              --fallback-kernel-policy-version 31
+            SELINUX_AUDIT_RC=$?
+            set -e
+            sudo chown "$USER":"$USER" sepolicy-compile-audit.json
+            python3 - <<'PY'
+          import json
+          p="sepolicy-compile-audit.json"
+          r=json.load(open(p))
+          r["vendor_reference_role"]="SM-A315G comparison-only donor"
+          r["target_device"]="SM-A315F"
+          open(p,"w").write(json.dumps(r,indent=2)+"\n")
+          print("Split SELinux CIL compile:",r["status"],"kernel_version=",r.get("kernel_sepolicy_version"),
+                "assumed=",r.get("kernel_version_assumed"),"returncode=",r.get("returncode"))
+          PY
+            echo "SELinux compile audit exit status: $SELINUX_AUDIT_RC"
+          else
+            echo '{"schema":"a31-split-sepolicy-compile-audit-v2","status":"INCOMPLETE","reason":"comparison vendor image unavailable; no paired split-policy compile performed","target_device":"SM-A315F"}' > sepolicy-compile-audit.json
+          fi
+
       - name: Run read-only boot-critical system audits
         if: steps.normalize.outputs.processable == 'true'
         run: |
@@ -670,6 +701,7 @@ jobs:
             work/system-tree-audit.json
             work/system-tree-audit.txt
             work/hal-elf-linker-audit.json
+            work/sepolicy-compile-audit.json
             work/apex-flatten-report.json
             work/vendor-reference.json
             work/erofs-source-metadata.json
