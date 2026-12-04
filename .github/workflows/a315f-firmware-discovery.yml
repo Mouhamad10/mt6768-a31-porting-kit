@@ -59,7 +59,7 @@ jobs:
               "firmware_download_performed":False,
               "imei_or_serial_used":False
           }
-          pathlib.Path("a315f-fus-discovery.json").write_text(json.dumps(result,indent=2)+"\\n")
+          pathlib.Path("a315f-fus-discovery.json").write_text(json.dumps(result,indent=2)+"\n")
           print(json.dumps(result,indent=2))
           PY
 
@@ -88,18 +88,18 @@ jobs:
                       block=src.read(8*1024*1024)
                       if not block: break
                       dst.write(block)
-              pathlib.Path("ap-package-name.txt").write_text(name+"\\n")
+              pathlib.Path("ap-package-name.txt").write_text(name+"\n")
               print("Extracted AP package:",name,"bytes:",out.stat().st_size)
           PY
           "$BIN" verify-md5 firmware/AP_A315F.tar.md5
           tar -tf firmware/AP_A315F.tar.md5 > ap-members.txt
-          grep -E '(^|/)(super|vendor)\\.img(\\.lz4)?$' ap-members.txt
+          grep -E '(^|/)(super|vendor)\.img(\.lz4)?$' ap-members.txt
 
       - name: Extract the authentic A315F vendor partition
         run: |
           set -euo pipefail
           mkdir -p vendor firmware/super-work
-          if grep -qxE '(^|/)super\\.img\\.lz4$' ap-members.txt; then
+          if grep -qxE '(^|/)super\.img\.lz4$' ap-members.txt; then
             tar -xOf firmware/AP_A315F.tar.md5 super.img.lz4 > firmware/super.img.lz4
             lz4 -d -f firmware/super.img.lz4 firmware/super.img
             docker run --rm \
@@ -116,11 +116,11 @@ jobs:
             VENDOR_REL="$(python3 -c 'import json; print(json.load(open("firmware/super-work/super-extracted/super-extraction-report.json"))["extracted_partitions"][0]["path"])')"
             cp "firmware/super-work/super-extracted/$VENDOR_REL" vendor/vendor.img
             echo "super.img.lz4 -> LP vendor partition" > vendor-extraction-method.txt
-          elif grep -qxE '(^|/)vendor\\.img\\.lz4$' ap-members.txt; then
+          elif grep -qxE '(^|/)vendor\.img\.lz4$' ap-members.txt; then
             tar -xOf firmware/AP_A315F.tar.md5 vendor.img.lz4 > firmware/vendor.img.lz4
             lz4 -d -f firmware/vendor.img.lz4 vendor/vendor.img
             echo "vendor.img.lz4 direct AP member" > vendor-extraction-method.txt
-          elif grep -qxE '(^|/)vendor\\.img$' ap-members.txt; then
+          elif grep -qxE '(^|/)vendor\.img$' ap-members.txt; then
             tar -xOf firmware/AP_A315F.tar.md5 vendor.img > vendor/vendor.img
             echo "vendor.img direct AP member" > vendor-extraction-method.txt
           else
@@ -128,14 +128,14 @@ jobs:
             exit 1
           fi
           test -s vendor/vendor.img
-          if [ "$(od -An -tx1 -N4 vendor/vendor.img | tr -d ' \\n')" = "3aff26ed" ]; then
+          if [ "$(od -An -tx1 -N4 vendor/vendor.img | tr -d ' \n')" = "3aff26ed" ]; then
             simg2img vendor/vendor.img vendor/vendor.raw.img
             mv vendor/vendor.raw.img vendor/vendor.img
           fi
           VENDOR_FS="$(sudo blkid -p -o value -s TYPE vendor/vendor.img || true)"
           if [ "$VENDOR_FS" = "ext4" ]; then
             sudo mkdir -p vendor/vendor-root
-            sudo mount -o loop,ro vendor/vendor.img vendor/vendor-root
+            sudo mount -o loop,ro,noload vendor/vendor.img vendor/vendor-root
             echo "ext4" > vendor-filesystem.txt
           elif [ "$VENDOR_FS" = "erofs" ]; then
             sudo fsck.erofs --extract=vendor/vendor-root vendor/vendor.img
@@ -145,10 +145,14 @@ jobs:
             file vendor/vendor.img
             exit 1
           fi
-          sudo chown -R "$USER":"$USER" vendor/vendor-root
           python3 - <<'PY'
-          import json, pathlib, re
+          import hashlib, json, pathlib
           root=pathlib.Path("vendor/vendor-root")
+          def sha256(path):
+              h=hashlib.sha256()
+              with pathlib.Path(path).open("rb") as stream:
+                  for block in iter(lambda:stream.read(1024*1024),b""): h.update(block)
+              return h.hexdigest()
           props={}
           for p in root.rglob("*.prop"):
               try:
@@ -176,20 +180,25 @@ jobs:
               "vendor_fingerprint":selected,
               "vendor_filesystem":pathlib.Path("vendor-filesystem.txt").read_text().strip(),
               "vendor_image_size_bytes":pathlib.Path("vendor/vendor.img").stat().st_size,
-              "vendor_image_sha256":__import__("hashlib").sha256(pathlib.Path("vendor/vendor.img").read_bytes()).hexdigest(),
+              "vendor_image_sha256":sha256("vendor/vendor.img"),
               "firmware_zip_sha256":pathlib.Path("firmware-zip.sha256").read_text().split()[0],
               "ap_package_name":pathlib.Path("ap-package-name.txt").read_text().strip(),
-              "ap_package_sha256":__import__("hashlib").sha256(pathlib.Path("firmware/AP_A315F.tar.md5").read_bytes()).hexdigest(),
+              "ap_package_sha256":sha256("firmware/AP_A315F.tar.md5"),
               "extraction_method":pathlib.Path("vendor-extraction-method.txt").read_text().strip(),
               "imei_or_serial_used":False,
               "flashing_performed":False
           }
-          pathlib.Path("vendor/vendor-provenance.json").write_text(json.dumps(result,indent=2)+"\\n")
-          pathlib.Path("vendor/vendor-source.sha256").write_text(result["vendor_image_sha256"]+"  vendor.img\\n")
+          pathlib.Path("vendor/vendor-provenance.json").write_text(json.dumps(result,indent=2)+"\n")
+          pathlib.Path("vendor/vendor-source.sha256").write_text(result["vendor_image_sha256"]+"  vendor/vendor.img\n")
+          discovery=pathlib.Path("a315f-fus-discovery.json")
+          prior=json.loads(discovery.read_text())
+          prior["firmware_download_performed"]=True
+          prior["firmware_zip_sha256"]=result["firmware_zip_sha256"]
+          discovery.write_text(json.dumps(prior,indent=2)+"\n")
           print(json.dumps(result,indent=2))
           PY
           if mountpoint -q vendor/vendor-root; then sudo umount vendor/vendor-root; fi
-          rm -rf firmware firmware-zip.sha256 ap-members.txt ap-package-name.txt
+          rm -rf firmware ap-members.txt ap-package-name.txt
 
       - name: Upload authentic A315F vendor image and provenance
         if: success()
