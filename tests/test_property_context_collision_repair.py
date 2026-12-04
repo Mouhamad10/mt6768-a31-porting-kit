@@ -18,6 +18,11 @@ class PropertyContextRepairTests(unittest.TestCase):
         (self.vendor/"etc/selinux/vendor_property_contexts").write_text(
             "init.svc.vendor.wvkprov_server_hal u:object_r:vendor_wvkprov_prop:s0 prefix\n")
         (self.vendor/"etc/selinux/vendor_sepolicy.cil").write_text("(type vendor_wvkprov_prop)\n")
+        (self.vendor/"etc/init").mkdir(parents=True)
+        (self.vendor/"etc/init/vendor.samsung.hardware.security.widevine.keyprov@1.0-service.rc").write_text(
+            "service vendor.wvkprov_server_hal /vendor/bin/vendor.samsung.hardware.security.widevine.keyprov@1.0-service\\n")
+        (self.vendor/"bin").mkdir(parents=True)
+        (self.vendor/"bin/vendor.samsung.hardware.security.widevine.keyprov@1.0-service").write_bytes(b"service-binary")
         self.report=self.base/"repair.json"
         self.txn=self.base/"transaction.json"
         self.backups=self.base/"backups"
