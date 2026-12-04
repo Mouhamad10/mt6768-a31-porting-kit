@@ -72,8 +72,8 @@ def malformed_default_permissions_evidence(system_root: Path) -> dict[str, Any]:
 def platform_gid_evidence(system_root: Path, vendor_root: Path) -> dict[str, Any]:
     candidates = [
         system_root / "system/etc/permissions/platform.xml",
-        system_root / "system_ext/etc/permissions/platform.xml",
-        system_root / "product/etc/permissions/platform.xml",
+        system_root / "system/system_ext/etc/permissions/platform.xml",
+        system_root / "system/product/etc/permissions/platform.xml",
     ]
     found: dict[str, list[dict[str, Any]]] = {}
     for path in candidates:
@@ -84,10 +84,16 @@ def platform_gid_evidence(system_root: Path, vendor_root: Path) -> dict[str, Any
             root = ET.fromstring(text)
         except ET.ParseError:
             continue
-        for node in root.iter("group"):
-            gid = node.attrib.get("gid")
-            if gid and gid.startswith("vendor_"):
-                found.setdefault(gid, []).append({"system_file": str(path.relative_to(system_root)), "line_context": node.attrib})
+        for permission in root.iter("permission"):
+            permission_name = permission.attrib.get("name")
+            for node in permission.findall("group"):
+                gid = node.attrib.get("gid")
+                if gid and gid.startswith("vendor_"):
+                    found.setdefault(gid, []).append({
+                        "system_file": str(path.relative_to(system_root)),
+                        "permission": permission_name,
+                        "group_attributes": node.attrib,
+                    })
 
     search_roots = [
         vendor_root / "etc/group", vendor_root / "etc/passwd",
