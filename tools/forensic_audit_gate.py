@@ -22,7 +22,12 @@ def load_json(path: Path) -> dict[str, Any]:
     return value
 
 
-def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]) -> dict[str, Any]:
+def assess(
+    sepolicy: dict[str, Any],
+    pair: dict[str, Any],
+    vintf: dict[str, Any],
+    bridge: dict[str, Any],
+) -> dict[str, Any]:
     policy_status = str(sepolicy.get("status", "MISSING"))
     returncode = sepolicy.get("returncode")
     output_size = sepolicy.get("output_policy_size", 0)
@@ -64,6 +69,29 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
         parse_error_count = int(bool(parse_errors))
     vintf_complete = vintf.get("comparison_complete") is True and parse_error_count == 0
 
+    bridge_errors = bridge.get("property_read_errors", {})
+    if isinstance(bridge_errors, dict):
+        bridge_read_error_count = sum(
+            len(items) if isinstance(items, list) else int(bool(items))
+            for items in bridge_errors.values()
+        )
+    else:
+        bridge_read_error_count = int(bool(bridge_errors))
+    bridge_mutations = bridge.get("mutations")
+    bridge_mutation_count = len(bridge_mutations) if isinstance(bridge_mutations, list) else None
+    bridge_comparison = bridge.get("property_comparison")
+    bridge_conflict_keys = sorted(
+        key for key, value in bridge_comparison.items()
+        if isinstance(value, dict) and value.get("conflict") is True
+    ) if isinstance(bridge_comparison, dict) else []
+    vendor_bridge_complete = (
+        bridge.get("status") == "AUDIT_OR_DRY_RUN"
+        and isinstance(bridge_comparison, dict)
+        and isinstance(bridge_mutations, list)
+        and bridge_mutation_count == 0
+        and bridge_read_error_count == 0
+    )
+
     target = pair.get("target") if isinstance(pair.get("target"), dict) else {}
     system = pair.get("system") if isinstance(pair.get("system"), dict) else {}
     vendor = pair.get("vendor") if isinstance(pair.get("vendor"), dict) else {}
@@ -82,6 +110,18 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
     blockers: list[str] = []
     if not pair_assessment_complete:
         blockers.append("A31 pair assessment is missing or incomplete; target/system/vendor identity cannot be verified.")
+    if not vendor_bridge_complete:
+        blockers.append(
+            "Vendor/System property bridge audit is incomplete: "
+            f"status={bridge.get('status')!r}, read_errors={bridge_read_error_count}, "
+            f"mutations={bridge_mutation_count!r}."
+        )
+    if bridge_conflict_keys:
+        blockers.append(
+            "Vendor/System property comparison found conflicting values for: "
+            + ", ".join(bridge_conflict_keys)
+            + "."
+        )
     warnings: list[str] = []
     if sepolicy.get("target_kernel_feature_compatible") is False:
         blockers.append("The scanned CIL contains active nlmsg extended-permission rules, but the target kernel lacks netlink_xperm support.")
@@ -105,8 +145,14 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
 
     # A variant mismatch is a compatibility blocker, but not an audit-execution
     # failure: this workflow is intended to detect and report such findings.
-    execution_failed = not host_compile_passed or not vintf_complete or not pair_assessment_complete
-    compatibility_gate_passed = policy_valid and pair_assessment_complete and not variant_mismatch
+    execution_failed = (
+        not host_compile_passed or not vintf_complete
+        or not pair_assessment_complete or not vendor_bridge_complete
+    )
+    compatibility_gate_passed = (
+        policy_valid and pair_assessment_complete and vendor_bridge_complete
+        and not bridge_conflict_keys and not variant_mismatch
+    )
     if execution_failed:
         overall = "AUDIT_FAILED"
     elif not compatibility_gate_passed:
@@ -147,6 +193,14 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
             if isinstance(vintf.get("donor_only_entries", []), list) else None,
             "assessment": vintf.get("assessment"),
         },
+        "vendor_bridge": {
+            "status": bridge.get("status"),
+            "property_read_error_count": bridge_read_error_count,
+            "mutation_count": bridge_mutation_count,
+            "property_conflict_keys": bridge_conflict_keys,
+            "property_comparison_key_count": len(bridge_comparison)
+            if isinstance(bridge_comparison, dict) else None,
+        },
         "pair": {
             "target_model": target.get("model"),
             "kernel": target.get("kernel"),
@@ -168,6 +222,7 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
 
 def markdown_report(report: dict[str, Any]) -> str:
     policy, vintf, pair = report["selinux"], report["vintf"], report["pair"]
+    bridge = report["vendor_bridge"]
     lines = [
         "## A31 forensic audit result", "",
         f"**Overall:** `{report['status']}`",
@@ -190,6 +245,11 @@ def markdown_report(report: dict[str, Any]) -> str:
         f"- Vendor fingerprint: `{pair['vendor_fingerprint']}`",
         f"- Cross-variant mismatch: `{pair['variant_mismatch']}`",
         f"- Boot compatibility: `{pair['boot_compatibility']}`; flash readiness: `{pair['flash_readiness']}`", "",
+        "### Vendor/System property bridge",
+        f"- Status: `{bridge['status']}`; readable: `{bridge['property_read_error_count'] == 0}`",
+        f"- Property read errors: `{bridge['property_read_error_count']}`; mutations: `{bridge['mutation_count']}`",
+        f"- Conflicting property keys: `{bridge['property_conflict_keys']}`",
+        "",
         "### VINTF static comparison",
         f"- Complete: `{vintf['comparison_complete']}`; parse errors: `{vintf['parse_error_count']}`",
         f"- Donor-only entries: `{vintf['donor_only_entry_count']}`",
@@ -210,11 +270,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sepolicy", type=Path, required=True)
     parser.add_argument("--pair", type=Path, required=True)
     parser.add_argument("--vintf", type=Path, required=True)
+    parser.add_argument("--bridge", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--summary", type=Path)
     args = parser.parse_args(argv)
     try:
-        report = assess(load_json(args.sepolicy), load_json(args.pair), load_json(args.vintf))
+        report = assess(
+            load_json(args.sepolicy), load_json(args.pair),
+            load_json(args.vintf), load_json(args.bridge),
+        )
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         print(f"A31 forensic audit gate: {exc}", file=sys.stderr)
         return 2
