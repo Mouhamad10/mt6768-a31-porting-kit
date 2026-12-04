@@ -1,6 +1,6 @@
 {
   "schema": "a31-target-profiles-v1",
-  "updated": "2026-12-03",
+  "updated": "2026-12-04",
   "profiles": {
     "SM-A315F": {
       "status": "repository_target",
@@ -54,6 +54,20 @@
           "ELF/linker namespace and init-service conflict review",
           "metadata/xattr/SELinux label verification"
         ]
+      },
+      "vendor_reference_observation": {
+        "release_tag": "vendor-lumi-erofs-v1",
+        "asset": "vendor_a31_mlxmm_erofs.img",
+        "sha256": "b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d",
+        "release_label": "SM-A315F",
+        "observed_dlkm_fingerprint_model": "SM-A315G",
+        "observed_paths": [
+          "vendor_dlkm/etc/build.prop",
+          "odm_dlkm/etc/build.prop"
+        ],
+        "status": "cross_variant_fingerprint_mismatch",
+        "automatic_vendor_mutation_allowed": false,
+        "note": "Use only as policy/compatibility evidence until the exact A315F vendor binary identity is established."
       }
     },
     "SM-A315G": {
