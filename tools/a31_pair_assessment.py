@@ -91,7 +91,7 @@ def main():
                 apex_files.append(p.name)
     vndk_apex=any(x=="com.android.vndk.v31.apex" for x in apex_files)
     vndk_apex_versions=sorted({int(m.group(1)) for x in apex_files
-                               if (m:=re.fullmatch(r"com\\.android\\.vndk\\.v(\\d+)\\.apex",x))})
+                               if (m:=re.fullmatch(r"com\.android\.vndk\.v(\d+)\.apex",x))})
     vndk32_apex_present="com.android.vndk.v32.apex" in apex_files
     vendor_vndk_apex_name=f"com.android.vndk.v{vndk_num}.apex" if vndk_num is not None else None
     vendor_vndk_apex_present=(vendor_vndk_apex_name in apex_files) if vendor_vndk_apex_name else None
