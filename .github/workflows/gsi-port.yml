@@ -33,7 +33,7 @@ on:
         required: true
         default: "12"
       system_partition_limit_bytes:
-        description: "Exact target system logical-partition capacity in bytes; blank means capacity is not verified"
+        description: "Exact target system logical-partition capacity in bytes; A31 default is 5995782144, override only if the target differs"
         required: false
         default: "5995782144"
       payload_slot:
