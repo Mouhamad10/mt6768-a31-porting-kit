@@ -41,15 +41,26 @@ def inventory(root, parse_errors=None):
                 "error": str(exc),
             })
             continue
+        root_tag = doc.tag.split("}")[-1]
+        matrix_type = doc.attrib.get("type") if root_tag == "compatibility-matrix" else None
+        if root_tag == "compatibility-matrix" and matrix_type not in ("framework", "device"):
+            errors.append({"file": str(path.relative_to(root)), "error_type": "UnknownMatrixType", "error": f"unsupported compatibility-matrix type: {matrix_type!r}"})
         for hal in doc.iter():
-            if not hal.tag.endswith("hal"):
+            if hal.tag.split("}")[-1] != "hal":
                 continue
             name = _text_or_attr(hal, "name")
             if not name:
                 continue
             transport = _text_or_attr(hal, "transport")
             version = _text_or_attr(hal, "version")
+            versions = [(x.text or "").strip() for x in hal if x.tag.split("}")[-1] == "version" and (x.text or "").strip()]
+            if not versions and version:
+                versions = [version]
             fmt = hal.attrib.get("format")
+            optional_raw = hal.attrib.get("optional", "false").lower()
+            if optional_raw not in ("true", "false"):
+                errors.append({"file": str(path.relative_to(root)), "error_type": "InvalidOptional", "error": f"invalid optional value {optional_raw!r}"})
+            optional = optional_raw == "true"
             found_interface = False
             for interface in hal.findall(".//interface"):
                 iname = _text_or_attr(interface, "name")
@@ -57,13 +68,13 @@ def inventory(root, parse_errors=None):
                     continue
                 found_interface = True
                 instances = [
-                    (x.text or "").strip()
-                    for x in interface.findall("instance")
+                    ((x.text or "").strip(), "exact")
+                    for x in interface if x.tag.split("}")[-1] == "instance"
                     if (x.text or "").strip()
                 ]
                 instances.extend(
-                    (x.text or "").strip()
-                    for x in interface.findall("regex-instance")
+                    ((x.text or "").strip(), "regex")
+                    for x in interface if x.tag.split("}")[-1] == "regex-instance"
                     if (x.text or "").strip()
                 )
                 fqnames = [
@@ -71,12 +82,13 @@ def inventory(root, parse_errors=None):
                     for x in interface.findall("fqname")
                     if (x.text or "").strip()
                 ]
-                for inst in instances:
+                for inst, instance_type in instances:
                     items.append({
                         "package": name, "interface": iname, "instance": inst,
-                        "transport": transport, "version": version, "format": fmt,
-                        "file": str(path.relative_to(root)),
-                        "root": doc.tag.split("}")[-1],
+                        "instance_type": instance_type, "transport": transport,
+                        "version": version, "versions": versions, "format": fmt,
+                        "optional": optional, "matrix_type": matrix_type,
+                        "file": str(path.relative_to(root)), "root": root_tag,
                     })
                 for fqname in fqnames:
                     parts = _fqname_parts(fqname)
@@ -84,17 +96,18 @@ def inventory(root, parse_errors=None):
                         fi, inst, fq_version = parts
                         items.append({
                             "package": name, "interface": fi, "instance": inst,
-                            "transport": transport,
-                            "version": fq_version or version, "format": fmt,
-                            "file": str(path.relative_to(root)),
-                            "root": doc.tag.split("}")[-1],
+                            "instance_type": "exact", "transport": transport,
+                            "version": fq_version or version, "versions": [fq_version or version] if (fq_version or version) else versions,
+                            "format": fmt, "optional": optional, "matrix_type": matrix_type,
+                            "file": str(path.relative_to(root)), "root": root_tag,
                         })
                     else:
                         items.append({
                             "package": name, "interface": iname, "instance": fqname,
-                            "transport": transport, "version": version, "format": fmt,
-                            "file": str(path.relative_to(root)),
-                            "root": doc.tag.split("}")[-1],
+                            "instance_type": "exact", "transport": transport,
+                            "version": version, "versions": versions, "format": fmt,
+                            "optional": optional, "matrix_type": matrix_type,
+                            "file": str(path.relative_to(root)), "root": root_tag,
                         })
             # Legacy HIDL manifests may place fqname directly under <hal>.
             if not found_interface:
@@ -111,11 +124,148 @@ def inventory(root, parse_errors=None):
                     iname, inst, fq_version = parts
                     items.append({
                         "package": name, "interface": iname, "instance": inst,
-                        "transport": transport, "version": fq_version or version,
-                        "format": fmt, "file": str(path.relative_to(root)),
-                        "root": doc.tag.split("}")[-1],
+                        "instance_type": "exact", "transport": transport,
+                        "version": fq_version or version, "versions": [fq_version or version] if (fq_version or version) else versions,
+                        "format": fmt, "optional": optional, "matrix_type": matrix_type,
+                        "file": str(path.relative_to(root)), "root": root_tag,
                     })
     return items
+
+
+def _version_tuple(value):
+    match = re.fullmatch(r"\\s*(\\d+(?:\\.\\d+)*)\\s*", str(value or ""))
+    return tuple(int(part) for part in match.group(1).split(".")) if match else None
+
+
+def _version_requirement_matches(requirement, provided):
+    if not requirement:
+        return True, None
+    if not provided:
+        return False, "unverified"
+    requirement = str(requirement).strip()
+    range_match = re.fullmatch(r"(\\d+(?:\\.\\d+)?)-(\\d+(?:\\.\\d+)?)", requirement)
+    provided_tuple = _version_tuple(provided)
+    if provided_tuple is None:
+        return False, "unverified"
+    if range_match:
+        lower_text, upper_text = range_match.groups()
+        lower = _version_tuple(lower_text)
+        upper = _version_tuple(upper_text)
+        if lower is None or upper is None:
+            return False, "unverified"
+        if "." in lower_text and "." not in upper_text:
+            upper = (lower[0], upper[1] if len(lower) > 1 else 0) if int(upper_text) < (lower[1] if len(lower) > 1 else 0) else (lower[0], int(upper_text))
+        width = max(len(lower), len(upper), len(provided_tuple))
+        lower = lower + (0,) * (width - len(lower))
+        upper = upper + (0,) * (width - len(upper))
+        provided_tuple = provided_tuple + (0,) * (width - len(provided_tuple))
+        return lower <= provided_tuple <= upper, None
+    required_tuple = _version_tuple(requirement)
+    if required_tuple is None:
+        return False, "unverified"
+    width = max(len(required_tuple), len(provided_tuple))
+    return required_tuple + (0,) * (width - len(required_tuple)) == provided_tuple + (0,) * (width - len(provided_tuple)), None
+
+
+def _instance_match(requirement, provided):
+    pattern = requirement.get("instance", "")
+    if requirement.get("instance_type") == "regex":
+        try:
+            return re.fullmatch(pattern, provided or "") is not None, None
+        except re.error as exc:
+            return False, str(exc)
+    return (pattern in ("", ".*") or pattern == provided), None
+
+
+def _assess_matrix_requirements(requirements, provider_manifest):
+    satisfied, missing_required, missing_optional = [], [], []
+    incompatible_versions, incompatible_transports, unverified = [], [], []
+    for requirement in requirements:
+        candidates = [
+            item for item in provider_manifest
+            if item.get("package") == requirement.get("package")
+            and item.get("interface") == requirement.get("interface")
+            and (not requirement.get("format") or not item.get("format") or item.get("format") == requirement.get("format"))
+        ]
+        instance_matches = []
+        regex_errors = []
+        for item in candidates:
+            matched, error = _instance_match(requirement, item.get("instance"))
+            if error:
+                regex_errors.append(error)
+            elif matched:
+                instance_matches.append(item)
+        if regex_errors:
+            unverified.append({"requirement": requirement, "reason": "invalid regex-instance", "errors": regex_errors})
+            continue
+        if not instance_matches:
+            target = missing_optional if requirement.get("optional") else missing_required
+            target.append(requirement)
+            continue
+        version_results = []
+        for item in instance_matches:
+            allowed_versions = requirement.get("versions") or ([requirement.get("version")] if requirement.get("version") else [])
+            if not allowed_versions:
+                version_results.append((True, None, item))
+                continue
+            checks = [_version_requirement_matches(req, item.get("version")) for req in allowed_versions]
+            if any(ok for ok, _ in checks):
+                version_results.append((True, None, item))
+            elif any(reason == "unverified" for _, reason in checks):
+                version_results.append((False, "unverified", item))
+        if not any(ok for ok, _, _ in version_results):
+            if any(reason == "unverified" for _, reason, _ in version_results):
+                unverified.append({"requirement": requirement, "reason": "manifest or matrix version syntax could not be classified"})
+            else:
+                incompatible_versions.append({"requirement": requirement, "provided": [x.get("version") for x in instance_matches]})
+            continue
+        transport = requirement.get("transport")
+        if transport:
+            compatible_transport = [x for ok, _, x in version_results if ok and (not x.get("transport") or x.get("transport") == transport)]
+            if not compatible_transport:
+                incompatible_transports.append({"requirement": requirement, "provided": [x.get("transport") for x in instance_matches]})
+                continue
+        satisfied.append({"requirement": requirement, "provided": next(x for ok, _, x in version_results if ok)})
+    return {
+        "satisfied": satisfied, "missing_required": missing_required,
+        "missing_optional": missing_optional, "incompatible_versions": incompatible_versions,
+        "incompatible_transports": incompatible_transports, "unverified": unverified,
+    }
+
+
+def matrix_compatibility(target_entries, donor_entries, parse_errors):
+    target_framework = [x for x in target_entries if x.get("root") == "compatibility-matrix" and x.get("matrix_type") == "framework"]
+    donor_device = [x for x in donor_entries if x.get("root") == "compatibility-matrix" and x.get("matrix_type") == "device"]
+    target_manifest = [x for x in target_entries if x.get("root") == "manifest"]
+    donor_manifest = [x for x in donor_entries if x.get("root") == "manifest"]
+    framework = _assess_matrix_requirements(target_framework, donor_manifest)
+    device = _assess_matrix_requirements(donor_device, target_manifest)
+    all_unverified = framework["unverified"] + device["unverified"]
+    all_missing = framework["missing_required"] + device["missing_required"]
+    all_version_errors = framework["incompatible_versions"] + device["incompatible_versions"]
+    all_transport_errors = framework["incompatible_transports"] + device["incompatible_transports"]
+    if parse_errors["target"] or parse_errors["donor"]:
+        status = "INCOMPLETE"
+    elif all_missing or all_version_errors or all_transport_errors:
+        status = "FAIL"
+    elif all_unverified:
+        status = "UNVERIFIED"
+    elif not target_framework:
+        status = "UNVERIFIED_NO_FRAMEWORK_MATRIX"
+    elif framework["missing_optional"] or device["missing_optional"] or not donor_device:
+        status = "PASS_WITH_PARTIAL_COVERAGE"
+    else:
+        status = "PASS"
+    return {
+        "status": status,
+        "framework_matrix_files": sorted({x["file"] for x in target_framework}),
+        "device_matrix_files": sorted({x["file"] for x in donor_device}),
+        "framework_requirement_count": len(target_framework),
+        "device_requirement_count": len(donor_device),
+        "framework": framework,
+        "device": device,
+        "assessment": "Static matrix-to-manifest requirement matching; not a substitute for libvintf/checkvintf or runtime service registration.",
+    }
 
 
 def compare(target, donor):
@@ -126,6 +276,7 @@ def compare(target, donor):
     tmap = {keys(x): x for x in t}
     dmap = {keys(x): x for x in d}
     missing = [dmap[k] for k in sorted(dmap.keys() - tmap.keys())]
+    target_only = [tmap[k] for k in sorted(tmap.keys() - dmap.keys())]
     shared = [
         {
             "target": tmap[k],
@@ -144,7 +295,9 @@ def compare(target, donor):
         "target_entries": t,
         "donor_entries": d,
         "donor_only_entries": missing,
+        "target_only_entries": target_only,
         "shared_entries": shared,
+        "matrix_compatibility": matrix_compatibility(t, d, parse_errors),
         "parse_errors": parse_errors,
         "comparison_complete": complete,
         "assessment": (
@@ -152,8 +305,9 @@ def compare(target, donor):
             if complete else "INCOMPLETE: one or more VINTF XML files could not be parsed"
         ),
         "limitations": [
-            "Does not interpret full VINTF compatibility-matrix semantics, framework/device compatibility, SELinux, runtime service registration, or HAL implementation.",
-            "A donor-only entry is not proof the target must provide it; a shared entry is not proof compatibility. Review manifest and matrix context.",
+            "Matrix requirement matching is a static approximation and does not replace libvintf/checkvintf or runtime service registration.",
+            "Donor-only and target-only raw inventory entries are not compatibility verdicts; inspect matrix_compatibility and optionality.",
+            "Regex-instance uses Python regular expressions; unsupported version syntax is reported UNVERIFIED rather than guessed.",
             "Any XML parse error makes the inventory incomplete; do not treat omitted entries as absent HALs.",
         ],
     }
@@ -173,6 +327,10 @@ def main():
     print("Donor-only VINTF entries:", len(report["donor_only_entries"]))
     print("VINTF parse errors:",
           len(report["parse_errors"]["target"]) + len(report["parse_errors"]["donor"]))
+    matrix = report["matrix_compatibility"]
+    print("VINTF matrix compatibility:", matrix["status"])
+    print("Required matrix HAL gaps:",
+          len(matrix["framework"]["missing_required"]) + len(matrix["device"]["missing_required"]))
     if not report["comparison_complete"]:
         raise SystemExit(2)
 
