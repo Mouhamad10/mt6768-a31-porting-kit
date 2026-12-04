@@ -86,6 +86,12 @@ class TargetedCompatEvidenceTests(unittest.TestCase):
         self.assertTrue(result["loaders"]["bpfloader"]["present"])
         self.assertEqual("object format and loader presence only; no verifier/runtime claim", result["decision"])
 
+    def test_epoll_syscall_report_distinguishes_a31_candidate_from_stock_source(self):
+        result = evidence.epoll_import_evidence(self.system, self.vendor)
+        self.assertIn("4.14.357", result["target_kernel_baseline"])
+        self.assertEqual("4.14.186", result["stock_kernel_source_baseline"])
+        self.assertEqual("operator_supplied_unverified_openwrt_only", result["target_kernel_evidence"])
+
     def test_compressed_apex_archive_members_are_recorded_read_only(self):
         apex_dir = self.system / "system/apex"
         apex_dir.mkdir(parents=True)
