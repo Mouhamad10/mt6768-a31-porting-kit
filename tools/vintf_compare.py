@@ -152,39 +152,55 @@ def inventory(root, parse_errors=None, root_metadata=None):
     return items
 
 
-def _version_tuple(value):
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)*)\s*", str(value or ""))
-    return tuple(int(part) for part in match.group(1).split(".")) if match else None
+def _version_min(value, fmt):
+    raw = str(value or "").strip().split("-", 1)[0].strip()
+    if not raw:
+        return None
+    if fmt == "aidl":
+        return int(raw) if re.fullmatch(r"\d+", raw) else None
+    match = re.fullmatch(r"(\d+)\.(\d+)", raw)
+    return (int(match.group(1)), int(match.group(2))) if match else None
 
 
-def _version_requirement_matches(requirement, provided):
-    if not requirement:
-        return True, None
-    if not provided:
+def _version_max(value, fmt):
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    if fmt == "aidl":
+        match = re.fullmatch(r"(\d+)(?:-(\d+|∞))?", raw)
+        if not match:
+            return None
+        return float("inf") if match.group(2) == "∞" else int(match.group(2) or match.group(1))
+    match = re.fullmatch(r"(\d+)\.(\d+)(?:-(?:(\d+)\.(\d+)|(\d+)|∞))?", raw)
+    if not match:
+        return None
+    major, minor, upper_major, upper_minor, upper_minor_only = match.groups()
+    if "∞" in raw:
+        return (int(major), float("inf"))
+    if upper_major is not None:
+        return (int(upper_major), int(upper_minor))
+    if upper_minor_only is not None:
+        return (int(major), int(upper_minor_only))
+    return (int(major), int(minor))
+
+
+def _version_requirement_matches(requirement, provided, fmt):
+    # Matrix upper versions are informational; the provider must support the
+    # matrix minimum. A newer provider version is not rejected for exceeding
+    # the matrix's upper informational bound.
+    if not requirement and fmt == "aidl":
+        requirement = "1"
+    if not provided and fmt == "aidl":
+        provided = "1"
+    required_min = _version_min(requirement, fmt)
+    provided_max = _version_max(provided, fmt)
+    if required_min is None or provided_max is None:
         return False, "unverified"
-    requirement = str(requirement).strip()
-    range_match = re.fullmatch(r"(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)", requirement)
-    provided_tuple = _version_tuple(provided)
-    if provided_tuple is None:
-        return False, "unverified"
-    if range_match:
-        lower_text, upper_text = range_match.groups()
-        lower = _version_tuple(lower_text)
-        upper = _version_tuple(upper_text)
-        if lower is None or upper is None:
-            return False, "unverified"
-        if "." in lower_text and "." not in upper_text:
-            upper = (lower[0], upper[1] if len(lower) > 1 else 0) if int(upper_text) < (lower[1] if len(lower) > 1 else 0) else (lower[0], int(upper_text))
-        width = max(len(lower), len(upper), len(provided_tuple))
-        lower = lower + (0,) * (width - len(lower))
-        upper = upper + (0,) * (width - len(upper))
-        provided_tuple = provided_tuple + (0,) * (width - len(provided_tuple))
-        return lower <= provided_tuple <= upper, None
-    required_tuple = _version_tuple(requirement)
-    if required_tuple is None:
-        return False, "unverified"
-    width = max(len(required_tuple), len(provided_tuple))
-    return required_tuple + (0,) * (width - len(required_tuple)) == provided_tuple + (0,) * (width - len(provided_tuple)), None
+    if fmt == "aidl":
+        return provided_max >= required_min, None
+    if provided_max[0] != required_min[0]:
+        return False, None
+    return provided_max[1] >= required_min[1], None
 
 
 def _instance_match(requirement, provided):
@@ -197,15 +213,18 @@ def _instance_match(requirement, provided):
     return (pattern in ("", ".*") or pattern == provided), None
 
 
-def _assess_matrix_requirements(requirements, provider_manifest):
+def _assess_matrix_requirements(requirements, provider_manifest, system_sdk):
     satisfied, missing_required, missing_optional = [], [], []
     incompatible_versions, incompatible_transports, unverified = [], [], []
+    optional_supported = system_sdk is not None and system_sdk < 36
     for requirement in requirements:
+        req_format = (requirement.get("format") or "hidl").lower()
+        optional_effective = bool(requirement.get("optional")) and optional_supported
         candidates = [
             item for item in provider_manifest
             if item.get("package") == requirement.get("package")
             and item.get("interface") == requirement.get("interface")
-            and (not requirement.get("format") or not item.get("format") or item.get("format") == requirement.get("format"))
+            and (item.get("format") or "hidl").lower() == req_format
         ]
         instance_matches = []
         regex_errors = []
@@ -219,16 +238,18 @@ def _assess_matrix_requirements(requirements, provider_manifest):
             unverified.append({"requirement": requirement, "reason": "invalid regex-instance", "errors": regex_errors})
             continue
         if not instance_matches:
-            target = missing_optional if requirement.get("optional") else missing_required
+            target = missing_optional if optional_effective else missing_required
             target.append(requirement)
             continue
+        versions = requirement.get("versions") or ([requirement.get("version")] if requirement.get("version") else [])
+        if not versions and req_format == "aidl":
+            versions = ["1"]
         version_results = []
         for item in instance_matches:
-            allowed_versions = requirement.get("versions") or ([requirement.get("version")] if requirement.get("version") else [])
-            if not allowed_versions:
-                version_results.append((True, None, item))
-                continue
-            checks = [_version_requirement_matches(req, item.get("version")) for req in allowed_versions]
+            provided = item.get("version")
+            checks = [_version_requirement_matches(req, provided, req_format) for req in versions]
+            if not versions:
+                checks = [(True, None)]
             if any(ok for ok, _ in checks):
                 version_results.append((True, None, item))
             elif any(reason == "unverified" for _, reason in checks):
@@ -236,6 +257,8 @@ def _assess_matrix_requirements(requirements, provider_manifest):
         if not any(ok for ok, _, _ in version_results):
             if any(reason == "unverified" for _, reason, _ in version_results):
                 unverified.append({"requirement": requirement, "reason": "manifest or matrix version syntax could not be classified"})
+            elif optional_effective:
+                missing_optional.append({**requirement, "reason": "optional HAL version not provided"})
             else:
                 incompatible_versions.append({"requirement": requirement, "provided": [x.get("version") for x in instance_matches]})
             continue
@@ -253,7 +276,25 @@ def _assess_matrix_requirements(requirements, provider_manifest):
     }
 
 
-def matrix_compatibility(target_entries, donor_entries, parse_errors, target_root_metadata=None, donor_root_metadata=None):
+def _read_system_sdk(root):
+    candidates = [
+        root / "system" / "build.prop",
+        root / "build.prop",
+        root / "system" / "etc" / "prop.default",
+    ]
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.strip().startswith("ro.build.version.sdk="):
+                    return int(line.split("=", 1)[1].strip())
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def matrix_compatibility(target_entries, donor_entries, parse_errors, target_root_metadata=None, donor_root_metadata=None, system_sdk=None):
     all_target_framework = [x for x in target_entries if x.get("root") == "compatibility-matrix" and x.get("matrix_type") == "framework"]
     donor_device = [x for x in donor_entries if x.get("root") == "compatibility-matrix" and x.get("matrix_type") == "device"]
     target_manifest = [x for x in target_entries if x.get("root") == "manifest"]
@@ -265,12 +306,10 @@ def matrix_compatibility(target_entries, donor_entries, parse_errors, target_roo
     target_level = target_levels[0] if len(target_levels) == 1 else None
     if target_level is not None:
         target_framework = [x for x in all_target_framework if x.get("matrix_level") in (None, "", target_level)]
-        if not target_framework and len(available_levels) == 1 and not any(x.get("matrix_level") for x in all_target_framework):
-            target_framework = all_target_framework
     else:
         target_framework = []
-    framework = _assess_matrix_requirements(target_framework, donor_manifest)
-    device = _assess_matrix_requirements(donor_device, target_manifest)
+    framework = _assess_matrix_requirements(target_framework, donor_manifest, system_sdk)
+    device = _assess_matrix_requirements(donor_device, target_manifest, system_sdk)
     all_unverified = framework["unverified"] + device["unverified"]
     all_missing = framework["missing_required"] + device["missing_required"]
     all_version_errors = framework["incompatible_versions"] + device["incompatible_versions"]
@@ -285,12 +324,17 @@ def matrix_compatibility(target_entries, donor_entries, parse_errors, target_roo
         status = "UNVERIFIED_TARGET_LEVEL_MISSING_OR_AMBIGUOUS"
     elif not target_framework:
         status = "UNVERIFIED_NO_MATRIX_FOR_TARGET_LEVEL"
-    elif framework["missing_optional"] or device["missing_optional"] or not donor_device:
-        status = "PASS_WITH_PARTIAL_COVERAGE"
     else:
-        status = "PASS"
+        status = "PASS_WITH_PARTIAL_COVERAGE"
+    optional_semantics = (
+        "optional_attribute_ignored_android_16_plus" if system_sdk is not None and system_sdk >= 36
+        else "optional_attribute_honored_android_15_or_lower" if system_sdk is not None
+        else "system_sdk_unknown_optional_treated_as_required"
+    )
     return {
         "status": status,
+        "system_sdk": system_sdk,
+        "optional_semantics": optional_semantics,
         "target_vendor_fcm_level": target_level,
         "vendor_manifest_target_levels": target_levels,
         "available_framework_matrix_levels": available_levels,
@@ -300,8 +344,10 @@ def matrix_compatibility(target_entries, donor_entries, parse_errors, target_roo
         "device_requirement_count": len(donor_device),
         "framework": framework,
         "device": device,
-        "assessment": "Static matrix-to-manifest requirement matching; not a substitute for libvintf/checkvintf or runtime service registration.",
+        "unassessed_sections": ["kernel", "sepolicy", "vendor-ndk", "system-sdk", "avb"],
+        "assessment": "HAL-only static matrix-to-manifest matching. It is not a full libvintf/checkvintf result and does not verify runtime service registration.",
     }
+
 
 
 def compare(target, donor):
@@ -328,6 +374,7 @@ def compare(target, donor):
         for k in sorted(dmap.keys() & tmap.keys())
     ]
     complete = not parse_errors["target"] and not parse_errors["donor"]
+    system_sdk = _read_system_sdk(target)
     return {
         "schema": "a31-vintf-static-comparison-v2",
         "target_entries": t,
@@ -335,7 +382,8 @@ def compare(target, donor):
         "donor_only_entries": missing,
         "target_only_entries": target_only,
         "shared_entries": shared,
-        "matrix_compatibility": matrix_compatibility(t, d, parse_errors, target_root_metadata, donor_root_metadata),
+        "matrix_compatibility": matrix_compatibility(t, d, parse_errors, target_root_metadata, donor_root_metadata, system_sdk),
+        "system_sdk": system_sdk,
         "target_root_metadata": target_root_metadata,
         "donor_root_metadata": donor_root_metadata,
         "parse_errors": parse_errors,
