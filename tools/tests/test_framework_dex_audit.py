@@ -5,7 +5,7 @@ TOOL = pathlib.Path(__file__).resolve().parents[1] / "framework_dex_audit.py"
 def make_dex(version="039"):
     header_size = 0x78 if version == "041" else 0x70
     data = bytearray(header_size)
-    data[:8] = f"dex\\n{version}\\0".encode("ascii")
+    data[:8] = f"dex\n{version}\0".encode("ascii")
     struct.pack_into("<III", data, 32, len(data), header_size, 0x12345678)
     if version == "041": struct.pack_into("<II", data, 0x70, len(data), 0)
     data[12:32] = hashlib.sha1(data[32:]).digest()
