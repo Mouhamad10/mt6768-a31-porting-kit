@@ -156,9 +156,36 @@ def stage5():
 
 
 def stage6():
-    """Cross-partition consistency audit for core Android identity/version properties."""
-    keys = ("ro.build.version.sdk", "ro.build.version.release", "ro.build.version.security_patch", "ro.vndk.version", "ro.product.device", "ro.product.model", "ro.build.fingerprint")
-    values = {k: [] for k in keys}
+    """Check global System properties while respecting partition-scoped Android identities."""
+    global_keys = (
+        "ro.build.version.sdk",
+        "ro.build.version.release",
+        "ro.build.version.security_patch",
+    )
+    legacy_partition_keys = (
+        "ro.product.device",
+        "ro.product.model",
+        "ro.build.fingerprint",
+    )
+    aliases = {
+        "ro.product.device": (
+            "ro.product.system.device", "ro.product.product.device",
+            "ro.product.vendor.device", "ro.product.odm.device",
+            "ro.product.system_ext.device",
+        ),
+        "ro.product.model": (
+            "ro.product.system.model", "ro.product.product.model",
+            "ro.product.vendor.model", "ro.product.odm.model",
+            "ro.product.system_ext.model",
+        ),
+        "ro.build.fingerprint": (
+            "ro.system.build.fingerprint", "ro.product.build.fingerprint",
+            "ro.vendor.build.fingerprint", "ro.odm.build.fingerprint",
+            "ro.system_ext.build.fingerprint",
+        ),
+    }
+    values = {key: [] for key in global_keys + legacy_partition_keys}
+    scoped_values = {alias: [] for group in aliases.values() for alias in group}
     parse_errors = []
     for p in ROOT.rglob("build.prop"):
         try:
@@ -169,17 +196,48 @@ def stage6():
         for line_no, line in enumerate(lines, 1):
             if not line or line.startswith("#") or "=" not in line:
                 continue
-            k, v = line.split("=", 1)
-            if k in values:
-                values[k].append({"file": str(p), "line": line_no, "value": v.strip()})
-    conflicts = {k: entries for k, entries in values.items() if len({e["value"] for e in entries}) > 1}
-    missing = [k for k, entries in values.items() if not entries]
-    details = {"property_sources": values, "conflicts": conflicts, "missing_properties": missing, "read_errors": parse_errors}
-    record("6-property-consistency", "needs-review" if conflicts or missing or parse_errors else "audit", details)
+            key, value = line.split("=", 1)
+            entry = {"file": str(p), "line": line_no, "value": value.strip()}
+            if key in values:
+                values[key].append(entry)
+            if key in scoped_values:
+                scoped_values[key].append(entry)
+
+    conflicts = {
+        key: entries for key, entries in {**values, **scoped_values}.items()
+        if len({entry["value"] for entry in entries}) > 1
+    }
+    missing_global = [key for key in global_keys if not values[key]]
+    namespaced_only = {
+        key: {
+            "legacy_value_present": bool(values[key]),
+            "partition_scoped_sources": {
+                alias: scoped_values[alias] for alias in alternatives if scoped_values[alias]
+            },
+        }
+        for key, alternatives in aliases.items()
+        if not values[key] and any(scoped_values[alias] for alias in alternatives)
+    }
+    vendor_scope_expected = ["ro.vndk.version"]
+    details = {
+        "property_sources": values,
+        "partition_scoped_sources": scoped_values,
+        "conflicts": conflicts,
+        "missing_properties": missing_global,
+        "missing_global_properties": missing_global,
+        "namespaced_only_properties": namespaced_only,
+        "vendor_scope_expected_not_present_in_system_image": vendor_scope_expected,
+        "read_errors": parse_errors,
+    }
+    record(
+        "6-property-consistency",
+        "needs-review" if conflicts or missing_global or parse_errors else "audit",
+        details,
+    )
     if conflicts:
-        report["warnings"].append("Core Android properties differ across build.prop files; review partition precedence and compatibility before flashing.")
-    if missing:
-        report["warnings"].append("Core Android properties are absent from all build.prop files: " + ", ".join(missing))
+        report["warnings"].append("Core Android properties conflict across System build.prop files; review partition precedence.")
+    if missing_global:
+        report["warnings"].append("Required global System properties are absent: " + ", ".join(missing_global))
     if parse_errors:
         report["warnings"].append("Some build.prop files could not be read during consistency audit.")
 
