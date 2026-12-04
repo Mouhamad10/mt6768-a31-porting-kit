@@ -582,3 +582,8 @@ The GSI workflow now publishes `hal-elf-linker-audit.json`: ELF `DT_NEEDED` depe
 ### Patch preflight / post-apply verification / rollback (Stage 6)
 
 `tools/system_patch.py` now has an explicit `verify` command. It preflights every SHA-locked operation before writing, verifies each post-image SHA-256 immediately after apply, automatically restores and verifies pre-images on apply failure, and hash-guards plus verifies rollback. The dedicated transaction regression tests cover tampering and rollback refusal. See [docs/patch-transaction-safety.md](docs/patch-transaction-safety.md).
+
+
+### EROFS LZ4 / LZ4HC rebuild and post-build verification (Stage 7)
+
+Both compression modes remain supported; the GSI workflow defaults to LZ4HC level 12. The regression pipeline builds and mounts both modes, checks file/symlink round-trips, validates `fsck.erofs`, and exercises AOSP dynamic-super extraction for both slots. The image workflow verifies the rebuilt EROFS by read-only mount plus full source/output metadata comparison. A prior real One UI 9.5 build is recorded with image SHA-256 and 8,147-entry metadata PASS in [docs/erofs-rebuild-verification.md](docs/erofs-rebuild-verification.md). Boot is not inferred from build success.
