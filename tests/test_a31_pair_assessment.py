@@ -24,7 +24,7 @@ class PairAssessmentTests(unittest.TestCase):
         script=Path(__file__).resolve().parents[1]/"tools/a31_pair_assessment.py"
         result=subprocess.run([sys.executable,str(script),
             "--vendor-root",str(self.vendor),"--system-root",str(self.system),
-            "--target-model","SM-A315F","--kernel","4.14.186",
+            "--target-model","SM-A315F","--kernel","4.14.357","--kernel-bpf-backport","5.15","--kernel-test-status","openwrt_only",
             "--report",str(self.report)],capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         report=json.loads(self.report.read_text())
@@ -36,7 +36,10 @@ class PairAssessmentTests(unittest.TestCase):
         self.assertEqual(vndk_review["severity"],"high")
         ids={x["id"] for x in report["review_candidates"]}
         self.assertIn("vendor_variant_mismatch",ids)
-        self.assertIn("android17_kernel_compatibility",ids)
+        self.assertIn("android17_kernel_bpf_compatibility",ids)
+        self.assertIn("kernel_bpf_backport_unverified",ids)
+        self.assertEqual(report["target"]["reported_bpf_backport"],"5.15")
+        self.assertEqual(report["target"]["kernel_test_status"],"openwrt_only")
         self.assertEqual(report["automatic_mutations"],[])
         self.assertEqual(report["boot_compatibility"],"NOT_ASSESSED")
 
@@ -44,6 +47,7 @@ class PairAssessmentTests(unittest.TestCase):
         apex = self.system / "system/apex"
         apex.mkdir(parents=True)
         (apex / "com.android.vndk.v31.apex").write_bytes(b"test apex placeholder")
+        (apex / "com.android.vndk.v32.apex").write_bytes(b"test apex placeholder")
         script=Path(__file__).resolve().parents[1]/"tools/a31_pair_assessment.py"
         result=subprocess.run([sys.executable,str(script),
             "--vendor-root",str(self.vendor),"--system-root",str(self.system),
@@ -53,6 +57,9 @@ class PairAssessmentTests(unittest.TestCase):
         report=json.loads(self.report.read_text())
         self.assertEqual(report["apex"]["vendor_vndk_apex_name"],"com.android.vndk.v31.apex")
         self.assertTrue(report["apex"]["vendor_vndk_apex_present"])
+        self.assertTrue(report["apex"]["vndk_v32_apex_present"])
+        self.assertEqual(report["apex"]["vndk_apex_versions_present"],[31,32])
+        self.assertIn("not_required_for_vendor_vndk_31",report["apex"]["vndk_v32_role"])
         candidate=next(x for x in report["review_candidates"] if x["id"]=="system_sdk_vs_vendor_vndk_gap")
         self.assertEqual(candidate["severity"],"medium")
         self.assertTrue(candidate["evidence"]["vndk_apex_present"])
