@@ -12,7 +12,12 @@ name: Port GSI for A31 (SM-A315F)
 on:
   push:
     branches: [main, vendor-lumi-gsi-bridge]
-    paths: [.github/workflows/gsi-port.yml]
+    paths:
+      - .github/workflows/gsi-port.yml
+      - tools/property_context_collision_repair.py
+      - tools/patch_transaction.py
+      - tools/a31_pair_assessment.py
+      - gsi/property_contexts_audit.py
   workflow_dispatch:
     inputs:
       gsi_url:
