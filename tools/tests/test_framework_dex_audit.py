@@ -2,11 +2,12 @@ import hashlib, pathlib, struct, tempfile, unittest, zipfile, zlib, subprocess, 
 
 TOOL = pathlib.Path(__file__).resolve().parents[1] / "framework_dex_audit.py"
 
-def make_dex():
-    data = bytearray(0x70)
-    data[:8] = b"dex\n039\0"
-    struct.pack_into("<III", data, 32, len(data), 0x70, 0x12345678)
-    data[0x70:] = b""
+def make_dex(version="039"):
+    header_size = 0x78 if version == "041" else 0x70
+    data = bytearray(header_size)
+    data[:8] = f"dex\\n{version}\\0".encode("ascii")
+    struct.pack_into("<III", data, 32, len(data), header_size, 0x12345678)
+    if version == "041": struct.pack_into("<II", data, 0x70, len(data), 0)
     data[12:32] = hashlib.sha1(data[32:]).digest()
     struct.pack_into("<I", data, 8, zlib.adler32(data[12:]) & 0xffffffff)
     return bytes(data)
@@ -33,6 +34,18 @@ class FrameworkDexAuditTests(unittest.TestCase):
             self.assertEqual(3, report["summary"]["dex_entry_count"])
             self.assertEqual(0, report["summary"]["invalid_dex_count"])
             self.assertIn("/system/framework/framework.jar", report["bootclasspath_references"])
+
+
+    def test_dex_041_extended_header_is_valid(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); (root/"system").mkdir()
+            (root/"system/classes.dex").write_bytes(make_dex("041"))
+            out=pathlib.Path(td)/"report.json"; proc=self.run_audit(root,out)
+            self.assertEqual(0,proc.returncode,proc.stdout+proc.stderr)
+            import json
+            item=json.loads(out.read_text())["dex_files"][0]
+            self.assertEqual(0x78,item["expected_header_size"])
+            self.assertEqual("valid",item["status"])
 
     def test_corrupt_dex_is_reported_and_returns_failure(self):
         with tempfile.TemporaryDirectory() as td:
