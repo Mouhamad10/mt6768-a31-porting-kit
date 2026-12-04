@@ -553,7 +553,8 @@ jobs:
           tar -xzf "$ROOT/libsepol-3.10.tar.gz" -C "$ROOT/src"
           tar -xzf "$ROOT/secilc-3.10.tar.gz" -C "$ROOT/src"
           SEPOL_DIR="$(find "$ROOT/src" -type f -path '*/src/Makefile' -print -quit | sed 's#/src/Makefile$##')"
-          SECILC_DIR="$(find "$ROOT/src" -type f -path '*/secilc/Makefile' -print -quit | sed 's#/Makefile$##')"
+          SECILC_MAKEFILE="$(find "$ROOT/src" -type f -path '*/secilc*/Makefile' -print -quit)"
+          SECILC_DIR="$(dirname "$SECILC_MAKEFILE")"
           test -n "$SEPOL_DIR" && test -f "$SEPOL_DIR/src/Makefile"
           test -n "$SECILC_DIR" && test -f "$SECILC_DIR/Makefile"
           make -C "$SEPOL_DIR/src" DISABLE_SHARED=y
@@ -582,6 +583,7 @@ jobs:
           sudo python3 ../kit/tools/sepolicy_compile_audit.py \
             --system-root sysroot --vendor-root vendor-root \
             --report sepolicy-compile-report.json \
+            --secilc /usr/local/bin/secilc-a31-3.10 \
             --fallback-kernel-policy-version 31 \
             --target-kernel-policy-max 31
           sudo chown "$USER":"$USER" sepolicy-compile-report.json
