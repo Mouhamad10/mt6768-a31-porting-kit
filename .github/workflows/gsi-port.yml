@@ -155,8 +155,6 @@ jobs:
           sudo install -m 0755 "$PAYLOAD_BIN" /usr/local/bin/payload-dumper-go
 
       - name: Download and extract exact SM-A315F Lumi vendor policy reference
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p work/vendor-root work/vendor-source
@@ -174,9 +172,10 @@ jobs:
           assert asset.get("digest")=="sha256:b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d"
           assert asset.get("size")==457768960
           PY
-          curl -fLsS -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/octet-stream" --retry 6 --retry-all-errors --retry-delay 5 \
-            https://api.github.com/repos/Mouhamad10/oneos-a31/releases/assets/773549377 \
+          # This is a public release in a different repository. Use its browser download URL
+          # without the current repository's GITHUB_TOKEN (which is not authorized there).
+          curl -fL --retry 6 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 900 \
+            https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-erofs-v1/vendor_a31_mlxmm_erofs.img \
             -o work/vendor-source/vendor-a315f.erofs.img
           echo "b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d  work/vendor-source/vendor-a315f.erofs.img" | sha256sum -c -
           mkdir -p work/vendor-root
