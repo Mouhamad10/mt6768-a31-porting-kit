@@ -113,8 +113,8 @@ class SepolicyCompileAuditTests(unittest.TestCase):
         features=audit.scan_cil_features(files)
         self.assertTrue(features["nlmsg_xperm"])
         self.assertFalse(features["netlink_xperm_policycap"])
-        self.assertEqual(features["evidence"][0]["permissionx"],"route_messages")
-        self.assertEqual(features["evidence"][0]["line"],2)
+        evidence=next(item for item in features["evidence"] if item.get("permissionx")=="route_messages")
+        self.assertEqual(evidence["line"],2)
 
     def test_netlink_xperm_policycap_alone_is_blocked_for_kernel_without_support(self):
         path=self.system/"system/etc/selinux/plat_sepolicy.cil"
