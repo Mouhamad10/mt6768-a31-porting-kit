@@ -9,6 +9,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import forensic_audit_gate as gate
 
 
+def bridge_fixture(read_errors=None, mutations=None, conflicts=None, status="AUDIT_OR_DRY_RUN"):
+    comparison = {
+        "ro.product.device": {"conflict": False},
+        "ro.product.model": {"conflict": False},
+        "ro.build.fingerprint": {"conflict": False},
+    }
+    for key in conflicts or []:
+        comparison[key] = {"conflict": True}
+    return {
+        "status": status,
+        "property_comparison": comparison,
+        "property_read_errors": read_errors or {"system": [], "vendor": []},
+        "mutations": mutations or [],
+    }
+
+
 def fixtures(policy_status="PASS", assumed=False, returncode=0, output_size=4096,
              compatible=True, vintf_complete=True, parse_errors=None, variant_mismatch=False):
     sepolicy = {
@@ -29,7 +45,7 @@ def fixtures(policy_status="PASS", assumed=False, returncode=0, output_size=4096
         "comparison_complete": vintf_complete, "parse_errors": parse_errors or [],
         "donor_only_entries": [{}, {}, {}], "assessment": "static XML inventory comparison only",
     }
-    return sepolicy, pair, vintf
+    return sepolicy, pair, vintf, bridge_fixture()
 
 
 class ForensicAuditGateTests(unittest.TestCase):
@@ -47,13 +63,13 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertTrue(any("explicit fallback" in x for x in report["warnings"]))
 
     def test_kernel_feature_mismatch_fails_ci_gate(self):
-        sepolicy, pair, vintf = fixtures()
+        sepolicy, pair, vintf, bridge = fixtures()
         sepolicy["status"] = "TARGET_KERNEL_FEATURE_INCOMPATIBLE"
         sepolicy["returncode"] = 0
         sepolicy["output_policy_size"] = 4096
         sepolicy["target_kernel_feature_compatible"] = False
         sepolicy["unsupported_policy_features"] = ["netlink_xperm_policycap"]
-        report = gate.assess(sepolicy, pair, vintf)
+        report = gate.assess(sepolicy, pair, vintf, bridge)
         self.assertFalse(report["ci_gate_passed"])
         self.assertTrue(report["selinux"]["host_compile_passed"])
         self.assertEqual(report["selinux"]["result"], "HOST_COMPILE_PASS_TARGET_FEATURE_INCOMPATIBLE")
@@ -81,7 +97,7 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertEqual(report["vintf"]["parse_error_count"], 1)
 
     def test_policycap_without_active_nlmsg_rule_blocks_until_verified(self):
-        sepolicy, pair, vintf = fixtures(policy_status="TARGET_KERNEL_FEATURE_UNVERIFIED", assumed=True)
+        sepolicy, pair, vintf, bridge = fixtures(policy_status="TARGET_KERNEL_FEATURE_UNVERIFIED", assumed=True)
         sepolicy["target_kernel_feature_compatible"] = None
         sepolicy["cil_features"] = {
             "netlink_xperm_policycap": True, "nlmsg_xperm": False,
@@ -123,16 +139,47 @@ class ForensicAuditGateTests(unittest.TestCase):
         self.assertFalse(report["ci_gate_passed"])
         self.assertEqual(report["vintf"]["parse_error_count"], 1)
 
+    def test_missing_vendor_bridge_fails_closed(self):
+        sepolicy, pair, vintf, _ = fixtures()
+        report = gate.assess(sepolicy, pair, vintf, {})
+        self.assertFalse(report["audit_execution_passed"])
+        self.assertFalse(report["ci_gate_passed"])
+        self.assertTrue(any("Vendor/System property bridge audit is incomplete" in x
+                            for x in report["blockers"]))
+
+    def test_vendor_bridge_property_read_errors_fail_execution(self):
+        sepolicy, pair, vintf, _ = fixtures()
+        bridge = bridge_fixture(read_errors={"system": ["system/build.prop"], "vendor": []})
+        report = gate.assess(sepolicy, pair, vintf, bridge)
+        self.assertFalse(report["audit_execution_passed"])
+        self.assertEqual(report["vendor_bridge"]["property_read_error_count"], 1)
+
+    def test_vendor_bridge_mutations_fail_readonly_audit(self):
+        sepolicy, pair, vintf, _ = fixtures()
+        bridge = bridge_fixture(mutations=[{"path": "vendor/build.prop"}])
+        report = gate.assess(sepolicy, pair, vintf, bridge)
+        self.assertFalse(report["audit_execution_passed"])
+        self.assertEqual(report["vendor_bridge"]["mutation_count"], 1)
+
+    def test_vendor_bridge_property_conflicts_fail_compatibility_gate(self):
+        sepolicy, pair, vintf, _ = fixtures()
+        bridge = bridge_fixture(conflicts=["ro.product.device"])
+        report = gate.assess(sepolicy, pair, vintf, bridge)
+        self.assertTrue(report["audit_execution_passed"])
+        self.assertFalse(report["compatibility_gate_passed"])
+        self.assertTrue(any("ro.product.device" in x for x in report["blockers"]))
+
     def test_cli_writes_json_and_markdown_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            policy, pair, vintf = fixtures(policy_status="FAIL_ASSUMED_POLICY_VERSION",
-                                           assumed=True, returncode=255, output_size=0)
-            for name, data in (("policy", policy), ("pair", pair), ("vintf", vintf)):
+            policy, pair, vintf, bridge = fixtures(policy_status="FAIL_ASSUMED_POLICY_VERSION",
+                                                    assumed=True, returncode=255, output_size=0)
+            for name, data in (("policy", policy), ("pair", pair), ("vintf", vintf), ("bridge", bridge)):
                 (root / f"{name}.json").write_text(json.dumps(data))
             cmd = [sys.executable, str(Path(gate.__file__)),
                    "--sepolicy", str(root / "policy.json"), "--pair", str(root / "pair.json"),
-                   "--vintf", str(root / "vintf.json"), "--output", str(root / "summary.json"),
+                   "--vintf", str(root / "vintf.json"), "--bridge", str(root / "bridge.json"),
+                   "--output", str(root / "summary.json"),
                    "--summary", str(root / "summary.md")]
             result = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(result.returncode, 2)
