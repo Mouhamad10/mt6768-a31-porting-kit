@@ -143,6 +143,7 @@ def main():
 
     vendor_service_rc=[]
     vendor_service_files=[]
+    service_binaries=[]
     for p in vendor.rglob("*"):
         if p.is_symlink() or not p.is_file(): continue
         if "wvkprov" in p.name.lower():
@@ -150,10 +151,25 @@ def main():
         if p.suffix==".rc":
             try:
                 for no,line in enumerate(p.read_text(errors="replace").splitlines(),1):
-                    if "wvkprov" in line.lower():
-                        vendor_service_rc.append({"file":p.relative_to(vendor).as_posix(),"line":no,"text":line.strip()[:300]})
+                    match=re.match(r"\\s*service\\s+vendor\\.wvkprov_server_hal\\s+(\\S+)",line)
+                    if match:
+                        command=match.group(1)
+                        if command.startswith("/vendor/"):
+                            rel=command[len("/vendor/"):]
+                            binary=vendor/rel
+                            if binary.is_file() and not binary.is_symlink():
+                                service_binaries.append({"file":rel,"sha256":file_sha(binary),"size":binary.stat().st_size})
+                        vendor_service_rc.append({"file":p.relative_to(vendor).as_posix(),"line":no,
+                                                  "text":line.strip()[:300],"command":command})
             except OSError: pass
-    result["vendor_service_evidence"]={"matching_files":vendor_service_files[:100],"init_rc_lines":vendor_service_rc[:100]}
+    result["vendor_service_evidence"]={"matching_files":vendor_service_files[:100],
+                                       "init_rc_lines":vendor_service_rc[:100],
+                                       "service_binaries":service_binaries}
+    if not vendor_service_rc or not service_binaries:
+        result["reason"]="The vendor property type is declared, but the matching vendor.wvkprov_server_hal init service/binary was not proven; no mutation."
+        report_path.parent.mkdir(parents=True,exist_ok=True)
+        report_path.write_text(json.dumps(result,indent=2)+"\\n")
+        return 2
 
     if not a.apply:
         result["status"]="ELIGIBLE_DRY_RUN"
