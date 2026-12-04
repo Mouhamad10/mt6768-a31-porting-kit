@@ -8,7 +8,7 @@ policy version; that result is labelled ASSUMED, never as an exact FCM compile.
 This tool never edits either source tree.
 """
 from __future__ import annotations
-import argparse, hashlib, json, shutil, subprocess, tempfile, time
+import argparse, hashlib, json, re, shutil, subprocess, tempfile, time
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -84,6 +84,36 @@ def build_inputs(system: Path, vendor: Path, fallback_kernel_policy_version=None
     return kernel_version,vendor_version,fcm,selected,assumed,scanned
 
 
+
+def scan_cil_features(files):
+    """Inventory policy features that require matching target-kernel support."""
+    found = {"nlmsg_xperm": False, "ioctl_xperm": False, "netlink_xperm_policycap": False}
+    evidence = []
+    permission_pattern = re.compile(
+        r"\\(\\s*permissionx\\s+([^\\s()]+)\\s+\\(\\s*(nlmsg|ioctl)\\b",
+        re.S,
+    )
+    policycap_pattern = re.compile(r"\\(\\s*policycap\\s+netlink_xperm\\b")
+    for path in files:
+        try:
+            source = path.read_text(errors="replace")
+        except OSError:
+            continue
+        # CIL comments begin with ';'. Ignore them so examples in comments do not
+        # become false positive feature requirements.
+        source = re.sub(r";[^\\n]*", "", source)
+        for match in permission_pattern.finditer(source):
+            name, kind = match.group(1), match.group(2)
+            key = "nlmsg_xperm" if kind == "nlmsg" else "ioctl_xperm"
+            found[key] = True
+            evidence.append({"path": str(path), "feature": key, "permissionx": name})
+        if policycap_pattern.search(source):
+            found["netlink_xperm_policycap"] = True
+            evidence.append({"path": str(path), "feature": "netlink_xperm_policycap"})
+    return {**found, "evidence": evidence}
+
+
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--system-root",required=True,type=Path)
@@ -93,6 +123,8 @@ def main():
     ap.add_argument("--timeout",type=int,default=600)
     ap.add_argument("--fallback-kernel-policy-version",type=int)
     ap.add_argument("--target-kernel-policy-max",type=int,default=31)
+    ap.add_argument("--target-kernel-nlmsg-xperm",choices=("supported","unsupported","unknown"),default="unknown",
+                    help="Whether the exact target kernel implements SELinux netlink_xperm; unknown is diagnostic-only.")
     args=ap.parse_args()
     system=args.system_root.resolve(strict=True); vendor=args.vendor_root.resolve(strict=True)
     report_path=args.report
@@ -100,7 +132,9 @@ def main():
     report={"schema":"a31-split-sepolicy-compile-audit-v2","system_root":str(system),
             "vendor_root":str(vendor),"secilc":args.secilc,"status":"INCOMPLETE",
             "policy_files":[],"command":[],"returncode":None,"stdout":"","stderr":"",
-            "target_kernel_policy_max":args.target_kernel_policy_max}
+            "target_kernel_policy_max":args.target_kernel_policy_max,
+            "target_kernel_nlmsg_xperm":args.target_kernel_nlmsg_xperm,
+            "target_kernel_feature_compatible":None,"cil_features":{},"unsupported_policy_features":[]}
     binary=shutil.which(args.secilc) if "/" not in args.secilc else args.secilc
     if not binary or not Path(binary).is_file():
         report["reason"]="secilc executable was not found"
@@ -148,6 +182,15 @@ def main():
     report["target_kernel_policy_compatible"]=compatible
     report["vendor_plat_sepolicy_version"]=vendor_version
     report["policy_files"]=[{"path":str(p),"sha256":digest(p),"size":p.stat().st_size} for p in files]
+    cil_features=scan_cil_features(files)
+    report["cil_features"]=cil_features
+    if cil_features["nlmsg_xperm"] and args.target_kernel_nlmsg_xperm=="unsupported":
+        report["target_kernel_feature_compatible"]=False
+        report["unsupported_policy_features"].append("nlmsg_xperm")
+    elif args.target_kernel_nlmsg_xperm=="supported":
+        report["target_kernel_feature_compatible"]=True
+    elif not cil_features["nlmsg_xperm"]:
+        report["target_kernel_feature_compatible"]=True
     with tempfile.TemporaryDirectory(prefix="a31-sepolicy-compile-") as tmp:
         output=Path(tmp)/"compiled_sepolicy"
         cmd=[binary,"-m","-M","true","-G","-N","-c",kernel_version,
@@ -165,6 +208,9 @@ def main():
                 if not compatible:
                     report["status"]="TARGET_KERNEL_INCOMPATIBLE"
                     report["reason"]=f"Policy version {kernel_version} exceeds A31 kernel maximum {args.target_kernel_policy_max}."
+                elif report["target_kernel_feature_compatible"] is False:
+                    report["status"]="TARGET_KERNEL_FEATURE_INCOMPATIBLE"
+                    report["reason"]="Policy uses nlmsg extended permissions, but the exact target kernel does not implement netlink_xperm."
                 elif assumed:
                     report["status"]="PASS_ASSUMED_POLICY_VERSION"
                     report["reason"]="CIL compiled at explicit target-kernel fallback version; exact FCM version is absent."
@@ -183,6 +229,9 @@ def main():
     report_path.write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps({"status":report["status"],"kernel_sepolicy_version":kernel_version,
                       "kernel_version_assumed":assumed,"target_kernel_policy_max":args.target_kernel_policy_max,
+                      "target_kernel_nlmsg_xperm":args.target_kernel_nlmsg_xperm,
+                      "target_kernel_feature_compatible":report["target_kernel_feature_compatible"],
+                      "unsupported_policy_features":report["unsupported_policy_features"],
                       "vendor_plat_version":vendor_version,"policy_files":len(files),
                       "returncode":report["returncode"],"output_policy_size":report.get("output_policy_size",0),
                       "report":str(report_path)},indent=2))
