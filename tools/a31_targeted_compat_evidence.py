@@ -273,7 +273,9 @@ def epoll_import_evidence(system_root: Path, vendor_root: Path) -> dict[str, Any
         "undefined_epoll_pwait2_imports": imports[:200],
         "libc_epoll_pwait2_exports": libc_exports[:50],
         "kernel_syscall_number": 441,
-        "target_kernel_baseline": "4.14.186",
+        "target_kernel_baseline": "4.14.357 (operator-reported OpenWrt candidate; Android runtime not tested)",
+        "stock_kernel_source_baseline": "4.14.186",
+        "target_kernel_evidence": "operator_supplied_unverified_openwrt_only",
         "decision": "an undefined import is a call-site candidate; no import does not rule out raw syscall use",
     }
 
