@@ -92,7 +92,7 @@ def main():
         result["reason"]="Property-context parser reported errors; collision repair is blocked until the complete rule set parses."
         result["parse_errors"]=before["parse_errors"][:100]
         report_path.parent.mkdir(parents=True,exist_ok=True)
-        report_path.write_text(json.dumps(result,indent=2)+"\\n")
+        report_path.write_text(json.dumps(result,indent=2)+"\n")
         return 2
     if len(rows)!=2:
         result["reason"]=f"Expected exactly two definitions for {KEY}; found {len(rows)}. No mutation."
@@ -142,7 +142,7 @@ def main():
             for no,line in enumerate(p.read_text(errors="replace").splitlines(),1):
                 if "vendor_wvkprov_prop" in line:
                     vendor_cil_mentions.append({"file":p.relative_to(vendor).as_posix(),"line":no,"text":line.strip()[:1000]})
-                    if re.search(r"\\(allow\\s+bsd_31_0\\s+vendor_wvkprov_prop\\s+\\(file\\s+\\([^)]*\\bread\\b",line):
+                    if re.search(r"\(allow\s+bsd_31_0\s+vendor_wvkprov_prop\s+\(file\s+\([^)]*\bread\b",line):
                         vendor_read_allow.append({"file":p.relative_to(vendor).as_posix(),"line":no,"text":line.strip()[:500]})
         except OSError: pass
     result["policy_type_evidence"]={"vendor_wvkprov_prop":vendor_types,"system_wvkprov_prop":system_types,
