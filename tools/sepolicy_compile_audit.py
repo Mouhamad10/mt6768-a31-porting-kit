@@ -94,6 +94,7 @@ def scan_cil_features(files):
         "nlmsg_token_count": 0,
         "xperm_rule_count": 0,
         "active_nlmsg_xperm_rule_count": 0,
+        "unclassified_xperm_rule_count": 0,
     }
     evidence = []
     sources = []
@@ -147,6 +148,8 @@ def scan_cil_features(files):
             found["xperm_rule_count"] += 1
             if kind == "nlmsg":
                 found["active_nlmsg_xperm_rule_count"] += 1
+            elif kind is None:
+                found["unclassified_xperm_rule_count"] += 1
             line = source.count("\n", 0, match.start()) + 1
             evidence.append({
                 "path": str(path), "line": line, "feature": "xperm_rule",
@@ -244,12 +247,18 @@ def main():
         report["unsupported_policy_features"].append("active_nlmsg_xperm_rule")
     elif args.target_kernel_nlmsg_xperm=="supported":
         report["target_kernel_feature_compatible"]=True
-    elif (not requires_nlmsg_support and not cil_features["netlink_xperm_policycap"]
+    elif (args.target_kernel_nlmsg_xperm=="unsupported" and not requires_nlmsg_support
+          and cil_features["unclassified_xperm_rule_count"] == 0):
+        # The target kernel lacks netlink_xperm, but a declaration/policycap
+        # alone does not require the feature. The A31 4.14 policy loader logs
+        # unknown policycap bits; it does not reject the policy for that bit.
+        # Only active nlmsg allowx rules (or unclassified xperm rules) block.
+        report["target_kernel_feature_compatible"]=True
+    elif (not requires_nlmsg_support and cil_features["unclassified_xperm_rule_count"] == 0
+          and not cil_features["netlink_xperm_policycap"]
           and not cil_features["nlmsg_xperm"] and cil_features["nlmsg_token_count"] == 0):
         report["target_kernel_feature_compatible"]=True
     else:
-        # A policycap/declaration without an active allowx rule is not proof of
-        # a runtime netlink_xperm dependency; retain an explicit review state.
         report["target_kernel_feature_compatible"]=None
     with tempfile.TemporaryDirectory(prefix="a31-sepolicy-compile-") as tmp:
         output=Path(tmp)/"compiled_sepolicy"
@@ -273,7 +282,7 @@ def main():
                     report["reason"]="Active CIL nlmsg extended-permission rules require netlink_xperm, which the exact target kernel does not implement."
                 elif report["target_kernel_feature_compatible"] is None:
                     report["status"]="TARGET_KERNEL_FEATURE_UNVERIFIED"
-                    report["reason"]="The CIL declares netlink_xperm/nlmsg policy features, but active nlmsg allowx references were not proven; target-kernel compatibility remains unverified."
+                    report["reason"]="An xperm rule could not be classified as ioctl or nlmsg; target-kernel compatibility remains unverified."
                 elif assumed:
                     report["status"]="PASS_ASSUMED_POLICY_VERSION"
                     report["reason"]="CIL compiled at explicit target-kernel fallback version; exact FCM version is absent."
@@ -294,6 +303,7 @@ def main():
                       "kernel_version_assumed":assumed,"target_kernel_policy_max":args.target_kernel_policy_max,
                       "target_kernel_nlmsg_xperm":args.target_kernel_nlmsg_xperm,
                       "target_kernel_feature_compatible":report["target_kernel_feature_compatible"],
+                      "unclassified_xperm_rule_count":report["cil_features"].get("unclassified_xperm_rule_count",0),
                       "unsupported_policy_features":report["unsupported_policy_features"],
                       "vendor_plat_version":vendor_version,"policy_files":len(files),
                       "returncode":report["returncode"],"output_policy_size":report.get("output_policy_size",0),
