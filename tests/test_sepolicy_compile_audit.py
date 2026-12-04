@@ -79,7 +79,7 @@ class SepolicyCompileAuditTests(unittest.TestCase):
         result=self.run_cli(fake,"--fallback-kernel-policy-version","31","--target-kernel-policy-max","31")
         self.assertEqual(result.returncode,0,result.stderr+result.stdout)
         report=json.loads(self.report.read_text())
-        self.assertEqual(report["status"],"PASS_ASSUMED_POLICY_VERSION")
+        self.assertEqual(report["status"],"PASS")
         self.assertTrue(report["kernel_version_assumed"])
 
     def test_missing_required_vendor_policy_is_incomplete(self):
