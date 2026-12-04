@@ -458,8 +458,43 @@ jobs:
             echo '{"stages":[{"stage":"all","status":"skipped","reason":"image passthrough or mount unavailable"}]}' > dist-compat-report.json
           fi
 
-      - name: Apply exact, hash-gated A31 wvkprov property-context repair
+      - name: Gate vendor-dependent repairs on exact device variant
+        id: vendor_pair
         if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          sudo python3 ../kit/tools/a31_pair_assessment.py \
+            --system-root sysroot --vendor-root vendor-root \
+            --target-model SM-A315F --kernel 4.14.186 \
+            --report vendor-pair-preflight.json
+          sudo chown "$USER":"$USER" vendor-pair-preflight.json
+          python3 - <<'PY'
+          import json, os, pathlib
+          report=json.loads(pathlib.Path("vendor-pair-preflight.json").read_text())
+          target="A315F"
+          detected=report.get("vendor",{}).get("variant_detected")
+          matched=(detected == target)
+          status="MATCH" if matched else "BLOCKED_VARIANT_MISMATCH"
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+              out.write(f"match={'true' if matched else 'false'}\n")
+          p=pathlib.Path("intake-status.json")
+          intake=json.loads(p.read_text()) if p.exists() else {}
+          intake["vendor_pair_status"]=status
+          intake["vendor_variant_detected"]=detected
+          intake["vendor_fingerprint"]=report.get("vendor",{}).get("fingerprint")
+          intake["vendor_dependent_repairs_skipped"]=not matched
+          if not matched:
+              intake["compatibility_status"]="BLOCKED_VENDOR_VARIANT_MISMATCH"
+              intake["porting_status"]="system_only_candidate_vendor_variant_mismatch"
+          p.write_text(json.dumps(intake,indent=2)+"\n")
+          print("Target variant:",target,"donor variant:",detected,"status:",status)
+          if not matched:
+              print("::warning::Vendor-dependent repair and split-policy compile are blocked until an exact SM-A315F vendor is supplied.")
+          PY
+
+      - name: Apply exact, hash-gated A31 wvkprov property-context repair
+        if: steps.normalize.outputs.processable == 'true' && steps.vendor_pair.outputs.match == 'true'
         run: |
           set -euo pipefail
           cd work
@@ -478,6 +513,8 @@ jobs:
 
       - name: Run read-only boot-critical system and vendor audits
         if: steps.normalize.outputs.processable == 'true'
+        env:
+          VENDOR_PAIR_MATCH: ${{ steps.vendor_pair.outputs.match }}
         run: |
           set -euo pipefail
           cd work
@@ -498,14 +535,18 @@ jobs:
           set -e
           python3 - <<'PY'
           import json
+          import os
           report=json.load(open("property-context-audit.json"))
           key="init.svc.vendor.wvkprov_server_hal"
-          if key in report["duplicate_prefix_keys"] or key in report["conflicting_prefix_contexts"]:
-              raise SystemExit("targeted wvkprov property-context collision remains after repair")
-          repair=json.load(open("property-context-repair.json"))
-          if repair["status"] not in ("PATCHED","NO_CONFLICT"):
-              raise SystemExit("property-context repair did not reach a validated state: "+repair["status"])
-          print("wvkprov property-context postcondition: PASS; repair status:",repair["status"])
+          if os.environ.get("VENDOR_PAIR_MATCH") == "true":
+              if key in report["duplicate_prefix_keys"] or key in report["conflicting_prefix_contexts"]:
+                  raise SystemExit("targeted wvkprov property-context collision remains after repair")
+              repair=json.load(open("property-context-repair.json"))
+              if repair["status"] not in ("PATCHED","NO_CONFLICT"):
+                  raise SystemExit("property-context repair did not reach a validated state: "+repair["status"])
+              print("wvkprov property-context postcondition: PASS; repair status:",repair["status"])
+          else:
+              print("wvkprov repair deliberately skipped: donor variant does not match SM-A315F")
           PY
           sudo chown "$USER":"$USER" property-context-audit.json system-tree-audit.json system-tree-audit.txt \
             vendor-tree-audit.json vendor-tree-audit.txt a31-pair-assessment.json \
@@ -576,7 +617,7 @@ jobs:
           /usr/local/bin/secilc-a31-3.11 --version
 
       - name: Compile split SELinux policy against A31 kernel ceiling
-        if: steps.normalize.outputs.processable == 'true'
+        if: steps.normalize.outputs.processable == 'true' && steps.vendor_pair.outputs.match == 'true'
         run: |
           set -euo pipefail
           cd work
@@ -678,7 +719,12 @@ jobs:
           data=json.loads(p.read_text())
           status=data.get("partition_capacity_status")
           data["post_build_verification"]="PASS"
-          data["porting_status"]="image_built_and_metadata_verified_capacity_pass" if status=="PASS" else "image_built_and_metadata_verified_capacity_not_assessed"
+          if data.get("vendor_pair_status") != "MATCH":
+              data["compatibility_status"]="BLOCKED_VENDOR_VARIANT_MISMATCH"
+              data["porting_status"]="system_only_candidate_vendor_variant_mismatch"
+          else:
+              data["compatibility_status"]="NOT_BOOT_TESTED"
+              data["porting_status"]="image_built_and_metadata_verified_capacity_pass" if status=="PASS" else "image_built_and_metadata_verified_capacity_not_assessed"
           p.write_text(json.dumps(data,indent=2)+"\n")
           PY
           {
@@ -744,6 +790,7 @@ jobs:
             work/property-context-transaction.json
             work/property-context-backups/**
             work/vendor-target-source.sha256
+            work/vendor-pair-preflight.json
             work/vendor-tree-audit.json
             work/vendor-tree-audit.txt
             work/a31-pair-assessment.json
