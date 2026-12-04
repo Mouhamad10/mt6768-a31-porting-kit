@@ -64,6 +64,13 @@ def audit(root):
         k: v for k, v in duplicate_exact.items()
         if len({x["context"] for x in v}) > 1
     }
+    # Duplicate prefix rules are a distinct failure class. In particular,
+    # init.svc.* prefix collisions can prevent property-area initialization.
+    duplicate_prefix = {k: v for k, v in prefixes.items() if len(v) > 1}
+    conflicting_prefix = {
+        k: v for k, v in duplicate_prefix.items()
+        if len({x["context"] for x in v}) > 1
+    }
 
     overlaps = []
     for prefix, prefix_rows in prefixes.items():
@@ -82,6 +89,8 @@ def audit(root):
         "parse_errors": [r for r in rules if "parse_error" in r] + errors,
         "duplicate_exact_keys": duplicate_exact,
         "conflicting_exact_contexts": conflicting_exact,
+        "duplicate_prefix_keys": duplicate_prefix,
+        "conflicting_prefix_contexts": conflicting_prefix,
         "explicit_prefix_exact_overlap_candidates": overlaps,
         "rules": rules,
         "safety": {
@@ -104,6 +113,8 @@ def main():
     print("Property-context audit:", args.output,
           "| rules:", report["rule_count"],
           "| conflicting exact keys:", len(report["conflicting_exact_contexts"]),
+          "| duplicate prefix keys:", len(report["duplicate_prefix_keys"]),
+          "| conflicting prefix contexts:", len(report["conflicting_prefix_contexts"]),
           "| prefix/exact overlap candidates:",
           len(report["explicit_prefix_exact_overlap_candidates"]),
           "| parse errors:", len(report["parse_errors"]))
