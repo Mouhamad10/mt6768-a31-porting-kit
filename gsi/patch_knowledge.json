@@ -55,6 +55,13 @@
         "vendor_dlkm and odm_dlkm build fingerprints identify SM-A315G"
       ],
       "impact": "Treat the Lumi vendor image as a cross-variant donor until exact A315F vendor firmware, HALs and modem compatibility are proven; keep vendor edits audit-only by default."
+    },
+    {
+      "id": "oneui95_exact_kernel_sepolicy_fcm_missing",
+      "values": [
+        "Latest audited One UI 9.5 Android 17 system tree did not expose an exact kernel_sepolicy_version FCM; audit compiled at explicit fallback policy version 31."
+      ],
+      "impact": "The host compile result is PASS_ASSUMED_POLICY_VERSION, not exact FCM validation. Keep this distinction visible until the matching FCM or exact donor policy metadata is recovered."
     }
   ],
   "patches": [
@@ -1926,6 +1933,13 @@
       "symptom": "A stale mandatory product fstab entry changed to nofail still regressed boot, failing earlier in first-stage init",
       "source": "bring-up/crash-database.md section 5; PR #3",
       "result": "The tested vendor-lumi fix changed the stale fstab line to deletion after verifying product was absent from the flashed partition layout. This is specific to that layout and is not a generic A31 instruction."
+    },
+    {
+      "id": "oneui17_a31_netlink_xperm_kernel_mismatch",
+      "symptom": "One UI 9.5 Android 17 split SELinux CIL requests the netlink_xperm policy capability; the exact SM-A315F A315FXXS5DXB1 kernel source (4.14.186) does not implement netlink_xperm.",
+      "source": "GitHub Actions forensic audit run 47330792338; system/etc/selinux/plat_sepolicy.cil line 10; SN-Abdullah-Al-Noman/SM-A315F A315FXXS5DXB1 security/selinux/ss/services.c.",
+      "result": "TARGET_KERNEL_FEATURE_INCOMPATIBLE. Host secilc 3.11-1 successfully compiled at explicit fallback policy version 31 (2,068,981-byte output), but the target kernel feature check correctly failed. Vendor pairing also reports an A315G fingerprint for the SM-A315F target.",
+      "automation": "audit-only. Do not delete policycap netlink_xperm or nlmsg xperm rules automatically. Resolution requires a reviewed kernel feature backport or a policy rewrite preserving intended netlink access controls, followed by target-kernel validation."
     }
   ]
 }
