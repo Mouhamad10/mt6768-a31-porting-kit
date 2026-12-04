@@ -788,10 +788,29 @@ must complete before this gate can be called validated.
 1. **A315G vendor vs A315F target:** obtain and fingerprint a true A315F vendor/ODM/modem set, or
    establish component-by-component equivalence. Do not port A315G binary offsets based only on
    model labels or old ColorOS notes.
-2. **Android 17 / kernel 4.14 compatibility:** the pair report identifies kernel-sensitive libc
-   files and `epoll_pwait2` symbol evidence. This requires exact binary and syscall-path analysis.
-   This project stage intentionally does not modify the kernel; no system-side binary patch is
-   authorized by symbol-name presence alone.
+2. **Android 17 / kernel 4.14 compatibility — epoll_pwait2:** Linux added the
+   `epoll_pwait2` syscall in 5.11 (AArch64 syscall 441); the A31 4.14.186 kernel predates it.
+   The current AOSP Bionic wrapper forwards to `__epoll_pwait2`; its own test explicitly treats
+   `ENOSYS` as “no epoll_pwait2 in this kernel”. That proves the wrapper does not itself guarantee
+   a fallback, but it does not prove which framework callers require one.
+
+   Exact One UI 9.5 donor artifacts flagged by the pair report:
+   - `system/lib64/bootstrap/libc.so`: SHA-256
+     `5f09fb8ba3cb6ef63d169b93b940c553e0fcf6e8279527198503aeeeee6b1eae`, build ID
+     `59ce89f6adcb9f2a4cafa755bf20e423`.
+   - `system/lib64/bootstrap/hwasan/libc.so`: SHA-256
+     `92cd02d406df6e4376327b360ab894d4cf7d21486261ac21e4fb7013fe9e2fcf`, build ID
+     `72428a3ec71c34e827ec9e828249ad8f`.
+   - `system/lib/bootstrap/libc.so`: SHA-256
+     `c2f3e3651d494e8d9ec2172fe0770fa89097a824bb22159e3e2489761a3a1ffe`, build ID
+     `68029e934fc39ca8db6fe99aab22260e`.
+
+   The report only confirms the symbol text; it does not yet contain the function disassembly,
+   call-site evidence, or runtime ENOSYS behavior. A historical ColorOS17 patch offset
+   (`0x109400`) belongs to a different binary and must **not** be copied to these builds. Next
+   safe step is symbol-boundary disassembly and call-site analysis for these exact hashes, then
+   a build-ID/hash-guarded fallback patch with timeout/signal-mask tests if the function body and
+   ABI support it. This project stage intentionally does not modify the kernel.
 3. **Compressed APEX:** inspect payload manifests, versions, signatures, embedded ELF dependencies
    and apexd activation requirements before replacing or unpacking any APEX.
 4. **VINTF/C2:** inspect the exact C2 service RC, manifest fragments, codec clients and device
@@ -825,3 +844,8 @@ the new split-policy compile gate can be counted as CI-verified.
 SELinux references used for this gate: [SELinuxProject 3.11 release](https://github.com/SELinuxProject/selinux/releases/tag/3.11),
 [CIL permissionx syntax](https://github.com/SELinuxProject/selinux/blob/main/secilc/docs/cil_class_and_permission_statements.md),
 and [AOSP netlink xperm compatibility change](https://android.googlesource.com/platform/system/sepolicy/+/dd25127cc939a280a70091701691141a9aab584d).
+
+
+Additional epoll references: [Linux man-pages — epoll_pwait2 introduced in Linux 5.11](https://man7.org/linux/man-pages/man2/epoll_wait.2.html),
+[AOSP Bionic sys_epoll.cpp](https://android.googlesource.com/platform/bionic/+/master/libc/bionic/sys_epoll.cpp),
+and [AOSP epoll_pwait2 ENOSYS test](https://android.googlesource.com/platform/bionic/+/master/tests/sys_epoll_test.cpp).
