@@ -68,8 +68,15 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
     system = pair.get("system") if isinstance(pair.get("system"), dict) else {}
     vendor = pair.get("vendor") if isinstance(pair.get("vendor"), dict) else {}
     variant_mismatch = pair.get("variant_mismatch") is True
+    pair_assessment_complete = (
+        all(isinstance(pair.get(key), dict) and bool(pair.get(key))
+            for key in ("target", "system", "vendor"))
+        and isinstance(pair.get("variant_mismatch"), bool)
+    )
 
     blockers: list[str] = []
+    if not pair_assessment_complete:
+        blockers.append("A31 pair assessment is missing or incomplete; target/system/vendor identity cannot be verified.")
     warnings: list[str] = []
     if sepolicy.get("target_kernel_feature_compatible") is False:
         blockers.append("The scanned CIL contains active nlmsg extended-permission rules, but the target kernel lacks netlink_xperm support.")
@@ -93,8 +100,8 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
 
     # A variant mismatch is a compatibility blocker, but not an audit-execution
     # failure: this workflow is intended to detect and report such findings.
-    execution_failed = not host_compile_passed or not vintf_complete
-    compatibility_gate_passed = policy_valid and not variant_mismatch
+    execution_failed = not host_compile_passed or not vintf_complete or not pair_assessment_complete
+    compatibility_gate_passed = policy_valid and pair_assessment_complete and not variant_mismatch
     if execution_failed:
         overall = "AUDIT_FAILED"
     elif not compatibility_gate_passed:
@@ -110,6 +117,7 @@ def assess(sepolicy: dict[str, Any], pair: dict[str, Any], vintf: dict[str, Any]
         "ci_gate_passed": not execution_failed and compatibility_gate_passed,
         "audit_execution_passed": not execution_failed,
         "compatibility_gate_passed": compatibility_gate_passed,
+        "pair_assessment_complete": pair_assessment_complete,
         "selinux": {
             "result": policy_result,
             "host_compile_passed": host_compile_passed,
@@ -158,7 +166,8 @@ def markdown_report(report: dict[str, Any]) -> str:
         "## A31 forensic audit result", "",
         f"**Overall:** `{report['status']}`",
         f"**Audit execution:** `{'PASS' if report['audit_execution_passed'] else 'FAIL'}`",
-        f"**Compatibility gate:** `{'PASS' if report['compatibility_gate_passed'] else 'FAIL'}`", "",
+        f"**Compatibility gate:** `{'PASS' if report['compatibility_gate_passed'] else 'FAIL'}`",
+        f"**A31 pair assessment:** `{'COMPLETE' if report['pair_assessment_complete'] else 'INCOMPLETE'}`", "",
         "### Split SELinux policy",
         f"- Result: `{policy['result']}` (source status: `{policy['source_status']}`)",
         f"- Host secilc compile: `{'PASS' if policy['host_compile_passed'] else 'FAIL'}`",
