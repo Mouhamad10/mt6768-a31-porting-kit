@@ -60,7 +60,8 @@ jobs:
             https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-erofs-v1/vendor_a31_mlxmm_erofs.img \
             -o work/vendor/vendor-a315f.erofs.img
           echo "b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d  work/vendor/vendor-a315f.erofs.img" | sha256sum -c -
-          fsck.erofs --extract=work/vendor-a315f-root work/vendor/vendor-a315f.erofs.img
+          mkdir -p work/vendor/vendor-a315f-root
+          fsck.erofs --extract=work/vendor/vendor-a315f-root work/vendor/vendor-a315f.erofs.img
           test -d work/vendor/vendor-a315f-root
           sha256sum work/vendor/vendor-a315f.erofs.img > work/vendor/vendor-a315f-source.sha256
 
