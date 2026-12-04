@@ -12,7 +12,7 @@ import zlib
 DEX_MAGIC = re.compile(rb"^dex\\n(0[0-9]{2})\\0$")
 MAX_DEX = 10000
 MAX_ARCHIVE_MEMBERS = 20000
-MAX_TEXT_BYTES = 4 * 1024 * 1024
+MAX_TEXT_BYTES = 4 * 1024 * 1024\nMAX_DEX_BYTES = 256 * 1024 * 1024
 
 
 def rel(path, root):
@@ -139,7 +139,7 @@ def main():
     report["bootclasspath_references"] = sorted(boot_refs)
     invalid = [x for x in report["dex_files"] if x["status"] == "invalid"]
     report["limits"] = {"max_dex_entries": MAX_DEX, "max_archive_members": MAX_ARCHIVE_MEMBERS,
-                        "max_text_file_bytes": MAX_TEXT_BYTES, "dex_limit_reached": dex_count >= MAX_DEX}
+                        "max_text_file_bytes": MAX_TEXT_BYTES, "max_dex_bytes": MAX_DEX_BYTES, "dex_limit_reached": dex_count >= MAX_DEX}
     report["summary"] = {"framework_jar_count": len(report["framework_jars"]),
                          "dex_entry_count": dex_count, "invalid_dex_count": len(invalid),
                          "art_runtime_artifact_count": len(report["art_runtime_artifacts"]),
