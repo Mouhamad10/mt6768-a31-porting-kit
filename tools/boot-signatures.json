@@ -27,7 +27,7 @@
     {
       "id": "selinux-policy-v29-ioctl-xperm",
       "name": "SELinux policy v29 cannot encode ioctl extended permissions",
-      "regex": "policy version\\\\s+29\\\\s+does not support ioctl extendedpermissions",
+      "regex": "policy version 29 does not support ioctl extendedpermissions",
       "severity": "fatal",
       "meaning": "secilc/libsepol failed while writing the binary policy because ioctl extended-permission rules were present but the requested output policy version was 29. This is a policy compilation/load failure, not an enforcing denial; permissive mode does not repair it.",
       "fix": "",
@@ -36,7 +36,7 @@
     {
       "id": "property-context-duplicate-wvkprov-prefix",
       "name": "Duplicate init.svc property-context prefix for wvkprov_server_hal",
-      "regex": "Duplicate prefix match detected for\\\\s*['\\\"]?init\\\\.svc\\\\.vendor\\\\.wvkprov_server_hal",
+      "regex": "Duplicate prefix match detected for .?init[.]svc[.]vendor[.]wvkprov_server_hal",
       "severity": "fatal",
       "meaning": "Android init could not serialize property contexts because the same init.svc.vendor.wvkprov_server_hal prefix was defined more than once. Property-area initialization then failed and PID 1 exited; a later kernel panic is consequential, not the originating fault.",
       "fix": "",
