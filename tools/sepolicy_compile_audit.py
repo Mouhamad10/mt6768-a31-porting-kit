@@ -90,10 +90,10 @@ def scan_cil_features(files):
     found = {"nlmsg_xperm": False, "ioctl_xperm": False, "netlink_xperm_policycap": False}
     evidence = []
     permission_pattern = re.compile(
-        r"\(\s*permissionx\s+([^\s()]+)\s+\(\s*(nlmsg|ioctl)\b",
+        r"[(]\s*permissionx\s+([^\s()]+)\s+[(]\s*(nlmsg|ioctl)\b",
         re.S,
     )
-    policycap_pattern = re.compile(r"\(\s*policycap\s+netlink_xperm\b")
+    policycap_pattern = re.compile(r"[(]\s*policycap\s+netlink_xperm\b")
     for path in files:
         try:
             source = path.read_text(errors="replace")
