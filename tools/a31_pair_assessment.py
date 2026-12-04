@@ -152,13 +152,18 @@ def main():
         except OSError: pass
 
     wvkprov_evidence=[]
+    wvkprov_files=[]
+    text_suffixes={".cil",".rc",".xml",".prop",".txt"}
     for root,label in ((s,"system"),(v,"vendor")):
         for p in root.rglob("*"):
             if p.is_symlink() or not p.is_file(): continue
             rel=p.relative_to(root).as_posix()
-            interesting=("property_context" in p.name.lower() or p.suffix==".cil" or
-                         p.suffix==".rc" or "wvkprov" in p.name.lower())
-            if not interesting: continue
+            if "wvkprov" in p.name.lower():
+                row={"tree":label,"file":rel,"size":p.stat().st_size,"sha256":digest(p)}
+                if p.suffix==".so": row.update(elf_metadata(p))
+                wvkprov_files.append(row)
+            if "property_context" not in p.name.lower() and p.suffix not in text_suffixes:
+                continue
             try:
                 for no,line in enumerate(p.read_text(errors="replace").splitlines(),1):
                     if "wvkprov" in line.lower():
@@ -214,6 +219,7 @@ def main():
       "unknown_vendor_platform_gids":platform_groups,
       "netd_reboot_on_failure":netd_reboot,
       "wvkprov_evidence":wvkprov_evidence,
+      "wvkprov_files":wvkprov_files,
       "review_candidates":review,
       "automatic_mutations":[],
       "boot_compatibility":"NOT_ASSESSED",
