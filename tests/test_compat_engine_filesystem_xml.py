@@ -37,6 +37,25 @@ class CompatEngineFilesystemXmlTests(unittest.TestCase):
         self.assertEqual(2, len(details["external_mount_symlinks"]))
         self.assertEqual("needs-review", engine.report["stages"][-1]["status"])
 
+    def test_partition_scoped_product_identity_is_not_flagged_as_missing(self):
+        build = self.root / "system/build.prop"
+        build.parent.mkdir(parents=True)
+        build.write_text(
+            "ro.build.version.sdk=37\\n"
+            "ro.build.version.release=17\\n"
+            "ro.build.version.security_patch=2026-11-05\\n"
+            "ro.product.system.device=m3qxxx\\n"
+            "ro.product.system.model=SM-S948B\\n"
+            "ro.system.build.fingerprint=samsung/m3qxxx/qssi_64:17/BUILD:user/release-keys\\n"
+        )
+        engine.stage6()
+        stage = engine.report["stages"][-1]
+        self.assertEqual("audit", stage["status"])
+        self.assertEqual([], stage["details"]["missing_global_properties"])
+        self.assertIn("ro.product.device", stage["details"]["namespaced_only_properties"])
+        self.assertIn("ro.build.fingerprint", stage["details"]["namespaced_only_properties"])
+        self.assertIn("ro.vndk.version", stage["details"]["vendor_scope_expected_not_present_in_system_image"])
+
     def test_vendor_multi_root_xml_and_empty_placeholder_are_not_standard_xml_errors(self):
         (self.root / "system/etc").mkdir(parents=True)
         (self.root / "system/etc/valid.xml").write_text("<root><item/></root>")
