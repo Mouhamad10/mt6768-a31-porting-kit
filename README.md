@@ -1102,3 +1102,19 @@ No System files were changed for this correction. The Vendor-only source/namespa
 The user confirmed that Product is removed from the A31 target layout and asked that Vendor be the only partition modified. A dedicated workflow now rebuilds the authentic SM-A315F FUS Vendor ext4 image after deleting the exact `product /product` entry from `/etc/fstab.mt6768`. The patch script changes no other fstab line, AVB flag, mount option, encryption setting, System image, LP metadata or kernel. The output must pass ext4 verification and prove that the Vendor mount remains while no Product mount remains. This is a Vendor-image filesystem patch, not a boot test.
 
 The audit gate now treats System image capacity as informational only, per operator direction. It still reports the stock FUS capacity evidence and keeps `flash_ready=false`; capacity no longer blocks the Vendor compatibility CI gate. The actual device logical System size is not being certified in this workflow.
+
+
+### Patched A315F Vendor artifact — run 47416037896
+
+The Vendor-only fstab patch completed successfully against the SHA-256-verified Samsung SM-A315F FUS Vendor source (`A315FXXS5DXB1`).
+
+- Output: `vendor-patched.img`, 770,576,384 bytes.
+- SHA-256: `21bba224a0bed96365a0f073246084c3c1809b44c830d14651ea64f7a99034e2`.
+- Removed exactly one entry: `product /product ... logical,first_stage_mount` from `/etc/fstab.mt6768`.
+- Verified the `vendor /vendor ... logical,first_stage_mount` entry remains and no `/product` mount remains in the patched fstab.
+- ext4 consistency check completed successfully.
+- Preserved the Vendor's `plat_sepolicy_vers=31.0`, `ro.vndk.version=31`, fingerprint and all non-fstab payload files.
+- This artifact does not add Mosey or Wonder files and is not a device boot test.
+
+Download the artifact from [Vendor patch workflow run 47416037896](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47416037896). The exact-pair audit workflow is being redirected to consume this patched Vendor artifact while retaining the original FUS provenance and LP metadata as reference.
+
