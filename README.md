@@ -790,3 +790,15 @@ its result can be called validated.
 Do not convert a `needs-review` item into a patch without a specific source path, exact
 precondition/hash, compatible target/vendor evidence, a reversible transaction, and a
 postcondition test. A build artifact is not a bootable-ROM certification.
+
+
+### Workflow intake correction (2026-12-04)
+
+The first rerun after adding the SELinux compile gate stopped before GSI extraction: the
+cross-repository Lumi release-asset request used this repository's `GITHUB_TOKEN` against the
+separate `oneos-a31` repository and received HTTP 403. The workflow now downloads the validated
+public release `browser_download_url` without that cross-repository token, while retaining the
+release metadata checks for exact asset name, declared size and pinned SHA-256 before extraction.
+This changes only the transport/authentication path; it does not relax source integrity checks.
+The corrected workflow is run #46; its completion is required before this intake correction and
+the new split-policy compile gate can be counted as CI-verified.
