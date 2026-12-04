@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Verify a rebuilt system image against an explicitly verified target LP size.
+"""Verify a rebuilt System image against the exact stock LP metadata report.
 
-This tool never infers partition capacity from the image being checked. It only
-uses the target profile's independently sourced system_partition_limit_bytes.
+The image size is never used to infer partition capacity. When supplied, the
+Samsung FUS lpdump report is authoritative; the target profile is a fallback
+for isolated unit tests and offline checks.
 """
 from __future__ import annotations
 
@@ -25,12 +26,69 @@ def positive_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
-def assess(image: Path, profile_data: dict[str, Any], model: str = "SM-A315F") -> dict[str, Any]:
+def lp_metadata_values(lp_report: dict[str, Any]) -> dict[str, Any]:
+    if lp_report.get("status") != "PASS":
+        raise ValueError("LP metadata report status must be PASS")
+    available = lp_report.get("available_partitions")
+    if not isinstance(available, list):
+        raise ValueError("LP metadata report has no available_partitions list")
+    system = next((item for item in available if isinstance(item, dict) and item.get("name") == "system"), None)
+    if not isinstance(system, dict) or not positive_int(system.get("size_bytes")):
+        raise ValueError("LP metadata report has no valid system partition size")
+    group_name = system.get("group_name")
+    capacity = lp_report.get("capacity_analysis")
+    groups = capacity.get("groups") if isinstance(capacity, dict) else None
+    if not isinstance(groups, list):
+        raise ValueError("LP metadata report has no capacity_analysis.groups list")
+    group = next((item for item in groups if isinstance(item, dict) and item.get("name") == group_name), None)
+    if not isinstance(group, dict) or not positive_int(group.get("maximum_size_bytes")):
+        raise ValueError("LP metadata report has no bounded maximum for the System partition group")
+    allocated = group.get("allocated_partition_bytes")
+    if not positive_int(allocated):
+        raise ValueError("LP metadata report has no valid group allocation")
+    backing = lp_report.get("backing_block_device")
+    if not isinstance(backing, dict):
+        raise ValueError("LP metadata report has no backing block device metadata")
+    alignment = backing.get("alignment_bytes")
+    try:
+        alignment = int(alignment)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("LP metadata report has no valid alignment") from exc
+    if not positive_int(alignment):
+        raise ValueError("LP metadata alignment must be positive")
+    return {
+        "verified": True,
+        "system_partition_limit_bytes": system["size_bytes"],
+        "system_partition_group": group_name,
+        "system_partition_group_maximum_size_bytes": group["maximum_size_bytes"],
+        "super_group_allocated_partition_bytes": allocated,
+        "system_partition_group_headroom_bytes": max(0, group["maximum_size_bytes"] - allocated),
+        "super_partition_alignment_bytes": alignment,
+        "super_partition_size_bytes": backing.get("size_bytes"),
+        "super_allocated_partition_bytes": capacity.get("total_allocated_partition_bytes"),
+        "super_unallocated_bytes": capacity.get("unallocated_backing_bytes_upper_bound"),
+        "lp_metadata_slot": lp_report.get("metadata_slot"),
+        "lp_super_image_sha256": (lp_report.get("input") or {}).get("sha256"),
+        "stock_lp_resize_permission_established": capacity.get("resize_permission_established") is True,
+    }
+
+
+def assess(
+    image: Path,
+    profile_data: dict[str, Any],
+    model: str = "SM-A315F",
+    lp_report: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     profiles = profile_data.get("profiles", {})
     profile = profiles.get(model, {}) if isinstance(profiles, dict) else {}
     image_size = image.stat().st_size
-    limit = profile.get("system_partition_limit_bytes")
-    verified = profile.get("capacity_verified") is True and positive_int(limit)
+    lp_values = lp_metadata_values(lp_report) if lp_report is not None else {}
+    limit = lp_values.get("system_partition_limit_bytes", profile.get("system_partition_limit_bytes"))
+    verified = (
+        lp_values.get("verified") is True
+        if lp_report is not None
+        else profile.get("capacity_verified") is True and positive_int(limit)
+    )
 
     if not verified:
         status = "CAPACITY_UNVERIFIED"
@@ -43,12 +101,13 @@ def assess(image: Path, profile_data: dict[str, Any], model: str = "SM-A315F") -
         headroom = max(0, limit - image_size)
         status = "PASS_FIT" if fits else "BLOCKED_OVERSIZE"
 
-    group_max = profile.get("system_partition_group_maximum_size_bytes")
-    group_allocated = profile.get("super_group_allocated_partition_bytes")
-    alignment = profile.get("super_partition_alignment_bytes")
+    group_max = lp_values.get("system_partition_group_maximum_size_bytes", profile.get("system_partition_group_maximum_size_bytes"))
+    group_allocated = lp_values.get("super_group_allocated_partition_bytes", profile.get("super_group_allocated_partition_bytes"))
+    alignment = lp_values.get("super_partition_alignment_bytes", profile.get("super_partition_alignment_bytes"))
+    group_name = lp_values.get("system_partition_group", profile.get("system_partition_group"))
     group_data_verified = (
         positive_int(group_max) and positive_int(group_allocated)
-        and positive_int(alignment) and profile.get("system_partition_group") is not None
+        and positive_int(alignment) and group_name is not None
     )
     resize_target = None
     resize_growth = None
@@ -82,13 +141,16 @@ def assess(image: Path, profile_data: dict[str, Any], model: str = "SM-A315F") -
         "fits_current_system_partition": fits,
         "oversize_bytes": oversize,
         "headroom_bytes": headroom,
-        "capacity_source": profile.get("capacity_source"),
+        "capacity_source": "Samsung FUS lpdump report" if lp_report is not None else profile.get("capacity_source"),
         "firmware_build": profile.get("vendor_base"),
-        "super_partition_size_bytes": profile.get("super_partition_size_bytes"),
-        "super_allocated_partition_bytes": profile.get("super_allocated_partition_bytes"),
-        "super_unallocated_bytes": profile.get("super_unallocated_bytes"),
+        "super_partition_size_bytes": lp_values.get("super_partition_size_bytes", profile.get("super_partition_size_bytes")),
+        "super_allocated_partition_bytes": lp_values.get("super_allocated_partition_bytes", profile.get("super_allocated_partition_bytes")),
+        "super_unallocated_bytes": lp_values.get("super_unallocated_bytes", profile.get("super_unallocated_bytes")),
+        "lp_metadata_slot": lp_values.get("lp_metadata_slot"),
+        "lp_super_image_sha256": lp_values.get("lp_super_image_sha256"),
+        "stock_lp_resize_permission_established": lp_values.get("stock_lp_resize_permission_established", False),
         "system_partition_resize_status": profile.get("system_partition_resize_status", "not_verified"),
-        "system_partition_group": profile.get("system_partition_group"),
+        "system_partition_group": group_name,
         "system_partition_group_maximum_size_bytes": group_max if positive_int(group_max) else None,
         "super_group_allocated_partition_bytes": group_allocated if positive_int(group_allocated) else None,
         "system_partition_group_headroom_bytes": group_headroom,
@@ -111,18 +173,24 @@ def main() -> int:
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--target-profile", type=Path, required=True)
     parser.add_argument("--model", default="SM-A315F")
+    parser.add_argument("--lp-report", type=Path, help="Exact Samsung FUS super-extraction-report.json")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
-    if args.image.is_symlink() or args.target_profile.is_symlink():
-        parser.error("image and target profile must not be symlinks")
+    if args.image.is_symlink() or args.target_profile.is_symlink() or (args.lp_report and args.lp_report.is_symlink()):
+        parser.error("image, target profile and LP report must not be symlinks")
     if not args.image.is_file():
         parser.error("system image must be a regular file")
     try:
         profile_data = json.loads(args.target_profile.read_text(encoding="utf-8"))
         if not isinstance(profile_data, dict):
             raise ValueError("target profile root must be an object")
-        report = assess(args.image, profile_data, args.model)
+        lp_report = None
+        if args.lp_report:
+            lp_report = json.loads(args.lp_report.read_text(encoding="utf-8"))
+            if not isinstance(lp_report, dict):
+                raise ValueError("LP report root must be an object")
+        report = assess(args.image, profile_data, args.model, lp_report)
     except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
         parser.error(str(exc))
     args.output.parent.mkdir(parents=True, exist_ok=True)
