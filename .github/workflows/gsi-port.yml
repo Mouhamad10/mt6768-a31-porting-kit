@@ -161,7 +161,7 @@ jobs:
       - name: Resolve latest verified Samsung FUS A315F vendor artifact
         id: stock_vendor
         env:
-          GITHUB_TOKEN: \${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           curl -fsSL \
@@ -194,8 +194,8 @@ jobs:
           name: a31-a315f-stock-vendor
           path: work/vendor-artifact
           repository: Mouhamad10/mt6768-a31-porting-kit
-          run-id: \${{ steps.stock_vendor.outputs.run_id }}
-          github-token: \${{ github.token }}
+          run-id: ${{ steps.stock_vendor.outputs.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Verify exact A315F firmware provenance and extract vendor filesystem
         run: |
