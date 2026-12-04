@@ -107,8 +107,30 @@ def main():
         report_path.write_text(json.dumps(report,indent=2)+"\n")
         print(json.dumps({"status":report["status"],"reason":report["reason"]},indent=2))
         return 2
-    version_probe=subprocess.run([binary,"--version"],capture_output=True,text=True)
-    report["host_secilc_version"]=(version_probe.stdout+version_probe.stderr).strip()[:1000]
+    # Debian's secilc commonly prints usage (and exits non-zero) for --version.
+    # Prefer the installed package version for the system binary; never record
+    # an option-usage dump as if it were a compiler version.
+    system_secilc=shutil.which("secilc")
+    if system_secilc and Path(binary).resolve()==Path(system_secilc).resolve():
+        package_probe=subprocess.run(
+            ["dpkg-query","-W","-f=${Version}","secilc"],
+            capture_output=True,text=True,
+        )
+        if package_probe.returncode==0 and package_probe.stdout.strip():
+            report["host_secilc_version"]=package_probe.stdout.strip()
+            report["host_secilc_version_source"]="dpkg-query:secilc"
+        else:
+            report["host_secilc_version"]="unavailable"
+            report["host_secilc_version_source"]="dpkg-query failed"
+    else:
+        version_probe=subprocess.run([binary,"--version"],capture_output=True,text=True)
+        version_text=(version_probe.stdout+version_probe.stderr).strip()
+        if version_probe.returncode==0 and version_text and not version_text.lstrip().startswith("Usage:"):
+            report["host_secilc_version"]=version_text[:1000]
+            report["host_secilc_version_source"]="--version"
+        else:
+            report["host_secilc_version"]="unavailable"
+            report["host_secilc_version_source"]="--version unsupported"
     try:
         kernel_version,vendor_version,fcm,files,assumed,scanned=build_inputs(
             system,vendor,args.fallback_kernel_policy_version)
