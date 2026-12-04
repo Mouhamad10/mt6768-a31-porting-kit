@@ -576,7 +576,7 @@ The main GSI workflow now emits `framework-dex-audit.json` alongside the 20-stag
 
 ### HAL / ELF / Android Linker audit (Stage 5)
 
-The GSI workflow now publishes `hal-elf-linker-audit.json`: ELF `DT_NEEDED` dependency edges, candidate providers, ABI evidence, linker namespace configuration, VINTF HAL declarations and init service executable references. The GSI-only pipeline intentionally does not invent a matching vendor tree; vendor-side dependencies are marked unassessed until the exact SM-A315F stock vendor/odm tree is supplied. See [docs/hal-elf-linker-audit.md](docs/hal-elf-linker-audit.md).
+The GSI workflow now publishes `hal-elf-linker-audit.json`: ELF `DT_NEEDED` dependency edges, candidate providers (including internal symlink aliases), ABI evidence, linker namespace configuration, VINTF HAL declarations and init service executable references. It downloads and SHA-256 verifies the published SM-A315F Lumi vendor reference, mounts it read-only with `ro,noload`, and performs cross-partition dependency analysis; if verification/mount fails, the report explicitly falls back to system-only/unassessed. This Lumi reference is not a claim about a different vendor build currently flashed on a device. See [docs/hal-elf-linker-audit.md](docs/hal-elf-linker-audit.md).
 
 
 ### Patch preflight / post-apply verification / rollback (Stage 6)
