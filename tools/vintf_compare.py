@@ -88,6 +88,9 @@ def inventory(root, parse_errors=None):
                         "instance_type": instance_type, "transport": transport,
                         "version": version, "versions": versions, "format": fmt,
                         "optional": optional, "matrix_type": matrix_type,
+                        "matrix_level": doc.attrib.get("level") if root_tag == "compatibility-matrix" else None,
+                        "manifest_target_level": doc.attrib.get("target-level") if root_tag == "manifest" else None,
+                        "manifest_type": doc.attrib.get("type") if root_tag == "manifest" else None,
                         "file": str(path.relative_to(root)), "root": root_tag,
                     })
                 for fqname in fqnames:
@@ -99,6 +102,9 @@ def inventory(root, parse_errors=None):
                             "instance_type": "exact", "transport": transport,
                             "version": fq_version or version, "versions": [fq_version or version] if (fq_version or version) else versions,
                             "format": fmt, "optional": optional, "matrix_type": matrix_type,
+                            "matrix_level": doc.attrib.get("level") if root_tag == "compatibility-matrix" else None,
+                            "manifest_target_level": doc.attrib.get("target-level") if root_tag == "manifest" else None,
+                            "manifest_type": doc.attrib.get("type") if root_tag == "manifest" else None,
                             "file": str(path.relative_to(root)), "root": root_tag,
                         })
                     else:
@@ -234,10 +240,19 @@ def _assess_matrix_requirements(requirements, provider_manifest):
 
 
 def matrix_compatibility(target_entries, donor_entries, parse_errors):
-    target_framework = [x for x in target_entries if x.get("root") == "compatibility-matrix" and x.get("matrix_type") == "framework"]
+    all_target_framework = [x for x in target_entries if x.get("root") == "compatibility-matrix" and x.get("matrix_type") == "framework"]
     donor_device = [x for x in donor_entries if x.get("root") == "compatibility-matrix" and x.get("matrix_type") == "device"]
     target_manifest = [x for x in target_entries if x.get("root") == "manifest"]
     donor_manifest = [x for x in donor_entries if x.get("root") == "manifest"]
+    target_levels = sorted({str(x.get("manifest_target_level")) for x in donor_manifest if x.get("manifest_target_level") not in (None, "")})
+    available_levels = sorted({str(x.get("matrix_level")) for x in all_target_framework if x.get("matrix_level") not in (None, "")})
+    target_level = target_levels[0] if len(target_levels) == 1 else None
+    if target_level is not None:
+        target_framework = [x for x in all_target_framework if x.get("matrix_level") in (None, "", target_level)]
+        if not target_framework and len(available_levels) == 1 and not any(x.get("matrix_level") for x in all_target_framework):
+            target_framework = all_target_framework
+    else:
+        target_framework = []
     framework = _assess_matrix_requirements(target_framework, donor_manifest)
     device = _assess_matrix_requirements(donor_device, target_manifest)
     all_unverified = framework["unverified"] + device["unverified"]
@@ -250,14 +265,19 @@ def matrix_compatibility(target_entries, donor_entries, parse_errors):
         status = "FAIL"
     elif all_unverified:
         status = "UNVERIFIED"
+    elif target_level is None:
+        status = "UNVERIFIED_TARGET_LEVEL_MISSING_OR_AMBIGUOUS"
     elif not target_framework:
-        status = "UNVERIFIED_NO_FRAMEWORK_MATRIX"
+        status = "UNVERIFIED_NO_MATRIX_FOR_TARGET_LEVEL"
     elif framework["missing_optional"] or device["missing_optional"] or not donor_device:
         status = "PASS_WITH_PARTIAL_COVERAGE"
     else:
         status = "PASS"
     return {
         "status": status,
+        "target_vendor_fcm_level": target_level,
+        "vendor_manifest_target_levels": target_levels,
+        "available_framework_matrix_levels": available_levels,
         "framework_matrix_files": sorted({x["file"] for x in target_framework}),
         "device_matrix_files": sorted({x["file"] for x in donor_device}),
         "framework_requirement_count": len(target_framework),
