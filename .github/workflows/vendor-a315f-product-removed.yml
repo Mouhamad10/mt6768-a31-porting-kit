@@ -53,7 +53,7 @@ jobs:
             echo "::error::A /product mount remains in Vendor fstab"
             exit 1
           fi
-          grep -nE '^[[:space:]]*vendor[[:space:]]+/vendor[[:space:]]' work/output/fstab.mt6768 | tee work/output/vendor-fstab-verified.txt
+          grep -nE '^[[:space:]]*[^[:space:]]+[[:space:]]+/vendor[[:space:]]' work/output/fstab.mt6768 | tee work/output/vendor-fstab-verified.txt
           sudo e2fsck -fn work/output/vendor-patched.img
           sha256sum work/output/vendor-patched.img | tee work/output/vendor-patched.sha256
           {
