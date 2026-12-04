@@ -143,7 +143,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             android-sdk-libsparse-utils xz-utils zstd p7zip-full unzip wget \
-            erofs-utils e2fsprogs zip file lz4 xxd binutils secilc
+            erofs-utils e2fsprogs zip file lz4 xxd binutils flex bison
           PAYLOAD_DUMPER_URL="https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz"
           PAYLOAD_DUMPER_SHA256="bbbb53a71955c69272afdef7bc7e83a1bb1770f453d0c21dcaf61a3ba0463c11"
           curl -fL --retry 4 --max-filesize 10485760 "$PAYLOAD_DUMPER_URL" -o /tmp/payload-dumper-go.tar.gz
@@ -535,6 +535,41 @@ jobs:
                 "init_services=",len(r["init_services"]),
                 "property_conflicts=",len(r["property_conflicts"]))
           PY
+
+      - name: Build pinned SELinux 3.10 CIL compiler (nlmsg-aware)
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          ROOT="$RUNNER_TEMP/a31-selinux-3.10"
+          mkdir -p "$ROOT/src"
+          curl -fL --retry 5 --retry-all-errors --retry-delay 3 \
+            https://github.com/SELinuxProject/selinux/releases/download/3.10/libsepol-3.10.tar.gz \
+            -o "$ROOT/libsepol-3.10.tar.gz"
+          echo "d555586797fa9f38344496d2a7ec1147b6caaf3fcc44c42d8d5173edd7a79a71  $ROOT/libsepol-3.10.tar.gz" | sha256sum -c -
+          curl -fL --retry 5 --retry-all-errors --retry-delay 3 \
+            https://github.com/SELinuxProject/selinux/releases/download/3.10/secilc-3.10.tar.gz \
+            -o "$ROOT/secilc-3.10.tar.gz"
+          echo "6658071d6f1044184d3973062a798187537ae1c3ddb4c31afd417df333316c10  $ROOT/secilc-3.10.tar.gz" | sha256sum -c -
+          tar -xzf "$ROOT/libsepol-3.10.tar.gz" -C "$ROOT/src"
+          tar -xzf "$ROOT/secilc-3.10.tar.gz" -C "$ROOT/src"
+          SEPOL_DIR="$(find "$ROOT/src" -type f -path '*/src/Makefile' -print -quit | sed 's#/src/Makefile$##')"
+          SECILC_DIR="$(find "$ROOT/src" -type f -path '*/secilc/Makefile' -print -quit | sed 's#/Makefile$##')"
+          test -n "$SEPOL_DIR" && test -f "$SEPOL_DIR/src/Makefile"
+          test -n "$SECILC_DIR" && test -f "$SECILC_DIR/Makefile"
+          make -C "$SEPOL_DIR/src" DISABLE_SHARED=y
+          make -C "$SECILC_DIR" secilc CPPFLAGS="-I$SEPOL_DIR/include" LDFLAGS="-L$SEPOL_DIR/src"
+          test -x "$SECILC_DIR/secilc"
+          sudo install -m 0755 "$SECILC_DIR/secilc" /usr/local/bin/secilc-a31-3.10.bin
+          sudo tee /usr/local/bin/secilc-a31-3.10 >/dev/null <<'SH'
+          #!/bin/sh
+          if [ "${1:-}" = "--version" ]; then
+            echo "secilc 3.10 (SELinuxProject release; pinned source archives)"
+            exit 0
+          fi
+          exec /usr/local/bin/secilc-a31-3.10.bin "$@"
+          SH
+          sudo chmod 0755 /usr/local/bin/secilc-a31-3.10
+          /usr/local/bin/secilc-a31-3.10 --version
 
       - name: Compile split SELinux policy against A31 kernel ceiling
         if: steps.normalize.outputs.processable == 'true'
