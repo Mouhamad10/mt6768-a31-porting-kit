@@ -12,7 +12,7 @@ import pathlib
 import re
 
 
-def parse_file(path, root):
+def parse_file(path, root, source="primary"):
     rows = []
     for number, raw in enumerate(path.read_text(errors="replace").splitlines(), 1):
         line = raw.strip()
@@ -22,7 +22,7 @@ def parse_file(path, root):
         line = re.split(r"\s+#", line, maxsplit=1)[0].strip()
         cols = line.split()
         if len(cols) < 2:
-            rows.append({"file": path.relative_to(root).as_posix(),
+            rows.append({"source": source, "file": path.relative_to(root).as_posix(),
                          "line": number, "raw": raw, "parse_error": "fewer than 2 fields"})
             continue
         # AOSP property_contexts grammar:
@@ -56,16 +56,31 @@ def parse_file(path, root):
     return rows
 
 
-def audit(root):
-    files = sorted(p for p in root.rglob("*") if p.is_file()
-                   and "property_context" in p.name.lower())
+def audit(root, compare_roots=None):
+    # Optional comparison trees let the same audit detect collisions between
+    # a GSI/system tree and a separately extracted target vendor/odm tree.
+    # Roots remain read-only and every rule records its source label.
+    roots = [("primary", pathlib.Path(root).resolve())]
+    for index, other in enumerate(compare_roots or [], 1):
+        other = pathlib.Path(other).resolve()
+        if not other.is_dir():
+            raise ValueError(f"comparison tree is not a directory: {other}")
+        if any(other == existing for _, existing in roots):
+            raise ValueError(f"comparison tree duplicates an existing root: {other}")
+        roots.append((f"compare_{index}", other))
+
+    files_by_source = {}
     rules = []
     errors = []
-    for path in files:
-        try:
-            rules.extend(parse_file(path, root))
-        except OSError as exc:
-            errors.append({"file": str(path), "error": str(exc)})
+    for source, source_root in roots:
+        files = sorted(p for p in source_root.rglob("*") if p.is_file()
+                       and "property_context" in p.name.lower())
+        files_by_source[source] = [p.relative_to(source_root).as_posix() for p in files]
+        for path in files:
+            try:
+                rules.extend(parse_file(path, source_root, source=source))
+            except OSError as exc:
+                errors.append({"source": source, "file": str(path), "error": str(exc)})
 
     exact = collections.defaultdict(list)
     prefixes = collections.defaultdict(list)
@@ -99,7 +114,8 @@ def audit(root):
 
     return {
         "schema": "a31-property-context-audit-v1",
-        "root": str(root), "files": [p.relative_to(root).as_posix() for p in files],
+        "root": str(roots[0][1]), "files": files_by_source["primary"], "source_files": files_by_source,
+        "compared_roots": [{"source": label, "root": str(path)} for label, path in roots],
         "rule_count": len([r for r in rules if "key" in r]),
         "parse_errors": [r for r in rules if "parse_error" in r] + errors,
         "duplicate_exact_keys": duplicate_exact,
@@ -119,11 +135,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("tree", help="Extracted system tree")
     parser.add_argument("--output", default="property-context-audit.json")
+    parser.add_argument("--compare-tree", action="append", default=[],
+                        help="Additional extracted tree to compare (repeatable; e.g. target vendor/odm)")
     args = parser.parse_args()
     root = pathlib.Path(args.tree).resolve()
     if not root.is_dir():
         raise SystemExit("tree must be an existing directory")
-    report = audit(root)
+    compare_roots = [pathlib.Path(value).resolve() for value in args.compare_tree]
+    for other in compare_roots:
+        if not other.is_dir():
+            raise SystemExit(f"comparison tree must be an existing directory: {other}")
+    report = audit(root, compare_roots=compare_roots)
     pathlib.Path(args.output).write_text(json.dumps(report, indent=2) + "\n")
     print("Property-context audit:", args.output,
           "| rules:", report["rule_count"],
@@ -133,6 +155,8 @@ def main():
           "| prefix/exact overlap candidates:",
           len(report["explicit_prefix_exact_overlap_candidates"]),
           "| parse errors:", len(report["parse_errors"]))
+    if compare_roots:
+        print("Compared trees:", ", ".join(str(p) for p in compare_roots))
     print("Read-only: no policy files changed.")
 
 
