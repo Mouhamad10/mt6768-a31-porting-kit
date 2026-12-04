@@ -36,11 +36,13 @@
         "product",
         "odm"
       ],
-      "system_partition_limit_bytes": null,
-      "capacity_verified": false,
-      "capacity_source": "Not recorded in docs/01-device-facts.md; obtain from exact target firmware LP metadata or device block mapping before marking an output flash-ready.",
+      "system_partition_limit_bytes": 4282175488,
+      "capacity_verified": true,
+      "capacity_source": "Samsung FUS SM-A315F / ILP / A315FXXS5DXB1 super.img LP metadata slot 0; lpdump JSON reports system=4,282,175,488 bytes and backing super block device=6,794,772,480 bytes.",
       "required_runtime_evidence": [
-        "lpdump output for target super metadata or blockdev --getsize64 for the system logical partition"
+        "Confirm the device is on the A315FXXS5DXB1 LP layout or capture lpdump from the device's actual super partition.",
+        "Confirm blockdev --getsize64 for the active system logical partition before flashing.",
+        "Verify LP group maximum_size and metadata-slot constraints before any logical partition resize."
       ],
       "system_ext_merge": {
         "target_relative_prefix": "system_ext",
@@ -104,6 +106,23 @@
           }
         ],
         "note": "The legacy selinux_nlmsg_init()/nlmsgtab path is not the newer nlmsg extended-permission implementation. Upstream nlmsg xperms require kernel 6.13+ and netlink_xperm; the checked A31 4.14.186 source does not provide it. Host secilc support cannot add this kernel feature."
+      },
+      "super_partition_size_bytes": 6794772480,
+      "super_allocated_partition_bytes": 6200852480,
+      "super_unallocated_bytes": 593920000,
+      "system_partition_resize_status": "not_verified_group_maximum_size_not_captured; do not resize or assume free super bytes are available until LP group maximum_size and on-device metadata are verified",
+      "stock_vendor_reference": {
+        "source": "Samsung FUS via pinned SamLoader 2.2.0",
+        "model": "SM-A315F",
+        "region": "ILP",
+        "firmware_version": "A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1",
+        "vendor_variant": "A315F",
+        "vendor_fingerprint": "samsung/a31xx/a31:12/SP1A.210812.016/A315FXXS5DXB1:user/release-keys",
+        "vendor_filesystem": "ext4",
+        "vendor_image_size_bytes": 793567232,
+        "vendor_image_sha256": "c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6",
+        "status": "exact_target_variant_verified",
+        "automatic_vendor_mutation_allowed": false
       }
     },
     "SM-A315G": {
@@ -133,6 +152,8 @@
     "never_infer_capacity_from_output_image_size": true,
     "output_may_be_built_without_capacity_check": true,
     "flash_ready_requires_verified_capacity": true,
-    "system_ext_is_not_a_required_separate_partition_for_these_documented_a31_profiles": true
+    "system_ext_is_not_a_required_separate_partition_for_these_documented_a31_profiles": true,
+    "flash_ready_requires_image_size_le_partition_limit": true,
+    "logical_partition_resize_requires_group_limit_verification": true
   }
 }
