@@ -2,7 +2,7 @@ name: Vendor GSI bridge tests
 
 on:
   push:
-    branches: [vendor-lumi-gsi-bridge]
+    branches: [vendor-lumi-gsi-bridge, a31-forensic-audit-gate]
     paths:
       - "tools/vendor_gsi_bridge.py"
       - "tests/test_vendor_gsi_bridge.py"
