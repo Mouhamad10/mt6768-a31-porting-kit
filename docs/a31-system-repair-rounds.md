@@ -75,3 +75,21 @@ Source: GitHub Actions run 47509536450, commit dddb9804cdad0f7622707b8bd5f6a464f
 - No unsafe changes: no HAL binary, linker namespace directive, APEX/CAPEX payload or BPF object/kernel code was modified. No physical A31 boot test is claimed.
 
 The subsequent commits 7ac5458, 125fbc8 and 58a12c8 refine ABI separation, BPF symlink traversal, and linker-config discovery. Their CI checks are evaluated separately; do not attribute those fixes to the older run #127 artifact.
+
+## First real-GSI report findings (run 47508808976)
+
+The first real run successfully completed all 20 compatibility stages and EROFS repacking. Its compact report artifact was inspected. Stage 1 normalized `ro.sf.lcd_density=420` in four build.prop files: `system/build.prop`, `system/system_ext/etc/build.prop`, `system/system_dlkm/etc/build.prop`, and `system/product/etc/build.prop`. No other compatibility-stage file changes were recorded.
+
+Key inventory findings (review candidates, not automatic repair instructions):
+- 50 BPF-related candidates and 27 SELinux policy candidates.
+- 53 APEX/CAPEX containers reported structurally complete; signatures, payload ABI and activation were not verified.
+- 225 HAL-named library candidates, 213 DEX/JAR candidates, 153 init RC files and 155 service declarations.
+- 133 overlay candidates and 285 APK files.
+- 14 VINTF XML files.
+- 493 duplicate library basenames; duplicate names alone do not prove a conflict.
+- 5 partition entries present and 2 absent in the system tree inventory.
+- 3 SELinux file-context candidates.
+- 21 of 925 XML files were not well-formed under the generic XML parser. Several Samsung files may be fragment-style or vendor-specific; none were rewritten.
+- Four identity properties were absent from all build.prop files: `ro.vndk.version`, `ro.product.device`, `ro.product.model`, and `ro.build.fingerprint`. Their values must come from verified device/vendor identity rather than guessed defaults.
+
+The first HAL-specific scanner initially missed child-element VINTF names and symlinked directories; the first BPF inventory also missed symlinked trees. These are fixed in the current scanner. The ABI comparator now separates 32-bit and 64-bit libraries and checks dependencies against the complete library inventory. The fresh GSI run is the authoritative recheck for these corrected reports.
