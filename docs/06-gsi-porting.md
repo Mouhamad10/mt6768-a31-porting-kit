@@ -1,71 +1,63 @@
 # GSI porting automation
 
-Give the [`gsi-port.yml`](../.github/workflows/gsi-port.yml) workflow a **GSI URL** and it does the
-deterministic half of "porting a GSI to the A31":
+The `.github/workflows/gsi-port.yml` workflow accepts a direct GSI download URL and creates an image artifact with source provenance and compatibility reports.
 
-1. Downloads the GSI from the URL.
-2. Normalises it: decompresses `.xz` / `.gz` / `.zip` / `.7z`, converts an Android **sparse** image
-   to raw, and validates it is an `ext4`/`erofs` system image.
-3. Builds an **A31 flashing kit** ZIP (fastbootd/recovery steps + the vbmeta-disable note), uploaded
-   as an artifact. Optionally (toggle `attach_image`) it also converts and uploads the flashable
-   `system` image itself.
+## Accepted inputs
 
-## What is and isn't automatable (be realistic)
+The intake path is deliberately permissive:
 
-- **Deterministic (this workflow):** fetch, decompress, sparse↔raw, validate, and package the flash
-  steps. This always works and saves you the manual conversion.
-- **Not automatable from CI:** making a *specific* GSI actually boot and have working RIL, sensors,
-  fingerprint, etc. That depends on the GSI build vs. the A31's A12 vendor, and can only be
-  confirmed by **flashing and booting on the device**. CI has no A31 to boot on. The common per-GSI
-  fixups are listed in the flashing kit's README.
+- Raw `.img` or other raw payloads.
+- XZ, gzip, and LZ4-compressed payloads.
+- Android sparse images (converted to raw when `simg2img` is available).
+- ZIP and TAR archives.
+- **7z archives remain supported**; extraction is streamed with an expanded-size limit and does not expand archive paths into the workspace.
 
-## Picking a GSI that has a chance on the A31
+Archive selection prefers canonical Android system-image names. If a vendor uses a different name, the extractor falls back to image-like members and then the largest non-metadata file. Duplicate ambiguous matches are rejected rather than silently choosing one.
 
-- **arm64, A-only** (the A31 is A-only, not A/B).
-- Start with a **vndklite** + **permissive** build to confirm the base boots, then move to a normal
-  enforcing build.
-- Android 13–16 GSIs commonly boot on an A12 vendor with vndklite; a GSI that demands a newer vendor
-  than A12 would need a separate vendor port.
+The default expanded payload ceiling is 8 GiB and is configurable in the extractor CLI. This is a resource-safety limit, not a filesystem compatibility filter.
 
-## Flow
+## Filesystem handling — no format-based rejection
 
-1. Run the workflow with your GSI URL → download the flashing kit (and optionally the image).
-2. Follow the kit's README: fastbootd, disable vbmeta, `fastboot flash system`, wipe data.
-3. If it bootloops or a subsystem is dead, try a different GSI variant (type/version/permissive) —
-   that trial-and-error is the real "porting", and it is done on the device, not in CI.
+- **ext4:** mounted read/write, processed by the A31 system recipe, rebuilt as the selected output format.
+- **EROFS:** mounted read-only, copied to an extracted tree, processed by the A31 system recipe, and rebuilt as the selected output format.
+- **F2FS and every other/unknown signature:** accepted and preserved byte-for-byte as a passthrough image. The workflow does not try to mount, rewrite, or convert a filesystem it cannot safely edit.
 
+Passthrough is intentionally honest: the image is delivered, but no A31 system recipe, compatibility pass, density injection, or bootability claim is made. A filesystem that cannot be safely edited is not a reason to reject the GSI.
+
+The workflow's output format option still selects EROFS or ext4 for images that enter the editable-tree path. EROFS uses LZ4HC compression. Passthrough images retain their original filesystem and bytes regardless of that output-format setting.
 
 ## Source integrity and artifact provenance
 
-The manual GSI workflow now uses the same bounded extractor covered by
-`tests/test_gsi_extract.py`; it no longer performs an unrestricted `unzip`/`7z` extraction
-inside the workflow shell.
+Before normalization, the workflow hashes the exact downloaded file. The extractor independently hashes the same source and the normalized payload; the workflow compares the two source hashes before any edit.
 
-The workflow accepts ext4, EROFS, F2FS, and unrecognized/future filesystem signatures. ext4/EROFS enter the editable-tree path; F2FS and unknown filesystems are preserved byte-for-byte as passthrough artifacts instead of being rejected. Passthrough means no A31 system recipe, filesystem conversion, or compatibility claim is made.\n\nThe artifact contains:
+The artifact includes:
 
-- `source.sha256`: SHA-256 of the exact downloaded file (the complete archive/compressed
-  payload when the input is an archive or compressed image).
-- `source-provenance.txt`: source hash, normalized image hash, selected archive member, and
-  normalization transformations.
-- `extract-report.json`: machine-readable source/output hashes, selected member, transformations,
-  filesystem hint, size ceiling, and explicit non-claims about filesystem extraction/boot testing.
+- `source.sha256`: SHA-256 of the exact downloaded file.
+- `source-provenance.txt`: source hash, normalized-payload hash, selected archive member, and transformations.
+- `extract-report.json`: machine-readable source/output hashes, selected member, transformations, filesystem hint, size limit, and explicit non-claims.
+- `compat-report.json`: 20-stage A31 system compatibility report for editable ext4/EROFS trees; passthrough mode records that tree editing was skipped.
+- `apex-audit.json`: stage-three APEX/CAPEX structural audit for editable trees; passthrough mode records that it was not run.
 
-The workflow recomputes the downloaded-file SHA-256 and compares it with the extractor report
-before continuing. This proves byte-level input provenance and normalization integrity; it does
-not prove that the image is compatible with the A31 or boots. Synthetic unit tests validate ZIP
-path traversal resistance, duplicate-member rejection, gzip/XZ normalization, extraction limits,
-and source-vs-output checksum semantics. The actual remote GSI workflow still requires an
-authorized URL and a real workflow run before it can be called end-to-end verified.
+## Stage 3 — APEX/CAPEX audit
 
-
-## Stage 3 — APEX/CAPEX compatibility audit
-
-The compatibility engine's stage 3 now calls `tools/apex_audit.py`. It inspects APEX and CAPEX container structure without extracting or replacing signed payloads:
+The compatibility engine's stage 3 invokes `tools/apex_audit.py`. It inspects APEX/CAPEX container structure without extracting or replacing signed payloads:
 
 - Flat APEX: checks for exactly one `apex_manifest.pb`, `apex_payload.img`, and `apex_pubkey`.
 - CAPEX: checks for exactly one `original_apex` wrapper member.
-- Records container SHA-256, member names/sizes, and hashes for bounded metadata members.
-- Reports incomplete/opaque containers as review findings instead of silently skipping them.
-- Does not claim cryptographic signature validity, payload ABI compatibility, or runtime activation.
+- Records container SHA-256, member names/sizes, and hashes for bounded-size members.
+- Reports incomplete/opaque containers for review instead of silently skipping them.
 
-The GSI workflow attaches `apex-audit.json` and the 20-stage `compat-report.json` to the image artifact. In passthrough mode the reports explicitly say that filesystem-tree analysis was not run.
+This is structural inspection only. It does not cryptographically verify signatures, unpack payload filesystems, prove ELF/HAL compatibility, or establish runtime activation. No APEX is copied, replaced, or modified.
+
+## What this workflow proves — and what it does not
+
+Synthetic CI tests cover archive path safety, duplicate-member rejection, generic archive member names, 7z streaming selection, gzip/XZ normalization, size limits, F2FS/unknown passthrough payload preservation, source-vs-output checksum semantics, and APEX/CAPEX structure.
+
+A successful GitHub Actions run proves that the automation completed for the tested input. It does not prove that a particular GSI boots on the A31. Real device compatibility still requires flashing and booting the exact output on the SM-A315F, then collecting logs for any failures.
+
+## Running
+
+1. Open Actions → **Port GSI for A31 (SM-A315F)** → Run workflow.
+2. Supply a direct GSI URL and choose the output label/density/format.
+3. Download the `a31-system-image` artifact and inspect the included provenance and compatibility reports.
+4. Only flash after independently checking the exact image, device variant, recovery/fastbootd path, and rollback plan.
