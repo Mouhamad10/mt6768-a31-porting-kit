@@ -14,7 +14,11 @@ name: Port GSI for A31 (SM-A315F)
 on:
   push:
     branches: [main, fix/linker-audit-ci-coverage, gsi/repair-rounds-inet-hal-linker-apex-bpf]
-    paths: [.github/workflows/gsi-port.yml]
+    paths:
+      - .github/workflows/gsi-port.yml
+      - tools/a31_system_repair.py
+      - tools/linker_namespace_audit.py
+      - tests/test_a31_system_repair.py
   workflow_dispatch:
     inputs:
       gsi_url:
