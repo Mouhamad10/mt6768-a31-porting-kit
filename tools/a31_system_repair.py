@@ -87,18 +87,34 @@ def round2_hal(root,vendor_root=None):
   found=[]
   for p in sorted(base.rglob('*.so')):
    if not rx.search(p.name): continue
-   item={'path':str(p.relative_to(base)),'basename':p.name,'sha256':sha256(p),'size':p.stat().st_size,'elf_class':None,'machine':None,'soname':None,'needed':[],'readelf_status':'not-run'}
+   item={'path':str(p.relative_to(base)),'basename':p.name,'sha256':None,'size':None,'elf_class':None,'machine':None,'soname':None,'needed':[],'readelf_status':'not-run'}
+   # Android system images can contain dangling symlinks. Record them as evidence;
+   # do not dereference/hash them and do not abort the complete audit.
+   if p.is_symlink():
+    item['symlink_target']=os.readlink(p)
+    if not p.exists():
+     item['readelf_status']='broken-symlink'
+     found.append(item)
+     continue
    try:
+    if not p.is_file():
+     item['readelf_status']='not-a-regular-file'
+     found.append(item)
+     continue
+    item['sha256']=sha256(p); item['size']=p.stat().st_size
     r=subprocess.run(['readelf','-h','-d',str(p)],capture_output=True,text=True,timeout=20)
     if r.returncode==0:
      m=re.search(r'^\s*Class:\s*(.+)$',r.stdout,re.M); item['elf_class']=m.group(1).strip() if m else None
      m=re.search(r'^\s*Machine:\s*(.+)$',r.stdout,re.M); item['machine']=m.group(1).strip() if m else None
      m=re.search(r'\(SONAME\).*\[(.*?)\]',r.stdout); item['soname']=m.group(1) if m else None
      item['needed']=re.findall(r'\(NEEDED\).*\[(.*?)\]',r.stdout); item['readelf_status']='ok'
-    else: item['readelf_status']='not-elf-or-readelf-error'; item['readelf_error']=r.stderr[-500:]
-   except (OSError,subprocess.SubprocessError) as exc: item['readelf_status']='error'; item['readelf_error']=str(exc)
+    else:
+     item['readelf_status']='not-elf-or-readelf-error'; item['readelf_error']=r.stderr[-500:]
+   except (OSError,subprocess.SubprocessError) as exc:
+    item['readelf_status']='file-read-error'; item['readelf_error']=str(exc)
    found.append(item)
   return found
+
  root=pathlib.Path(root)
  target_vintf,target_vintf_errors=read_vintf(root)
  target_rc=[]
