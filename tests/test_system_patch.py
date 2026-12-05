@@ -69,4 +69,15 @@ class PatchTest(unittest.TestCase):
    self.assertIn(b'symlinks',r.stderr)
    self.assertEqual(target.read_text(),'x=1\\n')
 
+ def test_property_value_rejects_newline_injection(self):
+  for value in ("safe\\nro.secure=0", "safe\\rro.debuggable=1", "bad\\x00value"):
+   with self.subTest(value=repr(value)), tempfile.TemporaryDirectory() as td:
+    root=pathlib.Path(td);p=root/'build.prop';p.write_text('ro.foo=old\\n')
+    patch=root/'patch.json'
+    patch.write_text(json.dumps({'schema':'a31-system-patch-v1','operations':[{'op':'set_property','path':'build.prop','key':'ro.foo','value':value,'expected_sha256':hashlib.sha256(p.read_bytes()).hexdigest()}]}))
+    result=subprocess.run(['python3',str(TOOL),'apply',str(root),str(patch)],capture_output=True,text=True)
+    self.assertNotEqual(result.returncode,0)
+    self.assertIn('single text line',result.stderr)
+    self.assertEqual(p.read_text(),'ro.foo=old\\n')
+
 if __name__=='__main__':unittest.main()
