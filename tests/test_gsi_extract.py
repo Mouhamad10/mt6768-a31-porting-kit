@@ -108,19 +108,16 @@ class ExtractTests(unittest.TestCase):
  def test_legacy_v7_tar_is_recognized(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'legacy-v7.tar';payload=self.payload()
-   # Build a minimal pre-ustar V7 header (no magic/version fields).
-   header=bytearray(512)
-   header[0:17]=b'legacy-system.bin'
-   header[100:108]=b'0000644\0'
-   header[108:116]=b'0000000\0'
-   header[116:124]=b'0000000\0'
-   header[124:136]=f'{len(payload):011o}\0'.encode()
-   header[136:148]=b'00000000000\0'
-   header[148:156]=b'        '
-   header[156:157]=b'0'
-   checksum=sum(header)
-   header[148:156]=f'{checksum:06o}\0 '.encode()
-   s.write_bytes(bytes(header)+payload+b'\0'*(512-len(payload)%512 if len(payload)%512 else 0)+b'\0'*1024)
+   # Start from a valid short-name GNU tar, remove its ustar magic/version,
+   # and recalculate the header checksum to produce a legacy V7 header.
+   with tarfile.open(s,'w',format=tarfile.GNU_FORMAT) as t:
+    info=tarfile.TarInfo('legacy-system.bin');info.size=len(payload);t.addfile(info,io.BytesIO(payload))
+   raw=bytearray(s.read_bytes())
+   raw[257:265]=b'\\0'*8
+   raw[148:156]=b'        '
+   checksum=sum(raw[:512])
+   raw[148:156]=f'{checksum:06o}\\0 '.encode()
+   s.write_bytes(raw)
    r=normalize(s,root/'out')
    self.assertEqual(r['selected_member'],'legacy-system.bin')
    self.assertEqual((root/'out/system.img').read_bytes(),payload)
