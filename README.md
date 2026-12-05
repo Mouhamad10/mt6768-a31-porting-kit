@@ -337,3 +337,12 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 - **Stage 12:** Expanded filesystem validation for symlink escapes, dangling links, duplicate properties, hashes, and malformed init-line indicators. Result levels remain filesystem-only and do not represent boot validation.
 - **CI:** The Compatibility Engine tests and A31 Port Engine validation workflow passed on the tested commits; ELF audit comparison tests also passed. Confirmed workflow jobs succeeded.
 - **Limitations:** No real-GSI execution, Android boot test, ABI/linker namespace validation, HAL runtime test, or SELinux policy compilation is claimed.
+
+
+### 2026-12-05 — GSI source-integrity hardening (feature branch)
+
+- Replaced the workflow's inline ZIP/7z extraction and ad-hoc decompression loop with the repository's bounded `tools/gsi_extract.py` implementation. This removes the unsafe archive-path expansion path and makes the workflow exercise the same extractor covered by unit tests.
+- The workflow now compares a freshly computed SHA-256 of the downloaded source against `extract-report.json` before editing, rejects normalized payloads whose filesystem hint is not ext4/EROFS, and carries `source.sha256`, `source-provenance.txt`, and `extract-report.json` alongside the rebuilt image artifact.
+- Added regression assertions that distinguish the complete downloaded archive hash from the selected image-member/output hash; added the GSI extractor test file and its implementation dependencies to the evidence-pipeline CI path filters and test commands.
+- The source-provenance sidecar is preserved through packaging rather than overwritten with a reduced one-line record.
+- **Validation boundary:** synthetic unit tests are wired into PR CI; the remote `gsi-port.yml` has not yet been run with a real GSI URL on this branch. No real GSI image was downloaded or modified, and no A31 boot/flash result is claimed.
