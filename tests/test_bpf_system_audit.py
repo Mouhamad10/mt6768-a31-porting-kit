@@ -66,7 +66,7 @@ class BpfSystemAuditTests(unittest.TestCase):
                 self.assertEqual(MOD.classify_program_section(section), expected)
 
     def test_parse_btf_maps_binary_without_bpftool(self):
-        strings=b"\\0map_one\\0bpf_map_def\\0type\\0"
+        strings=b"\0map_one\0bpf_map_def\0type\0"
         name_map=strings.index(b"map_one")
         name_struct=strings.index(b"bpf_map_def")
         name_member=strings.index(b"type")
