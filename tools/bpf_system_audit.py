@@ -595,18 +595,18 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
     rc, hdr, err = run_cmd([readelf, "-W", "-h", "-S", "-n", str(path)], 30)
     if rc != 0:
         return {"path": path.relative_to(root).as_posix(), "status": "readelf_failed", "error": err[-1000:]}
-    machine = re.search(r"Machine:\\s*(.+)", hdr)
+    machine = re.search(r"Machine:\s*(.+)", hdr)
     if not machine or "BPF" not in machine.group(1).upper():
         return {"path": path.relative_to(root).as_posix(), "status": "not_bpf_elf",
                 "machine": machine.group(1).strip() if machine else None}
-    sections = re.findall(r"\\[\\s*\\d+\\]\\s+([^\\s]+)", hdr)
+    sections = re.findall(r"\[\s*\d+\]\s+([^\s]+)", hdr)
     prog_sections = [s for s in sections if s not in NON_PROGRAM_SECTIONS and
                      not s.startswith((".rel", ".rela", ".debug", ".llvm"))]
     rc, dis, derr = run_cmd([objdump, "-d", "--no-show-raw-insn", str(path)], 60)
     parsed = parse_objdump(dis) if rc == 0 else {
         "helper_ids": [], "uses_jmp32": None, "uses_alu32": None
     }
-    build_id = re.search(r"Build ID:\\s*([0-9a-fA-F]+)", hdr)
+    build_id = re.search(r"Build ID:\s*([0-9a-fA-F]+)", hdr)
     sym_rc, sym_text, _sym_err = run_cmd([readelf, "-W", "-s", str(path)], 30)
 
     loader_min = parse_loader_version_section(extract_elf_section(path, "bpfloader_min_ver", objcopy))
@@ -620,7 +620,7 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
     maps_index = None
     if maps_section_name:
         for line in hdr.splitlines():
-            m = re.match(r"^\\s*\\[\\s*(\\d+)\\]\\s+" + re.escape(maps_section_name) + r"\\s+", line)
+            m = re.match(r"^\s*\[\s*(\d+)\]\s+" + re.escape(maps_section_name) + r"\s+", line)
             if m:
                 maps_index = int(m.group(1))
                 break
@@ -646,7 +646,7 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
 
     progs_index = None
     for line in hdr.splitlines():
-        m = re.match(r"^\\s*\\[\\s*(\\d+)\\]\\s+\\.progs\\s+", line)
+        m = re.match(r"^\s*\[\s*(\d+)\]\s+\.progs\s+", line)
         if m:
             progs_index = int(m.group(1))
             break
