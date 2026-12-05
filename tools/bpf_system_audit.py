@@ -390,6 +390,13 @@ def classify_object_loader_metadata(loader_min: int | None, loader_max: int | No
     return "missing_global_loader_version"
 
 
+def classify_object_map_metadata(android_maps_present: bool, legacy_raw: bytes | None,
+                                 symbols: list[str], map_type_enum: dict[str, int]) -> tuple[str, list[dict]]:
+    if android_maps_present:
+        return "modern_android_maps_unparsed", []
+    return parse_bpf_map_defs(legacy_raw, symbols, map_type_enum)
+
+
 def parse_bpf_map_defs(raw: bytes | None, symbols: list[str],
                         map_type_enum: dict[str, int], target_kver: int = 0x504BA,
                         loader_version: int = 47) -> tuple[str, list[dict]]:
@@ -638,7 +645,8 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
                 break
     maps_raw = extract_elf_section(path, maps_section_name, objcopy) if maps_section_name else None
     map_symbols = parse_section_symbols(sym_text, maps_index) if sym_rc == 0 else []
-    maps_status, map_definitions = parse_bpf_map_defs(maps_raw, map_symbols, map_enum)
+    maps_status, map_definitions = classify_object_map_metadata(
+        android_maps_present, maps_raw, map_symbols, map_enum)
 
     btf_maps = []
     btf_status = "absent"
