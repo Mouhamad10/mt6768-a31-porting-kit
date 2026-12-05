@@ -405,3 +405,6 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 - APEX payload expansion is not yet implemented in the current GSI audit. The 52 DT_NEEDED candidates are checked only against extracted system/vendor trees; APEX payload images are not mounted or scanned, so those names are not proven runtime-unresolved. A future read-only phase may mount supported ext4/EROFS payloads with guaranteed cleanup, but no such payload scan is claimed by the current reports.
 
 - APEX payload scan refinement: use matching `32-bit`/`64-bit` provider keys and parse linker namespaces from every mounted APEX containing `ld.config*`; initial pass mounted all 53 payloads, found five configs, and had zero mount errors.
+
+
+- The real GSI port workflow now emits both EROFS compression variants from the same edited system tree: LZ4HC (`system-a31-<label>.img`) and standard LZ4 (`system-a31-<label>-lz4.img`). Each image is independently mounted read-only and checked against the same complete content/link manifest and density assertion before upload. The standalone `gsi_analyze.py` rebuild CLI remains intentionally restricted to standard LZ4 or uncompressed output.
