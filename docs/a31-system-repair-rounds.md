@@ -53,3 +53,7 @@ The Lumi-vendor comparison encountered a dangling `*.so` symlink in the GSI syst
 ## Real-GSI parser correction
 
 The first ext4 GSI audit showed AIDL/HIDL HAL package names may be child `<name>` elements and Android BPF programs use `*.bpf` files. The parser now separates manifest HAL declarations from compatibility-matrix requirements and inventories `.bpf` plus `.o` objects with ELF machine/class/section metadata. The earlier zero HAL/BPF counters were parser blind spots, not evidence that those components were absent.
+
+## HAL/VINTF scanner precision update
+
+The HAL comparison now traverses symlinked system/vendor directory trees safely, discovers VINTF XML by parsed HAL declarations rather than filename assumptions, discovers linker configs through symlinked directories, separates ELF basename/SONAME comparison by 32-bit vs 64-bit library roots, and checks DT_NEEDED basename presence against the complete shared-library inventory instead of the HAL-filtered subset. This remains static evidence; it does not prove Android linker namespace loadability or symbol compatibility.
