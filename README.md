@@ -341,8 +341,19 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 
 ### 2026-12-05 — GSI source-integrity hardening (feature branch)
 
-- Replaced the workflow's inline ZIP/7z extraction and ad-hoc decompression loop with the repository's bounded `tools/gsi_extract.py` implementation. This removes the unsafe archive-path expansion path and makes the workflow exercise the same extractor covered by unit tests.
-- The workflow now compares a freshly computed SHA-256 of the downloaded source against `extract-report.json` before editing, rejects normalized payloads whose filesystem hint is not ext4/EROFS, and carries `source.sha256`, `source-provenance.txt`, and `extract-report.json` alongside the rebuilt image artifact.
+- Routed ZIP/TAR/7z extraction and decompression through the bounded `tools/gsi_extract.py` implementation. 7z support was retained (streamed member extraction); archive paths are not expanded into the workspace.
+- The workflow compares the downloaded-source SHA-256 against `extract-report.json`. ext4/EROFS enter the editable-tree path; F2FS and unknown/future filesystem signatures are accepted in byte-preserving passthrough mode rather than rejected. ZIP/TAR/7z support remains enabled; 7z members are streamed through the bounded extractor. The artifact carries `source.sha256`, `source-provenance.txt`, and `extract-report.json`.
 - Added regression assertions that distinguish the complete downloaded archive hash from the selected image-member/output hash; added the GSI extractor test file and its implementation dependencies to the evidence-pipeline CI path filters and test commands.
 - The source-provenance sidecar is preserved through packaging rather than overwritten with a reduced one-line record.
 - **Validation:** PR Port Evidence Pipeline run [47501015181](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47501015181) completed successfully; all six test groups passed, including the new `test_gsi_extract.py` suite. Compatibility Engine run [47501015163](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47501015163) and ELF audit run [47501015197](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47501015197) also passed. The A31 GSI Port Engine validation run [47501015192](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47501015192) was still in progress at the time of this update. No real GSI image was downloaded or modified, and no A31 boot/flash result is claimed.
+
+
+### 2026-12-05 — permissive GSI intake and Stage 3 APEX audit
+
+- GSI acceptance is no longer gated on ext4/EROFS recognition. ext4 and EROFS remain editable; F2FS and unknown/future filesystems are accepted and published unchanged with a verified SHA-256 passthrough path.
+- Retained 7z archive extraction. Added archive-member fallback for noncanonical vendor names: canonical system image names first, then image-like members, then the largest non-metadata member. Ambiguous duplicate members remain rejected.
+- Added tests for noncanonical archive names, F2FS and unknown-format preservation, and retained mocked 7z streaming extraction.
+- Completed compatibility stage 3 with `tools/apex_audit.py`: structural APEX/CAPEX inspection (manifest, payload, public key, CAPEX original_apex), container hashes, member metadata, and explicit signature/runtime limitations. No signed APEX payload is rewritten or replaced.
+- Added APEX audit results to the GSI artifact and added both GSI intake and APEX audit suites to Port Evidence CI.
+- Rewrote `docs/06-gsi-porting.md` to remove the former ext4/EROFS-only acceptance claim and document passthrough semantics, 7z retention, provenance, and stage 3.
+- Validation is pending the new CI run. No real GSI was downloaded in this commit series; no A31 boot/flash result is claimed.
