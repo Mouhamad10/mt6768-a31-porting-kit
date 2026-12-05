@@ -496,7 +496,7 @@ def parse_bpf_prog_defs(raw: bytes | None, symbols: list[str],
 def format_kver(value: int) -> str:
     if value in (0,0xFFFFFFFF):
         return "0" if value==0 else "INF"
-    return f"{(value>>16)&0xFFFF}.{(value>>8)&0xFF}.{value&0xFF}"
+    return f"{(value>>24)&0xFF}.{(value>>16)&0xFF}.{value&0xFFFF}"
 
 
 def parse_android_sdk(system_root: Path) -> int | None:
