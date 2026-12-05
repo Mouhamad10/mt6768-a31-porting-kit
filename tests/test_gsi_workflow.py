@@ -22,6 +22,12 @@ class GsiWorkflowTests(unittest.TestCase):
   self.assertIn('TREE_BYTES="$(sudo du -sb sysroot',text)
   self.assertNotIn('truncate -s 7G',text)
   self.assertIn('7z',text)
+ def test_erofs_builds_and_verifies_lz4_and_lz4hc_variants(self):
+  text=WORKFLOW.read_text()
+  self.assertIn('mkfs.erofs -zlz4hc "$OUT.img" sysroot',text)
+  self.assertIn('mkfs.erofs -zlz4 "$OUT-lz4.img" sysroot',text)
+  self.assertIn('verify-root-lz4',text)
+  self.assertIn('dist/$OUT-lz4.img',text)
  def test_image_sha256_summary_avoids_shell_command_substitution(self):
   text=WORKFLOW.read_text()
   self.assertIn('echo "SHA256: $SHA"',text)
