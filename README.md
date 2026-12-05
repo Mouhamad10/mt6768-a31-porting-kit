@@ -15,7 +15,7 @@ tweaks are done with a Magisk overlay instead.** (One narrow exception: the
 [GSI vendor fstab patcher](tools/patch_vendor_fstab.sh) flips a `nofail` flag on a partition
 *you've already removed from the layout* — see [`crash-database.md#5`](bring-up/crash-database.md).
 That's fixing a self-inflicted boot-blocker from the GSI pairing itself, not a stock-vendor
-behavior change, so it doesn't fit the Magisk-overlay model the rest of this kit uses.) The GSI engine itself does not modify the stock vendor; vendor-side incompatibilities are reported for a separate, explicitly authorized workflow.
+behavior change, so it doesn't fit the Magisk-overlay model the rest of this kit uses.) The system-image workflow now has one explicitly guarded **vendor bridge patch**: it creates a separate writable copy of the published SM-A315G Lumi comparison image and copies `etc/media_profiles_V1_0.xml` to `etc/media_profiles_vendor.xml` only when the exact GSI property `media.settings.xml=/vendor/etc/media_profiles_vendor.xml` is present, the destination is absent, and the donor XML parses. The original donor image is never modified; the patched artifact is emitted only when this mutation actually occurs and is always labeled **SM-A315G comparison-only**, never an SM-A315F flash image. No generic fstab, VINTF, HAL, ELF or SELinux edits are inferred from a donor. To produce an SM-A315F vendor image, the workflow still requires the exact A315FXXS5DXB1 vendor/ODM source and its partition-layout evidence.
 
 > Maintained by [@Mouhamad10](https://github.com/Mouhamad10). If you are porting another MT6768
 > device, the bring-up method and crash database transfer almost directly; the device-specific
