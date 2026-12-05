@@ -242,6 +242,18 @@ jobs:
             echo '{"status":"skipped","reason":"filesystem passthrough; no tree edits or audits"}' > dist/repair-reports/summary.json
           fi
 
+      - name: Upload A31 compatibility reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: a31-system-audit-reports
+          path: |
+            work/dist/compat-report.json
+            work/dist/apex-audit.json
+            work/dist/repair-reports/*.json
+            work/dist/source-provenance.txt
+            work/dist/source.sha256
+          if-no-files-found: error
+          retention-days: 30
       - name: Repack image-only output
         env:
           LABEL: ${{ github.event.inputs.label || 'gsi' }}

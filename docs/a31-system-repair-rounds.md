@@ -35,3 +35,7 @@ The GSI workflow runs the safe INET operation after the existing 20-stage compat
 The GSI workflow downloads the published A31 SM-A315F Lumi vendor ext4 donor, verifies its compressed SHA-256 before decompression, mounts it read-only, and passes it to round 2. The report compares VINTF package/version/transport/FQName declarations, selected HAL-related ELF headers/SONAME/DT_NEEDED, basename-level dependency presence, and system/vendor linker namespace section inventories. These are static evidence only; no HAL library is copied and unresolved DT_NEEDED basenames do not prove runtime failure because Android linker namespaces and symbol versions still matter.
 
 Donor asset: `vendor_a31_lumi.img.gz`; expected compressed SHA-256: `a4c0fa5756b62c7e4d55940aed2bdf33cd4077dd89c8fbc93b1365b73d0c76df`.
+
+## Small report artifact
+
+The workflow uploads `a31-system-audit-reports` separately from the multi-gigabyte system image. This keeps provenance, the 20-stage compatibility report, APEX audit, and the three repair-round JSON reports independently inspectable without downloading the full image. The report artifact is not a substitute for validating the rebuilt image or booting the device.
