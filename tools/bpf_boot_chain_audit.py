@@ -55,7 +55,7 @@ def audit(root: Path, apex_root: Path | None = None) -> dict:
                 elif command.startswith("/apex/") and apex_root:
                     parts=Path(command).parts
                     if len(parts)>=4:
-                        candidate=apex_root/parts[1]/"root"/Path(*parts[2:])
+                        candidate=apex_root/parts[2]/"root"/Path(*parts[3:])
                 binary=None
                 if candidate is not None:
                     binary={"path":command,"extracted_path":str(candidate),"exists":candidate.exists(),"is_symlink":candidate.is_symlink(),
