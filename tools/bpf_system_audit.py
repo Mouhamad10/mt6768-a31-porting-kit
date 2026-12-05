@@ -353,9 +353,26 @@ def main() -> int:
         "a31_ringbuf_support": kfeatures.get("supports_ringbuf") if kfeatures else None,
         "donor_feature_matrix": dfeatures or None,
     }
+    unresolved_maps = [o["path"] for o in bpf_objects if o.get("maps_section_present") and not o.get("maps")]
+    static_missing = bool(missing_helpers or missing_programs or missing_attach or missing_maps)
+    if not kfeatures:
+        compatibility_status = "REVIEW_REQUIRED_NO_KERNEL_SOURCE"
+    elif static_missing:
+        compatibility_status = "INCOMPATIBLE_STATIC_REQUIREMENTS"
+    elif uses_jmp32 and not all(kfeatures.get(x) for x in ("supports_jmp32_uapi", "supports_jmp32_verifier", "supports_jmp32_interpreter", "supports_jmp32_arm64_jit")):
+        compatibility_status = "INCOMPATIBLE_JMP32_PATH"
+    elif uses_ringbuf and not kfeatures.get("supports_ringbuf"):
+        compatibility_status = "INCOMPATIBLE_RINGBUF"
+    elif unresolved_maps:
+        compatibility_status = "REVIEW_REQUIRED_MAP_METADATA"
+    else:
+        compatibility_status = "STATIC_FEATURES_PRESENT_RUNTIME_UNPROVEN"
+    compatibility["status"] = compatibility_status
+    compatibility["objects_with_unresolved_map_metadata"] = unresolved_maps
     report = {
         "schema": "a31-android-bpf-system-audit-v1",
-        "status": "PASS" if bpf_objects else "REVIEW_REQUIRED",
+        "status": "INVENTORIED" if bpf_objects else "NO_BPF_OBJECTS_FOUND",
+        "compatibility_status": compatibility_status,
         "system_root": str(root),
         "kernel_source": str(a.kernel_source.resolve()) if a.kernel_source else None,
         "donor_source": str(a.donor_source.resolve()) if a.donor_source else None,
