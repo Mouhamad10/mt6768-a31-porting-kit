@@ -394,3 +394,5 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 - Fixed VINTF child `<name>` parsing and separated manifest HAL declarations from compatibility-matrix requirements.
 - Expanded BPF inventory to `.bpf` and `.o` objects, including ELF machine/class/section metadata, and installed binutils in the GSI runner for `readelf`.
 - The first real run confirmed INTERNET already mapped to `inet` and found 53 APEX/CAPEX containers; its zero HAL/BPF counts were detector limitations, not absence claims.
+
+- First real-GSI report: 20 stages completed; density 420 was normalized in four build.prop files; 50 BPF-related and 27 SELinux candidates, 53 structurally complete APEX/CAPEX containers, 14 VINTF XML files, 155 init services, 493 duplicate library basenames, and 21 generic XML parse failures were inventoried. These are review findings, not blanket repair directives. The corrected symlink-aware/ABI-aware HAL, linker and BPF scanners are being rerun against the same GSI and Lumi donor.
