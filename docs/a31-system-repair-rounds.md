@@ -144,3 +144,8 @@ All 53 APEX containers were structurally complete; no CAPEX was found. The INTER
 ### APEX linker/dependency index correction
 
 The first read-only expansion mounted all 53 APEX payloads successfully and discovered five `ld.config.txt` files. The first pass exposed two indexing bugs: APEX provider ABI labels did not match the ELF resolver (`32-bit`/`64-bit`), and the linker parser was only invoked for Runtime APEX rather than every APEX containing linker config. The corrected pass aligns ABI labels and parses all five configs; it does not modify any payload.
+
+
+### APEX scanner crash correction
+
+The first integration attempt exposed an uninitialized per-payload linker-config flag when an APEX had no linker config. The scanner now initializes that flag for every payload, streams ZIP members directly to temporary files instead of reading entire payloads into RAM, mounts with read-only/nosuid/nodev/noexec options, and attempts a lazy unmount if normal unmount fails. A mocked-mount regression test covers both a payload without linker config and a Runtime-style payload with `ld.config.txt`. The next donor-aware GSI run must confirm all payloads mount and the linker/dependency index completes end-to-end.
