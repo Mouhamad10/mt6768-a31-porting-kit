@@ -42,11 +42,23 @@ def main():
  ap.add_argument("--apply",action="store_true",help="apply after complete preflight; default is dry-run"); a=ap.parse_args()
  root=a.tree.resolve(strict=True)
  if not root.is_dir(): ap.error("tree must be a directory")
- report={"schema":"a31-apex-flatten-v1","tree":str(root),"mode":"apply" if a.apply else "dry-run","status":"preflight","candidates":[],"applied":[],"errors":[]}
+ report={"schema":"a31-apex-flatten-v1","tree":str(root),"mode":"apply" if a.apply else "dry-run","status":"preflight","candidates":[],"skipped":[],"applied":[],"errors":[]}
  staged=[]
  try:
   for src in sorted(p for p in root.rglob("*") if p.is_file() and not p.is_symlink() and candidate(p)):
    rel=src.relative_to(root); dst=src.with_name(target_name(src))
+   # Some OEM/GSI trees use the descriptive suffix "_compressed.apex"
+   # for an ordinary, already-uncompressed APEX. Do not rename or rewrite it.
+   # A real Android CAPEX is identified by the original_apex ZIP member.
+   if not zipfile.is_zipfile(src):
+    raise ValueError(f"compressed APEX candidate is not a ZIP container: {rel}")
+   with zipfile.ZipFile(src) as outer:
+    names={i.filename.lower() for i in outer.infolist() if not i.is_dir()}
+   if "original_apex" not in names:
+    if src.name.lower().endswith("_compressed.apex") and "apex_payload.img" in names:
+     report["skipped"].append({"source":rel.as_posix(),"reason":"ordinary APEX ZIP contains apex_payload.img and no original_apex; already uncompressed, preserved byte-for-byte","sha256":sha256(src)})
+     continue
+    raise ValueError(f"{rel}: compressed APEX container has no original_apex member")
    if dst.exists() or dst.is_symlink(): raise ValueError(f"refusing to overwrite existing APEX: {rel.parent/dst.name}")
    fd,tmpname=tempfile.mkstemp(prefix=".a31-apex-",dir=src.parent); os.close(fd); tmp=pathlib.Path(tmpname)
    try:
@@ -72,7 +84,7 @@ def main():
    if sha256(dst)!=payload["sha256"]: raise RuntimeError("post-write hash mismatch: "+str(rel))
    src.unlink()
    report["applied"].append({"source":rel.as_posix(),"target":dst.relative_to(root).as_posix(),"backup":backup.relative_to(backup_root).as_posix(),"sha256":payload["sha256"]})
-  report["status"]="applied"
+  report["status"]="applied" if staged else ("skipped_uncompressed_candidates" if report["skipped"] else "no_candidates")
  except Exception as exc:
   rollback=[]
   for src,dst,backup in reversed(touched):
