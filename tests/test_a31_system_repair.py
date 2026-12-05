@@ -145,4 +145,23 @@ class RepairTests(unittest.TestCase):
   self.assertEqual({'CONFIG_KPROBES','CONFIG_DEBUG_INFO_BTF'},{x['config'] for x in r['feature_mismatches']})
   core=assess_bpf_config([{'sections':objs[0]['sections']+['sockops/rto_init']}],{'CONFIG_BPF':'not-set','CONFIG_BPF_SYSCALL':'not-set','CONFIG_KPROBES':'y','CONFIG_DEBUG_INFO_BTF':'y','CONFIG_FUSE_FS':'y','CONFIG_NET_CLS_BPF':'y','CONFIG_BPF_EVENTS':'y','CONFIG_CGROUP_BPF':'not-set'})
   self.assertTrue({'CONFIG_BPF','CONFIG_BPF_SYSCALL','CONFIG_CGROUP_BPF'}.issubset({x['config'] for x in core['feature_mismatches']}))
+ def test_apex_payload_scan_mounts_readonly_and_indexes_libraries(self):
+  import a31_system_repair
+  from unittest.mock import patch
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td); apex=root/'apex/com.android.runtime.apex'; apex.parent.mkdir(parents=True)
+   with zipfile.ZipFile(apex,'w') as z: z.writestr('apex_payload.img',b'fixture-payload')
+   original=apex.read_bytes()
+   def fake_run(args,**kwargs):
+    if args[0]=='mount':
+     mountpoint=pathlib.Path(args[-1]); lib=mountpoint/'lib64/libapexfixture.so'; lib.parent.mkdir(parents=True,exist_ok=True); lib.write_bytes(b'ELF fixture')
+     cfg=mountpoint/'etc/ld.config.txt'; cfg.parent.mkdir(parents=True,exist_ok=True); cfg.write_text('[namespace.default]\n')
+     return a31_system_repair.subprocess.CompletedProcess(args,0,'','')
+    return a31_system_repair.subprocess.CompletedProcess(args,0,'','')
+   with patch.object(a31_system_repair.subprocess,'run',side_effect=fake_run):
+    result=a31_system_repair.scan_apex_payloads(root)
+   self.assertEqual(1,result['mounted_payloads'])
+   self.assertIn('libapexfixture.so',result['providers_by_abi']['64'])
+   self.assertEqual('ld.config.txt',result['linker_config_files'][0]['path'])
+   self.assertEqual(original,apex.read_bytes())
 if __name__=='__main__': unittest.main()

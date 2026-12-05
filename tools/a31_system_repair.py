@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Evidence-gated A31 system repair and compatibility rounds."""
 from __future__ import annotations
-import argparse, hashlib, json, os, pathlib, re, shutil, stat, subprocess, tempfile, zipfile
+import argparse, hashlib, io, json, os, pathlib, re, shutil, stat, subprocess, tempfile, zipfile
 import xml.etree.ElementTree as ET
 ROOT_KEYS=("system/etc/permissions/platform.xml","etc/permissions/platform.xml")
 def sha256(path):
@@ -9,6 +9,89 @@ def sha256(path):
  with pathlib.Path(path).open('rb') as f:
   for chunk in iter(lambda:f.read(1024*1024),b''): h.update(chunk)
  return h.hexdigest()
+_APEX_PAYLOAD_CACHE={}
+def scan_apex_payloads(root):
+ root=pathlib.Path(root).resolve(); key=str(root)
+ if key in _APEX_PAYLOAD_CACHE: return _APEX_PAYLOAD_CACHE[key]
+ providers={}; configs=[]; linker_sections=[]; errors=[]; scanned=0; candidates=0
+ def add_mounted_payload(apex_name,payload_bytes):
+  nonlocal scanned
+  with tempfile.TemporaryDirectory(prefix='a31-apex-payload-') as td:
+   td=pathlib.Path(td); payload=td/'apex_payload.img'; mountpoint=td/'mnt'; mountpoint.mkdir()
+   payload.write_bytes(payload_bytes)
+   mounted=False; mount_errors=[]; mounted_fs=None
+   for fs,opts in (('ext4','loop,ro,noload'),('erofs','loop,ro')):
+    q=subprocess.run(['mount','-t',fs,'-o',opts,str(payload),str(mountpoint)],capture_output=True,text=True,timeout=60)
+    if q.returncode==0:
+     mounted=True; mounted_fs=fs; break
+    mount_errors.append({'fs':fs,'stderr':q.stderr[-300:]})
+   if not mounted:
+    if len(errors)<100: errors.append({'apex':apex_name,'status':'payload-mount-failed','attempts':mount_errors})
+    return
+   scanned+=1
+   try:
+    seen_mount=set()
+    for current,dirs,files in os.walk(mountpoint,followlinks=True):
+     real=os.path.realpath(current)
+     if real in seen_mount:
+      dirs[:]=[]
+      continue
+     seen_mount.add(real)
+     for name in files:
+      p=pathlib.Path(current)/name
+      rel=p.relative_to(mountpoint).as_posix()
+      if name.endswith('.so') and p.is_file():
+       parts=set(p.relative_to(mountpoint).parts)
+       abi='64' if 'lib64' in parts else '32' if 'lib' in parts else 'unknown'
+       providers.setdefault(abi,set()).add(name)
+      if name.startswith('ld.config') or name in ('linker.config','linker.config.json'):
+       configs.append({'apex':apex_name,'path':rel,'filesystem':mounted_fs})
+    if 'com.android.runtime' in apex_name:
+     try:
+      from linker_namespace_audit import scan
+      parsed=scan(mountpoint)
+      for sec in parsed.get('sections',[]):
+       item=dict(sec); item['source_apex']=apex_name; linker_sections.append(item)
+     except Exception as exc:
+      if len(errors)<100: errors.append({'apex':apex_name,'status':'linker-parser-failed','error':str(exc)})
+   finally:
+    um=subprocess.run(['umount',str(mountpoint)],capture_output=True,text=True,timeout=30)
+    if um.returncode!=0 and len(errors)<100:
+     errors.append({'apex':apex_name,'status':'payload-unmount-failed','stderr':um.stderr[-300:]})
+ seen_root=set()
+ for current,dirs,files in os.walk(root,followlinks=True):
+  real=os.path.realpath(current)
+  if real in seen_root:
+   dirs[:]=[]
+   continue
+  seen_root.add(real)
+  for name in files:
+   if not (name.endswith('.apex') or name.endswith('.capex')): continue
+   p=pathlib.Path(current)/name
+   try:
+    with zipfile.ZipFile(p) as outer:
+     names=set(outer.namelist())
+     if 'apex_payload.img' in names:
+      candidates+=1
+      with outer.open('apex_payload.img') as src:
+       with tempfile.SpooledTemporaryFile(max_size=32*1024*1024) as payload:
+        shutil.copyfileobj(src,payload); payload.seek(0); add_mounted_payload(name,payload.read())
+     elif 'original_apex' in names:
+      inner_data=outer.read('original_apex')
+      with zipfile.ZipFile(io.BytesIO(inner_data)) as inner:
+       if 'apex_payload.img' in inner.namelist():
+        candidates+=1
+        with inner.open('apex_payload.img') as src:
+         with tempfile.SpooledTemporaryFile(max_size=32*1024*1024) as payload:
+          shutil.copyfileobj(src,payload); payload.seek(0); add_mounted_payload(name,payload.read())
+   except (OSError,zipfile.BadZipFile,RuntimeError,subprocess.SubprocessError) as exc:
+    if len(errors)<100: errors.append({'apex':name,'status':'payload-read-failed','error':str(exc)})
+ result={'candidate_payloads':candidates,'mounted_payloads':scanned,
+  'providers_by_abi':{abi:sorted(names) for abi,names in providers.items()},
+  'linker_config_files':configs,'runtime_linker_sections':linker_sections,'errors':errors}
+ _APEX_PAYLOAD_CACHE[key]=result
+ return result
+
 def find_platform_xml(root):
  found=[]
  for rel in ROOT_KEYS:
@@ -73,8 +156,13 @@ def round1_linker(root):
    if name.startswith("ld.config") or name=="linker.config.json":
     p=pathlib.Path(current)/name
     if p.is_file(): discovered.append(str(p.relative_to(root)))
- result["config_files"]=sorted(set(result.get("config_files",[]))|set(discovered))
- result["assessment"]="review-only; no namespace search paths or links were rewritten"
+ apex=scan_apex_payloads(root)
+ apex_config_paths=[f"apex/{x['apex']}/{x['path']}" for x in apex.get('linker_config_files',[])]
+ result["config_files"]=sorted(set(result.get("config_files",[]))|set(discovered)|set(apex_config_paths))
+ result["sections"]=list(result.get("sections",[]))+[dict(x,source='runtime-apex') for x in apex.get('runtime_linker_sections',[])]
+ result["apex_payload_scan"]={'candidate_payloads':apex.get('candidate_payloads',0),'mounted_payloads':apex.get('mounted_payloads',0),
+  'linker_config_files':apex.get('linker_config_files',[]),'runtime_linker_sections':apex.get('runtime_linker_sections',[]),'errors':apex.get('errors',[])}
+ result["assessment"]="read-only extracted-tree plus mounted APEX payload linker inventory; no namespace search paths or links were rewritten"
  return result
 
 def round2_hal(root,vendor_root=None):
@@ -182,13 +270,16 @@ def round2_hal(root,vendor_root=None):
    for p in walk_files(base):
     if p.name.endswith('.so') and p.exists():
      providers.setdefault(abi_of(p.relative_to(base)),set()).add(p.name)
+  apex_index=scan_apex_payloads(root)
+  for abi,names in apex_index.get('providers_by_abi',{}).items():
+   providers.setdefault(abi,set()).update(names)
   unresolved=[]
   for scope,libs in (('system',target_so),('vendor',vendor_so)):
    for lib in libs:
     if lib['readelf_status']!='ok': continue
     for needed in lib['needed']:
      if needed not in providers.get(lib['abi'],set()):
-      unresolved.append({'object':lib['path'],'needed':needed,'scope':scope,'abi':lib['abi'],'status':'not-found-in-extracted-system-vendor-trees-apex-payloads-not-expanded'})
+      unresolved.append({'object':lib['path'],'needed':needed,'scope':scope,'abi':lib['abi'],'status':'not-found-in-extracted-system-vendor-or-mounted-apex-payloads'})
   def display_keys(keys,kind=None):
    return [{'kind':x[0],'package':x[1],'versions':list(x[2]),'transport':x[3],'fqnames':list(x[4]),
     'interfaces':[{'name':i[0],'instances':list(i[1])} for i in x[5]]} for x in sorted(keys,key=repr) if kind is None or x[0]==kind]
@@ -211,7 +302,7 @@ def round2_hal(root,vendor_root=None):
    'vendor_candidate_library_basenames_absent_from_system_tree_by_abi':diff_by_abi(vendor_names,target_names),
    'system_candidate_sonames_absent_from_vendor_tree_by_abi':diff_by_abi(target_sonames,vendor_sonames),
    'vendor_candidate_sonames_absent_from_system_tree_by_abi':diff_by_abi(vendor_sonames,target_sonames),
-   'needed_basename_not_found_in_extracted_trees':unresolved[:1000],'needed_basename_not_found_in_extracted_trees_count':len(unresolved),'dependency_search_scope':'extracted system/vendor trees only; APEX payload images were not expanded'}
+   'needed_basename_not_found_in_extracted_trees':unresolved[:1000],'needed_basename_not_found_in_extracted_trees_count':len(unresolved),'apex_payload_provider_counts':{abi:len(names) for abi,names in apex_index.get('providers_by_abi',{}).items()},'apex_payload_scan_errors':apex_index.get('errors',[]),'dependency_search_scope':'extracted system/vendor trees plus successfully mounted APEX payload images'}
 
   sys_link=round1_linker(root); ven_link=round1_linker(vendor_root)
   result['linker_comparison']={'system_config_files':sys_link.get('config_files',[]),'vendor_config_files':ven_link.get('config_files',[]),

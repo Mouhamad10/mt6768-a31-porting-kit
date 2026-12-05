@@ -401,3 +401,5 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 
 - Critical VINTF finding: the A31 Lumi vendor manifest declares FCM target-level 4, while the GSI system tree only exposes framework matrix levels 7, 8, 202404, 202504 and 202604. AOSP requires exact level equality; no level-4 framework matrix was found. Do not patch target-level blindly.
 - BPF feature audit: 37 BPF ELF objects carry BTF/BTF.ext; the selected A31 defconfig disables KPROBES despite one kprobe section and lacks DEBUG_INFO_BTF despite tp_btf/iterator sections. Exact built .config/runtime verifier evidence remains outstanding.
+
+- Added read-only APEX payload expansion for linker/dependency auditing: temporary ext4/EROFS mounts inventory APEX `.so` providers by ABI and locate linker configs inside Runtime APEX. No signed APEX or payload is modified; mount failures are reported, and dependency matches remain static evidence.
