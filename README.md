@@ -108,6 +108,14 @@ these two.
 New here? Read [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) — what the repo is, every feature, and exactly how to run the three GitHub Actions.
 
 
+## 2026-12-05 — CI path coverage and GSI input provenance
+
+- Corrected `.github/workflows/port-evidence-pipeline-tests.yml`: removed duplicate path filters and added the linker namespace auditor plus its regression test to both push and pull-request path filters.
+- GitHub Actions run [47500479539](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47500479539) passed all five test groups, including linker namespace audit tests.
+- Updated the manual GSI port workflow to calculate the downloaded source payload SHA-256 before normalization removes the original download, and include the checksum/provenance sidecars alongside the rebuilt image artifact.
+- The source-checksum artifact change is committed but the GSI workflow is restricted to `main`; it has not yet been exercised by a workflow run from this feature branch. It must be validated on the next authorized main-branch run before being treated as runtime-verified.
+- No image was downloaded or modified in this change; no device boot or flash validation is claimed.
+
 ## GSI Port Engine development log
 
 ### 2026-11-27 — permissive GSI intake foundation (MT6768 / Helio P65 / Galaxy A31 SM-A315F)
