@@ -166,6 +166,11 @@ def round2_hal(root,vendor_root=None):
    return (x.get('kind','manifest'),x['package'],tuple(x['versions']),x.get('transport'),tuple(x['fqnames']))
   target_keys={vintf_key(x) for x in target_vintf}
   vendor_keys={vintf_key(x) for x in vendor_vintf}
+  def by_abi(items,key):
+   out={}
+   for item in items:
+    if item.get('readelf_status')=='ok' and item.get(key): out.setdefault(item['abi'],set()).add(item[key])
+   return out
   target_names=by_abi(target_so,'basename'); vendor_names=by_abi(vendor_so,'basename')
   target_sonames=by_abi(target_so,'soname'); vendor_sonames=by_abi(vendor_so,'soname')
   def diff_by_abi(left,right):
