@@ -398,3 +398,5 @@ jobs:
             echo "SHA256: `$SHA`"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "GF=$GF"
+
+# Fresh donor-aware regression run after HAL ABI scope fix and symlink-aware BPF inventory.
