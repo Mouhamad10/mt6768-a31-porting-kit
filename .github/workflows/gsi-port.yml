@@ -152,7 +152,8 @@ jobs:
           echo "normalized SHA256: $(sha256sum work/system.raw | awk '{print $1}')"
           echo "filesystem: $FS"
           echo "transformations: $(cat work/dist/source-provenance.txt)"
-                - name: Apply A31 system recipe
+
+      - name: Apply A31 system recipe
         env:
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
         run: |
