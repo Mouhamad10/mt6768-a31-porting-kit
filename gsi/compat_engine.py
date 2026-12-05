@@ -55,7 +55,7 @@ def stage2():
 def stage3():
     """Inspect APEX/CAPEX container structure without replacing signed components."""
     import sys
-    tool = ROOT.parent / "tools" / "apex_audit.py"
+    tool = pathlib.Path(__file__).resolve().parents[1] / "tools" / "apex_audit.py"
     if not tool.is_file():
         record("3-apex", "audit-unavailable", {"reason": "tools/apex_audit.py missing"})
         report["warnings"].append("APEX structural audit helper is missing; no APEX changes were attempted.")
