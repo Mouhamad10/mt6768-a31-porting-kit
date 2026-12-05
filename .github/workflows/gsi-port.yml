@@ -569,7 +569,9 @@ jobs:
               if p.is_file() and not p.is_symlink(): wanted.append(p)
           apex_work=pathlib.Path("bpf-system-audit-work")
           if apex_work.is_dir():
-              wanted.extend(p for p in apex_work.rglob("*") if p.is_file() and p.suffix in (".bpf",".o"))
+              wanted.extend(p for p in apex_work.rglob("*") if p.is_file() and
+                            (p.suffix in (".bpf",".o",".rc") or p.name in
+                             ("netbpfload","mdnsd_netbpfload","bpfloader","libbpf_android.so")))
           for p in sorted(set(wanted)):
               rel=p.relative_to(root) if p.is_relative_to(root) else pathlib.Path("apex-extracted")/p.relative_to(apex_work)
               dest=out/rel
