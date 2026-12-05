@@ -227,6 +227,12 @@ def assess_bpf_config(bpf_objects,config_values):
  mismatches=[]
  def disabled(key):
   return config_values.get(key) in ('n','not-set','not-present-in-defconfig')
+ if bpf_objects and disabled('CONFIG_BPF'):
+  mismatches.append({'feature':'eBPF object loading','config':'CONFIG_BPF','value':config_values.get('CONFIG_BPF'),'evidence_count':len(bpf_objects),'severity':'critical'})
+ if bpf_objects and disabled('CONFIG_BPF_SYSCALL'):
+  mismatches.append({'feature':'BPF syscall/object loading','config':'CONFIG_BPF_SYSCALL','value':config_values.get('CONFIG_BPF_SYSCALL'),'evidence_count':len(bpf_objects),'severity':'critical'})
+ if any(prefixes.get(x) for x in ('sockops','connect4','connect6','sendmsg4','sendmsg6','recvmsg4','recvmsg6')) and disabled('CONFIG_CGROUP_BPF'):
+  mismatches.append({'feature':'cgroup/socket BPF program sections','config':'CONFIG_CGROUP_BPF','value':config_values.get('CONFIG_CGROUP_BPF'),'evidence_count':sum(prefixes.get(x,0) for x in ('sockops','connect4','connect6','sendmsg4','sendmsg6','recvmsg4','recvmsg6')),'severity':'high'})
  if prefixes.get('kprobe') and disabled('CONFIG_KPROBES'):
   mismatches.append({'feature':'kprobe program sections','config':'CONFIG_KPROBES','value':config_values.get('CONFIG_KPROBES'),'evidence_count':prefixes['kprobe'],'severity':'high'})
  if (prefixes.get('tp_btf') or prefixes.get('iter') or used_btf) and disabled('CONFIG_DEBUG_INFO_BTF'):
