@@ -41,7 +41,7 @@ The manual GSI workflow now uses the same bounded extractor covered by
 `tests/test_gsi_extract.py`; it no longer performs an unrestricted `unzip`/`7z` extraction
 inside the workflow shell.
 
-The artifact contains:
+The workflow accepts ext4, EROFS, F2FS, and unrecognized/future filesystem signatures. ext4/EROFS enter the editable-tree path; F2FS and unknown filesystems are preserved byte-for-byte as passthrough artifacts instead of being rejected. Passthrough means no A31 system recipe, filesystem conversion, or compatibility claim is made.\n\nThe artifact contains:
 
 - `source.sha256`: SHA-256 of the exact downloaded file (the complete archive/compressed
   payload when the input is an archive or compressed image).
@@ -56,3 +56,16 @@ not prove that the image is compatible with the A31 or boots. Synthetic unit tes
 path traversal resistance, duplicate-member rejection, gzip/XZ normalization, extraction limits,
 and source-vs-output checksum semantics. The actual remote GSI workflow still requires an
 authorized URL and a real workflow run before it can be called end-to-end verified.
+
+
+## Stage 3 — APEX/CAPEX compatibility audit
+
+The compatibility engine's stage 3 now calls `tools/apex_audit.py`. It inspects APEX and CAPEX container structure without extracting or replacing signed payloads:
+
+- Flat APEX: checks for exactly one `apex_manifest.pb`, `apex_payload.img`, and `apex_pubkey`.
+- CAPEX: checks for exactly one `original_apex` wrapper member.
+- Records container SHA-256, member names/sizes, and hashes for bounded metadata members.
+- Reports incomplete/opaque containers as review findings instead of silently skipping them.
+- Does not claim cryptographic signature validity, payload ABI compatibility, or runtime activation.
+
+The GSI workflow attaches `apex-audit.json` and the 20-stage `compat-report.json` to the image artifact. In passthrough mode the reports explicitly say that filesystem-tree analysis was not run.
