@@ -93,3 +93,11 @@ Key inventory findings (review candidates, not automatic repair instructions):
 - Four identity properties were absent from all build.prop files: `ro.vndk.version`, `ro.product.device`, `ro.product.model`, and `ro.build.fingerprint`. Their values must come from verified device/vendor identity rather than guessed defaults.
 
 The first HAL-specific scanner initially missed child-element VINTF names and symlinked directories; the first BPF inventory also missed symlinked trees. These are fixed in the current scanner. The ABI comparator now separates 32-bit and 64-bit libraries and checks dependencies against the complete library inventory. The fresh GSI run is the authoritative recheck for these corrected reports.
+
+## Follow-up audit after scanner fixes — run #130
+
+GitHub Actions run 47509768538, commit 125fbc87aa4e89b280fa772b2807d3fd6956d858, completed the 20-stage compatibility engine and uploaded a fresh report artifact. The refreshed report retained the same measured counts: 484 VINTF declarations, 895 target-system HAL-related ELF files, 703 Lumi donor HAL-related ELF files, 25 init service declarations, 53 structurally complete APEX containers, and 37 BPF ELF64 objects with BTF/BTF.ext. It again recorded the INTERNET-to-inet mapping as already correct and no system-tree changes from the repair rounds.
+
+The symlink-aware linker scan still found zero files matching ld.config* or linker.config.json in either the GSI system tree or the Lumi donor tree. This is now a result of the broader traversal, not the earlier pathlib-only scan blind spot; it does not prove that no runtime linker configuration is supplied through other mechanisms. The refreshed scan remains read-only.
+
+The refreshed BPF inventory did not establish kernel compatibility: the exact generated .config and booted-kernel verifier evidence are still absent. No HAL, linker, APEX or BPF payload changes were applied. At the latest status check, the image repack stage was still running, so final image upload and physical boot remain unverified.
