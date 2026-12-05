@@ -55,12 +55,12 @@ jobs:
           [ "${#L}" -ge 1 ] && [ "${#L}" -le 60 ] || { echo "::error::label must be 1-60 characters"; exit 1; }
           [[ "$L" =~ ^[A-Za-z0-9._-]+([[:space:]][A-Za-z0-9._-]+)*$ ]] || { echo "::error::label may contain letters, numbers, dots, underscores, hyphens, and single spaces between words"; exit 1; }
 
-      - name: Free disk space
+      - name: Check available disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
-                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost /opt/az 2>/dev/null || true
-          sudo docker image prune -af 2>/dev/null || true
-          df -h / | tail -1
+          set -e
+          df -h / | tee "$GITHUB_STEP_SUMMARY"
+          AVAIL=$(df -Pk / | awk 'END {print $4}')
+          [ "$AVAIL" -ge 12000000 ] || { echo "::error::At least 12 GB free disk is required"; exit 1; }
 
       - name: Install tools
         run: |
@@ -383,7 +383,7 @@ jobs:
           echo ">> uploading $F ($SZ) to GoFile ..."
           SRV=$(curl -s https://api.gofile.io/servers | grep -oE '"name":"[a-z0-9-]+"' | head -1 | cut -d'"' -f4)
           [ -z "$SRV" ] && SRV=store1
-          R=$(curl -s --retry 3 --retry-delay 5 -F "file=@$F" "https://${SRV}.gofile.io/contents/uploadfile")
+          R=$(curl -fsS --connect-timeout 30 --max-time 900 --retry 2 --retry-all-errors --retry-delay 10 -F "file=@$F" "https://${SRV}.gofile.io/contents/uploadfile")
           GF=$(echo "$R" | grep -oE '"downloadPage":"[^"]+"' | head -1 | cut -d'"' -f4)
           {
             echo ""
