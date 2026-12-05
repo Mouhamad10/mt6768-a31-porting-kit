@@ -15,4 +15,11 @@ class GsiWorkflowTests(unittest.TestCase):
   for index,script in enumerate(scripts):
    result=subprocess.run(['bash','-n'],input=script,text=True,capture_output=True)
    self.assertEqual(result.returncode,0,f"shell syntax error in workflow run step {index}: {result.stderr}")
+ def test_workflow_preserves_unknown_filesystems_and_sizes_ext4_dynamically(self):
+  text=WORKFLOW.read_text()
+  self.assertIn('SRC=passthrough',text)
+  self.assertIn('Passthrough SHA256 verified',text)
+  self.assertIn('TREE_BYTES="$(sudo du -sb sysroot',text)
+  self.assertNotIn('truncate -s 7G',text)
+  self.assertIn('7z',text)
 if __name__=='__main__':unittest.main()
