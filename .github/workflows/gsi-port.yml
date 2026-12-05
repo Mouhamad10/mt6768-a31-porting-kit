@@ -168,9 +168,8 @@ jobs:
 
       - name: Free disk space
         run: |
-          timeout 90s sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
-                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost /opt/az 2>/dev/null || true
-          timeout 30s sudo docker image prune -af 2>/dev/null || true
+          timeout --kill-after=5s 75s sudo bash -c 'rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/share/boost /opt/az' 2>/dev/null || true
+          timeout --kill-after=5s 20s sudo docker image prune -af 2>/dev/null || true
           df -h / | tail -1
 
       - name: Install tools
