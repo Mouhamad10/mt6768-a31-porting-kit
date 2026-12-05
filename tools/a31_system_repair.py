@@ -106,7 +106,8 @@ def round2_hal(root,vendor_root=None):
      interfaces=[]
      for it in h:
       if it.tag.split('}')[-1]=='interface':
-       interfaces.append({'name':it.attrib.get('name'),'instances':[(q.text or '').strip() for q in it if q.tag.split('}')[-1]=='instance']})
+       iname=it.attrib.get('name') or next(((q.text or '').strip() for q in it if q.tag.split('}')[-1]=='name' and (q.text or '').strip()),None)
+       interfaces.append({'name':iname,'instances':[(q.text or '').strip() for q in it if q.tag.split('}')[-1]=='instance']})
      entries.append({'kind':kind,'file':rel,'package':package,'format':h.attrib.get('format'),'transport':tr,'versions':versions,'fqnames':fqnames,'interfaces':interfaces})
    except (ET.ParseError,OSError) as exc:
     if p.name.lower().startswith(('manifest','compatibility_matrix')) or 'vintf' in str(p).lower():
