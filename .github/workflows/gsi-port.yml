@@ -178,7 +178,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             android-sdk-libsparse-utils xz-utils zstd p7zip-full unzip wget \
-            erofs-utils e2fsprogs zip file lz4 xxd binutils bpftool llvm secilc
+            erofs-utils e2fsprogs zip file lz4 xxd binutils linux-tools-common linux-tools-generic llvm secilc
           # Ubuntu 24.04 secilc 3.5 cannot parse Android 17 nlmsg permissionx CIL.
           # Use the signed Ubuntu archive's matching SELinux 3.11 compiler/library pair.
           echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu stonking main universe" | sudo tee /etc/apt/sources.list.d/selinux-stonking.list
@@ -523,13 +523,16 @@ jobs:
           set -euo pipefail
           cd work
           OBJDUMP="$(command -v llvm-objdump || command -v llvm-objdump-18 || command -v llvm-objdump-19 || true)"
+          BPFT="$(find /usr/lib/linux-tools -type f -name bpftool -perm -111 -print -quit)"
           test -n "$OBJDUMP" || { echo "::error::LLVM objdump is required for BPF instruction decoding"; exit 1; }
+          test -n "$BPFT" || { echo "::error::Versioned bpftool binary was not installed"; exit 1; }
+          "$BPFT" version
           sudo python3 ../kit/tools/bpf_system_audit.py sysroot \
             --kernel-source kernel-evidence \
             --kernel-config kernel-evidence/arch/arm64/configs/a31_defconfig \
             --workdir bpf-system-audit-work \
             --output bpf-system-audit.json \
-            --objdump "$OBJDUMP" --readelf readelf --bpftool bpftool
+            --objdump "$OBJDUMP" --readelf readelf --bpftool "$BPFT"
           sudo python3 ../kit/tools/bpf_boot_chain_audit.py sysroot \
             --apex-root bpf-system-audit-work \
             --output bpf-boot-chain-audit.json
