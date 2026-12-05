@@ -8,6 +8,22 @@ class EngineTests(unittest.TestCase):
         if proc.returncode: raise AssertionError(proc.stderr or proc.stdout)
         return json.loads((pathlib.Path(cwd)/"compat-report.json").read_text())
 
+    def test_stage3_integrates_apex_container_audit(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); (root/"system").mkdir()
+            apex=root/"system"/"apex"/"com.example.apex"; apex.parent.mkdir()
+            with zipfile.ZipFile(apex,"w") as z:
+                z.writestr("apex_manifest.pb",b"manifest")
+                z.writestr("apex_payload.img",b"payload")
+                z.writestr("apex_pubkey",b"public-key")
+            before=apex.read_bytes()
+            data=self.run_engine(root,td)
+            stage=next(x for x in data["stages"] if x["stage"]=="3-apex")
+            self.assertEqual(stage["status"],"audit")
+            self.assertEqual(stage["details"]["count"],1)
+            self.assertEqual(stage["details"]["items"][0]["status"],"structurally-complete")
+            self.assertEqual(apex.read_bytes(),before)
     def test_density_idempotence_and_ten_stages(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); (root/"system").mkdir()
@@ -143,7 +159,7 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(before,after,"audit stages must not mutate source files")
 
 
-    def test_workflow_has_eroFS_tree_processing_and_no_passthrough(self):
+    def test_workflow_keeps_eroFS_processing_and_accepts_passthrough(self):
         workflow=pathlib.Path(__file__).resolve().parents[2]/".github"/"workflows"/"gsi-port.yml"
         text=workflow.read_text()
         self.assertIn('mount -t erofs -o loop,ro system.raw sysroot',text)
@@ -151,6 +167,10 @@ class EngineTests(unittest.TestCase):
         self.assertIn('SRC=(mount|tree)',text)
         self.assertIn('mkfs.erofs -zlz4hc',text)
         self.assertNotIn('echo "SRC=image" > src.txt',text)
-        self.assertIn('No extracted source tree to repack',text)
+        self.assertIn('echo "SRC=passthrough" > src.txt',text)
+        self.assertIn('Passthrough SHA256 verified',text)
+        self.assertIn('No extracted source tree or passthrough payload',text)
+        extractor=pathlib.Path(__file__).resolve().parents[2]/"tools"/"gsi_extract.py"
+        self.assertIn("'7z','x','-so'",extractor.read_text())
 
 if __name__=="__main__": unittest.main()

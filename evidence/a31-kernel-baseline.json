@@ -1,0 +1,13 @@
+{
+  "schema": "a31-kernel-defconfig-provenance-v1",
+  "repository": "SN-Abdullah-Al-Noman/SM-A315F",
+  "branch": "A315FXXS5DXB1",
+  "commit": "66a5095b691ea5df4c416eedc6fa11890e6ce622",
+  "defconfig_path": "arch/arm64/configs/a31_defconfig",
+  "defconfig_blob_sha": "9849f31fc26d57dd1ecb7fd448ad83d182d6a98b",
+  "build_script_path": "build_kernel.sh",
+  "build_script_blob_sha": "2608c4ff10b01ae5ac6d047bb911bd3e32da3a59",
+  "build_script_selects": "a31_defconfig",
+  "kernel_version": "4.14.186",
+  "note": "Reference defconfig only. build_kernel.sh generates out/.config; this file is not the final generated config and is not proof of the config in a flashed boot image."
+}

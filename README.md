@@ -108,6 +108,15 @@ these two.
 New here? Read [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) — what the repo is, every feature, and exactly how to run the three GitHub Actions.
 
 
+## 2026-12-05 — CI path coverage and GSI input provenance
+
+- Corrected `.github/workflows/port-evidence-pipeline-tests.yml`: removed duplicate path filters and added the linker namespace auditor plus its regression test to both push and pull-request path filters.
+- GitHub Actions run [47500479539](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47500479539) passed all five test groups, including linker namespace audit tests.
+- Pull-request validation on this branch also passed: [A31 GSI Port Engine #47500564099](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47500564099), [Compatibility Engine #47500564088](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47500564088), [ELF audit #47500564117](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47500564117), and [Port Evidence Pipeline #47500564141](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47500564141). All completed successfully; the evidence pipeline executed all five test groups, including the linker namespace audit.
+- Updated the manual GSI port workflow to calculate the downloaded source payload SHA-256 before normalization removes the original download, and include the checksum/provenance sidecars alongside the rebuilt image artifact.
+- The source-checksum artifact change is committed but the GSI workflow is restricted to `main`; it has not yet been exercised by a workflow run from this feature branch. It must be validated on the next authorized main-branch run before being treated as runtime-verified.
+- No image was downloaded or modified in this change; no device boot or flash validation is claimed.
+
 ## GSI Port Engine development log
 
 ### 2026-11-27 — permissive GSI intake foundation (MT6768 / Helio P65 / Galaxy A31 SM-A315F)
@@ -328,3 +337,76 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 - **Stage 12:** Expanded filesystem validation for symlink escapes, dangling links, duplicate properties, hashes, and malformed init-line indicators. Result levels remain filesystem-only and do not represent boot validation.
 - **CI:** The Compatibility Engine tests and A31 Port Engine validation workflow passed on the tested commits; ELF audit comparison tests also passed. Confirmed workflow jobs succeeded.
 - **Limitations:** No real-GSI execution, Android boot test, ABI/linker namespace validation, HAL runtime test, or SELinux policy compilation is claimed.
+
+
+### 2026-12-05 — GSI source-integrity hardening (feature branch)
+
+- Routed ZIP/TAR/7z extraction and decompression through the bounded `tools/gsi_extract.py` implementation. 7z support was retained (streamed member extraction); archive paths are not expanded into the workspace.
+- The workflow compares the downloaded-source SHA-256 against `extract-report.json`. ext4/EROFS enter the editable-tree path; F2FS and unknown/future filesystem signatures are accepted in byte-preserving passthrough mode rather than rejected. ZIP/TAR/7z support remains enabled; 7z members are streamed through the bounded extractor. The artifact carries `source.sha256`, `source-provenance.txt`, and `extract-report.json`.
+- Added regression assertions that distinguish the complete downloaded archive hash from the selected image-member/output hash; added the GSI extractor test file and its implementation dependencies to the evidence-pipeline CI path filters and test commands.
+- The source-provenance sidecar is preserved through packaging rather than overwritten with a reduced one-line record.
+- **Validation:** PR Port Evidence Pipeline run [47501015181](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47501015181) completed successfully; all six test groups passed, including the new `test_gsi_extract.py` suite. Compatibility Engine run [47501015163](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47501015163) and ELF audit run [47501015197](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47501015197) also passed. The A31 GSI Port Engine validation run [47501015192](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47501015192) was still in progress at the time of this update. No real GSI image was downloaded or modified, and no A31 boot/flash result is claimed.
+
+
+### 2026-12-05 — permissive GSI intake and Stage 3 APEX audit
+
+- GSI acceptance is no longer gated on ext4/EROFS recognition. ext4 and EROFS remain editable; F2FS and unknown/future filesystems are accepted and published unchanged with a verified SHA-256 passthrough path.
+- Retained 7z archive extraction. Added archive-member fallback for noncanonical vendor names: canonical system image names first, then image-like members, then the largest non-metadata member. Ambiguous duplicate members remain rejected.
+- Added tests for noncanonical ZIP/TAR member names, nested `.tar.gz`, bzip2, F2FS and unknown-format preservation, and retained mocked 7z streaming extraction. Added Zstandard decompression support through the installed `zstd` utility.
+- Completed compatibility stage 3 with `tools/apex_audit.py`: structural APEX/CAPEX inspection (manifest, payload, public key, CAPEX original_apex), container hashes, member metadata, and explicit signature/runtime limitations. No signed APEX payload is rewritten or replaced.
+- Added APEX audit results to the GSI artifact and added both GSI intake and APEX audit suites to Port Evidence CI.
+- Rewrote `docs/06-gsi-porting.md` to remove the former ext4/EROFS-only acceptance claim and document passthrough semantics, 7z retention, provenance, and stage 3.
+- Validation passed: Port Evidence Pipeline [47502249813](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502249813) (including extractor, APEX/CAPEX, and GSI workflow YAML/shell syntax suites); Compatibility Engine [47502249742](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502249742) (20-stage engine including stage-3 APEX integration); A31 GSI Port Engine validation [47502249702](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502249702); and ELF audit [47502249807](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502249807). No real GSI was downloaded in this commit series; no A31 boot/flash result is claimed.
+
+### 2026-12-05 — GSI archive selection and TAR detection hardening
+
+- Replaced the `ustar`-magic-only TAR probe with Python's TAR parser in uncompressed mode. This recognizes legacy pre-ustar V7 TAR headers while requiring at least one parsed member, preventing arbitrary raw payloads from being misclassified as empty TAR archives. Compressed TAR streams remain handled by the existing decompression pipeline.
+- Made canonical image selection fail closed when an archive contains multiple canonical system-image paths instead of silently selecting one. Generic vendor-named payload fallback remains available when no canonical image is present.
+- Added regression coverage for legacy V7 TAR, ambiguous canonical image paths, and the existing archive formats. CI exposed issues in the initial regression fixture/detector; both were corrected and the final head passed.
+- Final feature-branch validation at `4ada8bde7fcc451ae25f0d88adbc46cff7a57839`:
+  - Port Evidence Pipeline: [47502937117](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502937117) — success.
+  - A31 GSI Port Engine: [47502937064](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502937064) — success.
+  - Compatibility Engine: [47502937225](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502937225) — success.
+  - ELF audit comparison: [47502937095](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502937095) — success.
+- These are synthetic/unit/CI validations. The manual `gsi-port.yml` has still not been run against a real GSI input in this change set, and no physical A31 flash/boot is claimed.
+
+### 2026-12-05 — three-round system repair engine (INET / linker / HAL / APEX / BPF)
+
+- Added tools/a31_system_repair.py and regression tests. Round 1 applies only the narrowly safe, idempotent android.permission.INTERNET -> inet platform.xml mapping with XML validation, atomic write, SHA-256 provenance and a rollback backup; linker namespaces are parsed but not guessed or rewritten.
+- Round 2 inventories HAL/VINTF/init/ELF evidence and can compare an explicitly supplied extracted vendor tree. It never copies guessed HAL binaries.
+- Round 3 inventories APEX/CAPEX and BPF ELF objects; exact kernel .config is optional and absence is reported as unknown. Signed APEX/CAPEX and kernel code are never modified from a system-image workflow.
+- The GSI workflow now emits three round reports and INET backups in the artifact. Six focused unit tests passed locally. GitHub Actions validation is pending; no A31 boot result is claimed.
+- Full scope and limitations: docs/a31-system-repair-rounds.md.
+### 2026-12-05 — read-only A31 Lumi donor comparison
+
+- The real-GSI workflow now fetches the published A31 SM-A315F Lumi vendor ext4 donor and verifies its compressed SHA-256 (`a4c0fa5756b62c7e4d55940aed2bdf33cd4077dd89c8fbc93b1365b73d0c76df`) before mounting read-only.
+- Round 2 compares system/vendor VINTF package/version/transport/FQName data, selected HAL ELF class/machine/SONAME/DT_NEEDED, basename-level provider availability, and linker namespace section inventories.
+- This remains evidence gathering, not a blind HAL port: no vendor HAL binary, linker directive, SELinux rule, APEX payload, or kernel code is copied or changed. Runtime namespace/symbol compatibility and BPF verifier compatibility remain unproven without device logs and exact booted kernel config.
+- Added a small `a31-system-audit-reports` GitHub Actions artifact, separate from the large system image, so the actual INET/linker/HAL/APEX/BPF reports can be retrieved and reviewed without downloading the multi-gigabyte image.
+
+### 2026-12-05 — A31 kernel BPF baseline linked to GSI audit
+
+- Verified A31 kernel source branch `A315FXXS5DXB1` at commit `66a5095b691ea5df4c416eedc6fa11890e6ce622`; `build_kernel.sh` selects `a31_defconfig`; Makefile version is 4.14.186.
+- Added the exact source defconfig snapshot and provenance metadata to `evidence/`. The GSI audit parses it as a reference baseline, never as the final generated `.config`.
+- Baseline: BPF, syscall, JIT, JIT_ALWAYS_ON, cgroup BPF, classifier BPF, BPF events and eBPF JIT enabled; NET_ACT_BPF disabled; DEBUG_INFO_BTF absent from the defconfig. The audit surfaces these gaps without changing kernel or system BPF files.
+### Real-GSI parser correction
+
+- Fixed VINTF child `<name>` parsing and separated manifest HAL declarations from compatibility-matrix requirements.
+- Expanded BPF inventory to `.bpf` and `.o` objects, including ELF machine/class/section metadata, and installed binutils in the GSI runner for `readelf`.
+- The first real run confirmed INTERNET already mapped to `inet` and found 53 APEX/CAPEX containers; its zero HAL/BPF counts were detector limitations, not absence claims.
+
+- First real-GSI report: 20 stages completed; density 420 was normalized in four build.prop files; 50 BPF-related and 27 SELinux candidates, 53 structurally complete APEX/CAPEX containers, 14 VINTF XML files, 155 init services, 493 duplicate library basenames, and 21 generic XML parse failures were inventoried. These are review findings, not blanket repair directives. The corrected symlink-aware/ABI-aware HAL, linker and BPF scanners are being rerun against the same GSI and Lumi donor.
+
+- Corrected donor-aware scan: 484 system VINTF entries vs 99 Lumi vendor entries; 37 ELF64 Linux-BPF objects, all carrying .BTF and .BTF.ext; 53 structurally complete APEX containers and no CAPEX containers. The 4.14.186 A31 defconfig reference lacks CONFIG_DEBUG_INFO_BTF, disables CONFIG_KPROBES and CONFIG_NET_ACT_BPF; the observed kprobe/BTF sections produce two feature-specific warnings. Exact built config/runtime verifier evidence remains mandatory. VINTF declaration and ELF candidate differences are inventory only, not compatibility verdicts.
+
+- Critical VINTF finding: the A31 Lumi vendor manifest declares FCM target-level 4, while the GSI system tree only exposes framework matrix levels 7, 8, 202404, 202504 and 202604. AOSP requires exact level equality; no level-4 framework matrix was found. Do not patch target-level blindly.
+- BPF feature audit: 37 BPF ELF objects carry BTF/BTF.ext; the selected A31 defconfig disables KPROBES despite one kprobe section and lacks DEBUG_INFO_BTF despite tp_btf/iterator sections. Exact built .config/runtime verifier evidence remains outstanding.
+
+- The repair engine now streams direct APEX and CAPEX-wrapped payload images to temporary files, mounts supported ext4/EROFS payloads read-only with nosuid/nodev/noexec, indexes `.so` providers by ABI, and discovers linker configs inside APEX (including Runtime APEX). Mount failures are reported; payloads are never modified. Dependency candidates are checked against extracted system/vendor trees plus successfully mounted APEX payloads, but still do not prove runtime namespace visibility or symbol compatibility. APEX signature trust and activation remain unverified.
+
+- APEX payload scan refinement: use matching `32-bit`/`64-bit` provider keys and parse linker namespaces from every mounted APEX containing `ld.config*`; initial pass mounted all 53 payloads, found five configs, and had zero mount errors.
+
+
+- The real GSI port workflow now emits both EROFS compression variants from the same edited system tree: LZ4HC (`system-a31-<label>.img`) and standard LZ4 (`system-a31-<label>-lz4.img`). Each image is independently mounted read-only and checked against the same complete content/link manifest and density assertion before upload. The standalone `gsi_analyze.py` rebuild CLI remains intentionally restricted to standard LZ4 or uncompressed output.
+
+- Latest integrated APEX scan (run #153): 53/53 payloads mounted read-only with zero scan errors; five APEX linker configs parsed; 1,063 APEX `.so` providers indexed (589 64-bit, 474 32-bit); the pre-expansion 52 DT_NEEDED not-found candidates now resolve by basename/ABI in the combined inventory (0 remain). This is not a runtime linker/symbol-resolution proof.

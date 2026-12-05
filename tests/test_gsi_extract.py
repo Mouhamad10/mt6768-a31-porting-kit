@@ -1,4 +1,4 @@
-import gzip, pathlib, tempfile, zipfile, unittest, lzma, io
+import bz2, gzip, pathlib, tempfile, zipfile, unittest, lzma, io, hashlib, tarfile
 from unittest.mock import patch
 from tools.gsi_extract import normalize, sparse_size
 class ExtractTests(unittest.TestCase):
@@ -12,6 +12,8 @@ class ExtractTests(unittest.TestCase):
    r=normalize(z,out);self.assertEqual(r['selected_member'],'nested/system.img');self.assertEqual(r['filesystem_hint'],'ext4')
    self.assertFalse((root/'escape.txt').exists());self.assertEqual((out/'system.img').read_bytes(),self.payload())
    self.assertFalse(r['filesystem_contents_extracted']);self.assertTrue((out/'extract-report.json').is_file())
+   self.assertEqual(hashlib.sha256(z.read_bytes()).hexdigest(),r['source_sha256'])
+   self.assertEqual(hashlib.sha256(self.payload()).hexdigest(),r['output_sha256'])
  def test_unknown_raw_preserved(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'input';s.write_bytes(b'opaque');r=normalize(s,root/'out')
@@ -20,6 +22,46 @@ class ExtractTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'payload.gz';s.write_bytes(gzip.compress(self.payload()));r=normalize(s,root/'out')
    self.assertEqual(r['transformations'],['gzip']);self.assertEqual((root/'out/system.img').read_bytes(),self.payload())
+   self.assertEqual(hashlib.sha256(s.read_bytes()).hexdigest(),r['source_sha256'])
+   self.assertEqual(hashlib.sha256(self.payload()).hexdigest(),r['output_sha256'])
+ def test_source_checksum_is_over_original_archive_not_selected_member(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'gsi.zip';payload=self.payload()
+   with zipfile.ZipFile(s,'w') as z:z.writestr('system.img',payload);z.writestr('metadata.txt','release metadata')
+   r=normalize(s,root/'out')
+   self.assertEqual(hashlib.sha256(s.read_bytes()).hexdigest(),r['source_sha256'])
+   self.assertNotEqual(r['source_sha256'],hashlib.sha256(payload).hexdigest())
+
+ def test_lz4_normalized_with_bounded_stream(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'payload.lz4';s.write_bytes(bytes.fromhex('04224d18')+b'compressed')
+   def fake_run(cmd,dst,limit):pathlib.Path(dst).write_bytes(self.payload())
+   with patch('tools.gsi_extract.shutil.which',side_effect=lambda name:'/fake/lz4' if name=='lz4' else None),patch('tools.gsi_extract.run_bounded',side_effect=fake_run):
+    r=normalize(s,root/'out')
+   self.assertEqual(r['transformations'],['lz4'])
+   self.assertEqual((root/'out/system.img').read_bytes(),self.payload())
+ def test_zstd_normalized_with_bounded_stream(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'payload.zst';s.write_bytes(bytes.fromhex('28b52ffd')+b'compressed')
+   def fake_run(cmd,dst,limit):
+    pathlib.Path(dst).write_bytes(self.payload())
+   with patch('tools.gsi_extract.shutil.which',side_effect=lambda name:'/fake/zstd' if name=='zstd' else None),patch('tools.gsi_extract.run_bounded',side_effect=fake_run):
+    r=normalize(s,root/'out')
+   self.assertEqual(r['transformations'],['zstd'])
+   self.assertEqual((root/'out/system.img').read_bytes(),self.payload())
+ def test_bzip2_normalized(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'payload.bz2';s.write_bytes(bz2.compress(self.payload()));r=normalize(s,root/'out')
+   self.assertEqual(r['transformations'],['bzip2']);self.assertEqual((root/'out/system.img').read_bytes(),self.payload())
+ def test_compressed_tar_archive_is_unpacked_in_two_stages(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);tarpath=root/'inner.tar'
+   with tarfile.open(tarpath,'w') as t:
+    payload=self.payload();info=tarfile.TarInfo('odd-name.bin');info.size=len(payload);t.addfile(info,io.BytesIO(payload))
+   s=root/'inner.tar.gz';s.write_bytes(gzip.compress(tarpath.read_bytes()));r=normalize(s,root/'out')
+   self.assertEqual(r['selected_member'],'odd-name.bin')
+   self.assertEqual(r['transformations'],['gzip','nested_archive_member'])
+   self.assertEqual((root/'out/system.img').read_bytes(),self.payload())
  def test_xz_normalized(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'payload.xz';s.write_bytes(lzma.compress(self.payload()));r=normalize(s,root/'out')
@@ -40,7 +82,7 @@ class ExtractTests(unittest.TestCase):
  
  def test_7z_stream_selection_mocked(self):
   with tempfile.TemporaryDirectory() as d:
-   root=pathlib.Path(d);src=root/'archive.7z';src.write_bytes(b'fake')
+   root=pathlib.Path(d);src=root/'archive.7z';src.write_bytes(bytes.fromhex('377abcaf271c')+b'fake')
    listing='Type = 7z\n\nPath = archive.7z\n\nPath = system.img\nSize = 3\nFolder = -\n\n'
    proc=type('Proc',(),{'stdout':io.BytesIO(b'abc'),'wait':lambda self:0,'kill':lambda self:None})()
    with patch('tools.gsi_extract.zipfile.is_zipfile',return_value=False),patch('tools.gsi_extract.tarfile.is_tarfile',return_value=False),patch('tools.gsi_extract.shutil.which',return_value='/fake/7z'),patch('tools.gsi_extract.subprocess.run',return_value=type('R',(),{'returncode':0,'stdout':listing})()),patch('tools.gsi_extract.subprocess.Popen',return_value=proc):
@@ -48,6 +90,55 @@ class ExtractTests(unittest.TestCase):
    self.assertEqual(r['selected_member'],'system.img')
    self.assertEqual((root/'out/system.img').read_bytes(),b'abc')
 
+ def test_archive_accepts_noncanonical_payload_name(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'vendor-name.zip';payload=self.payload()
+   with zipfile.ZipFile(s,'w') as z:z.writestr('release-notes.txt',b'notes');z.writestr('payload.bin',payload)
+   r=normalize(s,root/'out')
+   self.assertEqual(r['selected_member'],'payload.bin')
+   self.assertEqual((root/'out/system.img').read_bytes(),payload)
+ def test_tar_archive_generic_member_fallback(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'vendor.tar';payload=self.payload()
+   with tarfile.open(s,'w') as t:
+    info=tarfile.TarInfo('image-data.bin');info.size=len(payload);t.addfile(info,io.BytesIO(payload))
+   r=normalize(s,root/'out')
+   self.assertEqual(r['selected_member'],'image-data.bin')
+   self.assertEqual((root/'out/system.img').read_bytes(),payload)
+ def test_legacy_v7_tar_is_recognized(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'legacy-v7.tar';payload=self.payload()
+   # Start from a valid short-name GNU tar, remove its ustar magic/version,
+   # and recalculate the header checksum to produce a legacy V7 header.
+   with tarfile.open(s,'w',format=tarfile.GNU_FORMAT) as t:
+    info=tarfile.TarInfo('legacy-system.bin');info.size=len(payload);t.addfile(info,io.BytesIO(payload))
+   raw=bytearray(s.read_bytes())
+   raw[257:265]=b'\0'*8
+   raw[148:156]=b'        '
+   checksum=sum(raw[:512])
+   raw[148:156]=f'{checksum:06o}\0 '.encode()
+   s.write_bytes(raw)
+   r=normalize(s,root/'out')
+   self.assertEqual(r['selected_member'],'legacy-system.bin')
+   self.assertEqual((root/'out/system.img').read_bytes(),payload)
+ def test_multiple_canonical_image_paths_are_rejected(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'ambiguous.zip'
+   with zipfile.ZipFile(s,'w') as z:
+    z.writestr('first/system.img',self.payload())
+    z.writestr('second/system.img',self.payload())
+   with self.assertRaisesRegex(ValueError,'multiple canonical'):
+    normalize(s,root/'out')
+ def test_f2fs_and_unknown_filesystems_are_preserved(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);f2fs=bytearray(4096);f2fs[1024:1028]=bytes.fromhex('1020f5f2')
+   s=root/'f2fs.img';s.write_bytes(f2fs);r=normalize(s,root/'f2fs-out')
+   self.assertEqual(r['filesystem_hint'],'f2fs')
+   self.assertEqual((root/'f2fs-out/system.img').read_bytes(),bytes(f2fs))
+   raw=root/'future.img';raw.write_bytes(b'future-format')
+   r2=normalize(raw,root/'future-out')
+   self.assertEqual(r2['filesystem_hint'],'unknown')
+   self.assertEqual((root/'future-out/system.img').read_bytes(),b'future-format')
  def test_duplicate_zip_member_rejected(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'dup.zip'
