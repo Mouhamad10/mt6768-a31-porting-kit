@@ -705,11 +705,21 @@ The fresh exact-target audit collected **47 BPF ELF objects**: 37 under System a
 - Missing UAPI program types: `BPF_PROG_TYPE_FUSE`, `BPF_PROG_TYPE_SYSCALL`, `BPF_PROG_TYPE_TRACING`.
 - Missing attach types: `BPF_CGROUP_INET_SOCK_RELEASE`, `BPF_TRACE_ITER`, `BPF_TRACE_RAW_TP`.
 - Five helper IDs and seven helper prototypes are absent from the compared A31 source evidence. `CONFIG_KPROBES` and `CONFIG_NET_ACT_BPF` are disabled in the tracked defconfig; `CONFIG_FUSE_BPF` and `CONFIG_DEBUG_INFO_BTF` are not established.
-- The ten tethering APEX objects have no global loader-version metadata in the extracted payload, so the audit cannot certify them as active for loader v47. Their per-object BPF section/UAPI requirements are not a substitute for the missing loader metadata.
+- Correction to the first Run 47521504743 report: the ten tethering APEX objects use modern `.android_progs` and `.android_maps` ELF sections, not the legacy `.progs` / `maps` format. BTF confirms `bpf_prog_def` and `bpf_map_def` structures (180-byte records). The first parser incorrectly reported missing legacy/global metadata. The analyzer now recognizes these modern sections and reports `REVIEW_REQUIRED_MODERN_ANDROID_METADATA_UNPARSED` rather than a false metadata incompatibility; full modern record decoding remains pending.
 - Init evidence shows the APEX `mdnsd_netbpfload` service, a platform `bpfloader` service whose command is `/system/bin/false`, and a `wait_for_prop bpf.progs_loaded 1` path with no property setter found in the scanned init actions. The boot-chain report explicitly does not prove runtime execution.
 - The guarded bpfloader stopgap made **no change** because the platform service is already stubbed; no loader was re-enabled and no BPF object was deleted.
 
 This gate is not safe to close with a System-only guess. System files cannot add missing kernel verifier/UAPI/helper/BTF support. Do not advance the ordered HAL phase or remove mixed BPF objects until the exact booted-kernel configuration/runtime evidence and a tested safe loader path exist. The signed tethering APEX remains untouched.
+
+### Hard Android 17 kernel-release gate (newly verified)
+
+The GSI reports `ro.build.version.sdk=37` / Android 17. The A31 kernel source Makefile still identifies the actual kernel release as **4.14.186**; the branch name or backported BPF code does not change the kernel release returned by `uname`. The BPF auditor previously assumed 5.4.186; that assumption was wrong and has been removed. It now derives `VERSION`, `PATCHLEVEL`, and `SUBLEVEL` from the kernel Makefile and uses the AOSP `KVER(major, minor, patch)` encoding.
+
+AOSP Connectivity `NetBpfLoad.cpp` explicitly requires Linux **5.4+ for Android 25Q2 (SDK 36+)** and, for Android V+, restricts supported kernels to its listed LTS release floors (including 4.19.236, 5.4.186, 5.10.199, 5.15.136, 6.1.57, 6.6 and 6.12). SDK 37 is newer than both gates; Linux 4.14.186 is outside the supported set. See the AOSP checks in [NetBpfLoad.cpp](https://android.googlesource.com/platform/packages/modules/Connectivity/+/5f020a5ab853acf2a5a3ece263de716987c3f0d0/bpf/loader/NetBpfLoad.cpp) around the kernel-version checks.
+
+There is a second boot-chain issue: AOSP NetBpfLoad hands off to `/system/bin/bpfloader` after loading the networking APEX programs, and only its `done` path sets `bpf.progs_loaded=1`. In this System input, `/system/bin/bpfloader` resolves to `/system/bin/false`; therefore the platform-loader handoff cannot be treated as successful. The matching AOSP handoff/property code is in the same source file. This is static evidence, not a claim that the service has been invoked on-device.
+
+**Conclusion:** with the current Android 17 System and A31 4.14.186 kernel, Phase 1 cannot be certified or safely completed using System-only edits. Do not spoof the kernel version, disable the compatibility gate, delete BPF objects, or replace the loader with a no-op property setter. The required supported kernel release and a real compatible platform BPF loader must be resolved before moving to HAL.
 
 ### EROFS build and metadata verification
 
