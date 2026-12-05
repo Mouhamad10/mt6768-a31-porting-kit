@@ -67,7 +67,7 @@ Feed a kernel log (text or a binary ramoops/pmsg dump) to
 signatures and tells you which fault fired and where its fix is documented. See
 [`bring-up/boot-log-signatures.md`](bring-up/boot-log-signatures.md).
 
-## Current GSI Port Engine contract (authoritative as of 2026-12-04)
+## Current GSI Port Engine contract (authoritative as of 2026-12-05)
 
 This section describes the **current** `.github/workflows/gsi-port.yml` implementation. Older dated development-log entries below are historical snapshots; where they describe ZIP output, ext4 output, older compression support, or an earlier feature scope, this section and the current workflow file take precedence.
 
@@ -76,7 +76,8 @@ This section describes the **current** `.github/workflows/gsi-port.yml` implemen
 - Primary target profile: **Samsung Galaxy A31 SM-A315F**, MediaTek **MT6768 / Helio P65**, stock vendor baseline **Android 12 / A315FXXS5DXB1**, documented kernel baseline **4.14.186**.
 - The workflow is a **system-image-only** pipeline. Its final image artifact is exactly **`system.img` in EROFS**. It does not produce a flashable ZIP, boot/vendor/odm image, super image, or full firmware package.
 - EXT4 and EROFS are supported **source** filesystems for extraction/editing. The final output is EROFS only.
-- The stock vendor is not silently modified by this GSI workflow. Vendor/HAL/RIL/audio/camera/sensor/kernel incompatibilities that require vendor, boot, DT, or kernel changes are findings for a separate, explicitly authorized workflow.
+- The workflow uses a verified **SM-A315G / A315GXXU5DXJ1 Lumi image as a comparison-only donor**, not as the SM-A315F target vendor. It mounts the original donor read-only, runs cross-partition audits, and may patch only a separate writable comparison copy for a narrowly guarded bridge mutation. That artifact is never an A315F flash image. Exact A315FXXS5DXB1 vendor/ODM inputs remain required for target certification or target vendor edits.
+- Vendor/HAL/RIL/audio/camera/sensor/kernel incompatibilities that require target vendor, boot, DT, or kernel changes remain findings for a separate, explicitly authorized workflow.
 - A successful GitHub build is not proof of a successful Android boot, working radio/camera/audio, correct SELinux runtime behavior, or device-kernel EROFS compatibility.
 
 ### The correct GitHub Action
@@ -243,7 +244,7 @@ Keep PR #12 in Draft until the missing target-specific and physical-device evide
 
 ## Activity log
 
-### 2026-12-04 — EROFS-only output, fatal boot signatures and bounded evidence consistency
+### 2026-12-05 — EROFS-only output, fatal boot signatures and bounded evidence consistency
 
 1. Restricted the main GSI workflow to produce exactly `system.img` as EROFS. The previous ext4 output path and output-format selector were removed; ext4 remains a supported *source* filesystem for extraction and editing. LZ4/LZ4HC selection and levels 1–12 remain available.
 2. Extended the read-only property-context audit to report duplicate prefix keys separately from duplicate exact keys, including conflicting prefix contexts across partition files. Added regression coverage for the duplicate `init.svc.vendor.wvkprov_server_hal` case.
