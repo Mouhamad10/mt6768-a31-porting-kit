@@ -615,7 +615,6 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
         if m:
             progs_index=int(m.group(1)); break
     progs_raw=extract_elf_section(path,".progs",objcopy) if ".progs" in sections else None
-    sym_rc,sym_text,_sym_err=run_cmd([readelf,"-W","-s",str(path)],30)
     prog_symbols=parse_progs_symbols(sym_text,progs_index) if sym_rc==0 else []
     progs_status,program_definitions=parse_bpf_prog_defs(progs_raw,prog_symbols,programs)
     if ".BTF" in sections:
