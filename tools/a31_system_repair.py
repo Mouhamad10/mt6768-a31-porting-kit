@@ -82,7 +82,7 @@ def round2_hal(root,vendor_root=None):
      for it in h:
       if it.tag.split('}')[-1]=='interface':
        interfaces.append({'name':it.attrib.get('name'),'instances':[(q.text or '').strip() for q in it if q.tag.split('}')[-1]=='instance']})
-     entries.append({'file':rel,'package':h.attrib['name'],'format':h.attrib.get('format'),'transport':tr,'versions':versions,'fqnames':fqnames,'interfaces':interfaces})
+     entries.append({'kind':kind,'file':rel,'package':name,'format':h.attrib.get('format'),'transport':tr,'versions':versions,'fqnames':fqnames,'interfaces':interfaces,'optional':h.attrib.get('optional')})
    except (ET.ParseError,OSError) as exc: errors.append({'file':rel,'error':str(exc)})
   return entries,errors
  def relevant_so(base):
@@ -91,33 +91,30 @@ def round2_hal(root,vendor_root=None):
   for p in sorted(base.rglob('*.so')):
    if not rx.search(p.name): continue
    item={'path':str(p.relative_to(base)),'basename':p.name,'sha256':None,'size':None,'elf_class':None,'machine':None,'soname':None,'needed':[],'readelf_status':'not-run'}
-   # Android system images can contain dangling symlinks. Record them as evidence;
-   # do not dereference/hash them and do not abort the complete audit.
    if p.is_symlink():
-    item['symlink_target']=os.readlink(p)
-    if not p.exists():
-     item['readelf_status']='broken-symlink'
-     found.append(item)
-     continue
+    try: item['symlink_target']=os.readlink(p)
+    except OSError: item['symlink_target']=None
    try:
-    if not p.is_file():
+    st=p.stat()
+    if not stat.S_ISREG(st.st_mode):
      item['readelf_status']='not-a-regular-file'
-     found.append(item)
-     continue
-    item['sha256']=sha256(p); item['size']=p.stat().st_size
-    r=subprocess.run(['readelf','-h','-d',str(p)],capture_output=True,text=True,timeout=20)
-    if r.returncode==0:
-     m=re.search(r'^\s*Class:\s*(.+)$',r.stdout,re.M); item['elf_class']=m.group(1).strip() if m else None
-     m=re.search(r'^\s*Machine:\s*(.+)$',r.stdout,re.M); item['machine']=m.group(1).strip() if m else None
-     m=re.search(r'\(SONAME\).*\[(.*?)\]',r.stdout); item['soname']=m.group(1) if m else None
-     item['needed']=re.findall(r'\(NEEDED\).*\[(.*?)\]',r.stdout); item['readelf_status']='ok'
+     found.append(item); continue
+    item['size']=st.st_size
+    item['sha256']=sha256(p)
+    q=subprocess.run(['readelf','-h','-d',str(p)],capture_output=True,text=True,timeout=20)
+    if q.returncode==0:
+     m=re.search(r'^\s*Class:\s*(.+)$',q.stdout,re.M); item['elf_class']=m.group(1).strip() if m else None
+     m=re.search(r'^\s*Machine:\s*(.+)$',q.stdout,re.M); item['machine']=m.group(1).strip() if m else None
+     m=re.search(r'\(SONAME\).*\[(.*?)\]',q.stdout); item['soname']=m.group(1) if m else None
+     item['needed']=re.findall(r'\(NEEDED\).*\[(.*?)\]',q.stdout); item['readelf_status']='ok'
     else:
-     item['readelf_status']='not-elf-or-readelf-error'; item['readelf_error']=r.stderr[-500:]
+     item['readelf_status']='not-elf-or-readelf-error'; item['readelf_error']=q.stderr[-500:]
+   except FileNotFoundError as exc:
+    item['readelf_status']='broken-symlink' if p.is_symlink() else 'file-not-found'; item['readelf_error']=str(exc)
    except (OSError,subprocess.SubprocessError) as exc:
     item['readelf_status']='file-read-error'; item['readelf_error']=str(exc)
    found.append(item)
   return found
-
  root=pathlib.Path(root)
  target_vintf,target_vintf_errors=read_vintf(root)
  target_rc=[]
@@ -135,11 +132,10 @@ def round2_hal(root,vendor_root=None):
   if not vendor_root.is_dir(): raise ValueError('--vendor-tree must be an extracted directory')
   vendor_vintf,vendor_vintf_errors=read_vintf(vendor_root)
   vendor_so=relevant_so(vendor_root)
-  target_manifest=[x for x in target_vintf if x.get('kind')=='manifest']
-  vendor_manifest=[x for x in vendor_vintf if x.get('kind')=='manifest']
-  def vintf_key(x): return (x['package'],tuple(x['versions']),x.get('transport'),tuple(x['fqnames']))
-  target_keys={vintf_key(x) for x in target_manifest}
-  vendor_keys={vintf_key(x) for x in vendor_manifest}
+  target_manifest=[x for x in target_vintf if x['kind']=='manifest']
+  vendor_manifest=[x for x in vendor_vintf if x['kind']=='manifest']
+  def vintf_key(x): return (x['package'],tuple(x['versions']),x.get('transport'),tuple(x['fqnames']),x.get('format'))
+  target_keys={vintf_key(x) for x in target_manifest}; vendor_keys={vintf_key(x) for x in vendor_manifest}
   target_names={x['basename'] for x in target_so}; vendor_names={x['basename'] for x in vendor_so}
   target_sonames={x['soname'] for x in target_so if x['soname']}; vendor_sonames={x['soname'] for x in vendor_so if x['soname']}
   providers={p.name for p in root.rglob('*.so')}|{p.name for p in vendor_root.rglob('*.so')}
@@ -149,8 +145,9 @@ def round2_hal(root,vendor_root=None):
     for needed in lib['needed']:
      if needed not in providers: unresolved.append({'object':lib['path'],'needed':needed,'scope':scope,'status':'basename-not-found-in-either-tree'})
   result['vendor_comparison']={'vendor_vintf':vendor_vintf,'vendor_vintf_errors':vendor_vintf_errors,'vendor_hal_elf':vendor_so,
-   'system_only_vintf':[{'package':x[0],'versions':list(x[1]),'transport':x[2],'fqnames':list(x[3])} for x in sorted(target_keys-vendor_keys,key=repr)],
-   'vendor_only_manifest_hal':[{'package':x[0],'versions':list(x[1]),'transport':x[2],'fqnames':list(x[3])} for x in sorted(vendor_keys-target_keys,key=repr)],
+   'system_manifest_hal_count':len(target_manifest),'vendor_manifest_hal_count':len(vendor_manifest),
+   'system_only_manifest_hal':[{'package':x[0],'versions':list(x[1]),'transport':x[2],'fqnames':list(x[3]),'format':x[4]} for x in sorted(target_keys-vendor_keys,key=repr)],
+   'vendor_only_manifest_hal':[{'package':x[0],'versions':list(x[1]),'transport':x[2],'fqnames':list(x[3]),'format':x[4]} for x in sorted(vendor_keys-target_keys,key=repr)],
    'system_hal_library_basenames_missing_from_vendor':sorted(target_names-vendor_names),
    'vendor_hal_library_basenames_missing_from_system':sorted(vendor_names-target_names),
    'system_sonames_missing_from_vendor':sorted(target_sonames-vendor_sonames),
@@ -161,9 +158,8 @@ def round2_hal(root,vendor_root=None):
    'system_namespace_sections':[x.get('section') for x in sys_link.get('sections',[]) if str(x.get('section','')).startswith('namespace.')],
    'vendor_namespace_sections':[x.get('section') for x in ven_link.get('sections',[]) if str(x.get('section','')).startswith('namespace.')],
    'limitations':['Static section comparison only; namespace selection, properties and runtime linker visibility are not resolved.']}
- result['limitations']=['ELF DT_NEEDED matching is basename-only and does not prove namespace visibility, symbol-version compatibility or loadability.','VINTF is a static declaration comparison, not a full compatibility-matrix solver.','No HAL binary, init service, SELinux rule or linker directive was changed. A runtime fix requires exact boot logs and interface-specific evidence.']
+ result['limitations']=['Manifest HAL declarations are compared separately from compatibility-matrix requirements.','ELF DT_NEEDED matching is basename-only and does not prove namespace visibility, symbol-version compatibility or loadability.','VINTF is a static declaration comparison, not a full compatibility-matrix solver.','No HAL binary, init service, SELinux rule or linker directive was changed. A runtime fix requires exact boot logs and interface-specific evidence.']
  return result
-
 def round3_apex_bpf(root,kernel_config=None,kernel_defconfig=None):
  apex=[]
  for p in sorted(root.rglob('*')):
@@ -182,78 +178,25 @@ def round3_apex_bpf(root,kernel_config=None,kernel_defconfig=None):
    apex.append(item)
  bpf=[]
  for p in sorted(root.rglob('*')):
-  if not p.is_file(): continue
   rel=p.relative_to(root).as_posix().lower()
-  if p.suffix.lower() in ('.o','.bpf') and ('bpf' in rel or '/bpf/' in '/'+rel):
-   item={'path':str(p.relative_to(root)),'extension':p.suffix.lower(),'size':p.stat().st_size,'sha256':sha256(p),'elf':False,'machine':None,'elf_class':None,'sections':[]}
-   try:
+  if p.suffix.lower() not in ('.o','.bpf') or ('bpf' not in rel and '/bpf/' not in '/'+rel): continue
+  item={'path':str(p.relative_to(root)),'extension':p.suffix.lower(),'size':None,'sha256':None,'elf':False,'machine':None,'elf_class':None,'sections':[]}
+  try:
+   if not p.is_file():
+    item['status']='not-a-regular-file'
+   else:
+    item['size']=p.stat().st_size; item['sha256']=sha256(p)
     with p.open('rb') as f: item['elf']=f.read(4)==b'\x7fELF'
     if item['elf']:
-     r=subprocess.run(['readelf','-h','-S',str(p)],capture_output=True,text=True,timeout=20)
-     m=re.search(r'^\s*Machine:\s*(.+)
-   except (OSError,subprocess.SubprocessError) as exc: item['error']=str(exc)
-   bpf.append(item)
- keys=('CONFIG_BPF','CONFIG_BPF_SYSCALL','CONFIG_BPF_JIT','CONFIG_BPF_JIT_ALWAYS_ON','CONFIG_CGROUP_BPF','CONFIG_NET_CLS_BPF','CONFIG_NET_ACT_BPF','CONFIG_BPF_EVENTS','CONFIG_BPF_LSM','CONFIG_DEBUG_INFO_BTF','CONFIG_HAVE_EBPF_JIT','CONFIG_NETFILTER_XT_MATCH_BPF')
- def parse_config(path,missing):
-  data=pathlib.Path(path).read_text(errors='replace'); values={}
-  for k in keys:
-   m=re.search(rf'(?m)^{re.escape(k)}=(.*)$',data)
-   values[k]=m.group(1) if m else ('not-set' if f'# {k} is not set' in data else missing)
-  return values
- config={}; defconfig={}; blockers=[]; reference_gaps=[]
- if kernel_config:
-  cfg=pathlib.Path(kernel_config)
-  if not cfg.is_file(): raise ValueError('--kernel-config does not exist')
-  config=parse_config(cfg,'unknown')
-  if config.get('CONFIG_BPF')!='y' or config.get('CONFIG_BPF_SYSCALL')!='y': blockers.append('exact kernel config does not explicitly enable CONFIG_BPF and CONFIG_BPF_SYSCALL')
- if kernel_defconfig:
-  cfg=pathlib.Path(kernel_defconfig)
-  if not cfg.is_file(): raise ValueError('--kernel-defconfig does not exist')
-  defconfig={'path':str(cfg),'sha256':sha256(cfg),'values':parse_config(cfg,'not-present-in-defconfig'),'is_final_build_config':False}
-  if defconfig['values'].get('CONFIG_NET_ACT_BPF')=='not-set': reference_gaps.append('CONFIG_NET_ACT_BPF is disabled in the selected A31 defconfig')
-  if defconfig['values'].get('CONFIG_DEBUG_INFO_BTF')=='not-present-in-defconfig': reference_gaps.append('CONFIG_DEBUG_INFO_BTF is not present in the selected A31 defconfig')
- assessment=('exact built config inspected; runtime verifier/helper/map compatibility still requires booted-kernel evidence' if kernel_config else
-  'A31 build defconfig reference inspected; not the final generated .config and not proof of booted-kernel features' if kernel_defconfig else
-  'BLOCKED: neither exact target .config nor reference defconfig supplied')
- return {'schema':'a31-apex-bpf-compat-evidence-v2','apex_capex':apex,'bpf_objects':bpf,'kernel_config':config,'kernel_config_supplied':bool(kernel_config),
-  'kernel_defconfig':defconfig,'kernel_defconfig_supplied':bool(kernel_defconfig),'reference_defconfig_gaps':reference_gaps,
-  'bpf_assessment':assessment,'apex_assessment':'container structure only; signatures, payload ABI, activation and rollback are not verified','blockers':blockers,
-  'limitations':['Signed APEX/CAPEX payloads are never rewritten; changing them invalidates signature/AVB trust.','A defconfig is only the input to Kconfig; the generated .config may differ after dependency resolution, fragments and build flags.','BPF objects require exact booted kernel verifier features, helper IDs, map types, BTF/CO-RE and SELinux policy; a GSI system image cannot patch the kernel.','No kernel object, APEX or CAPEX was modified.']}
-,r.stdout,re.M); item['machine']=m.group(1).strip() if m else None
-     m=re.search(r'^\s*Class:\s*(.+)
-   except (OSError,subprocess.SubprocessError) as exc: item['error']=str(exc)
-   bpf.append(item)
- keys=('CONFIG_BPF','CONFIG_BPF_SYSCALL','CONFIG_BPF_JIT','CONFIG_BPF_JIT_ALWAYS_ON','CONFIG_CGROUP_BPF','CONFIG_NET_CLS_BPF','CONFIG_NET_ACT_BPF','CONFIG_BPF_EVENTS','CONFIG_BPF_LSM','CONFIG_DEBUG_INFO_BTF','CONFIG_HAVE_EBPF_JIT','CONFIG_NETFILTER_XT_MATCH_BPF')
- def parse_config(path,missing):
-  data=pathlib.Path(path).read_text(errors='replace'); values={}
-  for k in keys:
-   m=re.search(rf'(?m)^{re.escape(k)}=(.*)$',data)
-   values[k]=m.group(1) if m else ('not-set' if f'# {k} is not set' in data else missing)
-  return values
- config={}; defconfig={}; blockers=[]; reference_gaps=[]
- if kernel_config:
-  cfg=pathlib.Path(kernel_config)
-  if not cfg.is_file(): raise ValueError('--kernel-config does not exist')
-  config=parse_config(cfg,'unknown')
-  if config.get('CONFIG_BPF')!='y' or config.get('CONFIG_BPF_SYSCALL')!='y': blockers.append('exact kernel config does not explicitly enable CONFIG_BPF and CONFIG_BPF_SYSCALL')
- if kernel_defconfig:
-  cfg=pathlib.Path(kernel_defconfig)
-  if not cfg.is_file(): raise ValueError('--kernel-defconfig does not exist')
-  defconfig={'path':str(cfg),'sha256':sha256(cfg),'values':parse_config(cfg,'not-present-in-defconfig'),'is_final_build_config':False}
-  if defconfig['values'].get('CONFIG_NET_ACT_BPF')=='not-set': reference_gaps.append('CONFIG_NET_ACT_BPF is disabled in the selected A31 defconfig')
-  if defconfig['values'].get('CONFIG_DEBUG_INFO_BTF')=='not-present-in-defconfig': reference_gaps.append('CONFIG_DEBUG_INFO_BTF is not present in the selected A31 defconfig')
- assessment=('exact built config inspected; runtime verifier/helper/map compatibility still requires booted-kernel evidence' if kernel_config else
-  'A31 build defconfig reference inspected; not the final generated .config and not proof of booted-kernel features' if kernel_defconfig else
-  'BLOCKED: neither exact target .config nor reference defconfig supplied')
- return {'schema':'a31-apex-bpf-compat-evidence-v2','apex_capex':apex,'bpf_objects':bpf,'kernel_config':config,'kernel_config_supplied':bool(kernel_config),
-  'kernel_defconfig':defconfig,'kernel_defconfig_supplied':bool(kernel_defconfig),'reference_defconfig_gaps':reference_gaps,
-  'bpf_assessment':assessment,'apex_assessment':'container structure only; signatures, payload ABI, activation and rollback are not verified','blockers':blockers,
-  'limitations':['Signed APEX/CAPEX payloads are never rewritten; changing them invalidates signature/AVB trust.','A defconfig is only the input to Kconfig; the generated .config may differ after dependency resolution, fragments and build flags.','BPF objects require exact booted kernel verifier features, helper IDs, map types, BTF/CO-RE and SELinux policy; a GSI system image cannot patch the kernel.','No kernel object, APEX or CAPEX was modified.']}
-,r.stdout,re.M); item['elf_class']=m.group(1).strip() if m else None
-     item['sections']=re.findall(r'\]\s+(\S+)\s+(?:PROGBITS|NOBITS|SYMTAB|STRTAB|RELA|REL|NOTE|NULL)',r.stdout)
-     item['is_ebpf_elf']=bool(item['machine'] and 'BPF' in item['machine'].upper())
-   except (OSError,subprocess.SubprocessError) as exc: item['error']=str(exc)
-   bpf.append(item)
+     q=subprocess.run(['readelf','-h','-S',str(p)],capture_output=True,text=True,timeout=20)
+     if q.returncode==0:
+      m=re.search(r'^\s*Machine:\s*(.+)$',q.stdout,re.M); item['machine']=m.group(1).strip() if m else None
+      m=re.search(r'^\s*Class:\s*(.+)$',q.stdout,re.M); item['elf_class']=m.group(1).strip() if m else None
+      item['sections']=re.findall(r'\]\s+(\S+)\s+(?:PROGBITS|NOBITS|SYMTAB|STRTAB|RELA|REL|NOTE|NULL)',q.stdout)
+      item['is_ebpf_elf']=bool(item['machine'] and 'BPF' in item['machine'].upper())
+     else: item['readelf_error']=q.stderr[-500:]
+  except (OSError,subprocess.SubprocessError) as exc: item['error']=str(exc)
+  bpf.append(item)
  keys=('CONFIG_BPF','CONFIG_BPF_SYSCALL','CONFIG_BPF_JIT','CONFIG_BPF_JIT_ALWAYS_ON','CONFIG_CGROUP_BPF','CONFIG_NET_CLS_BPF','CONFIG_NET_ACT_BPF','CONFIG_BPF_EVENTS','CONFIG_BPF_LSM','CONFIG_DEBUG_INFO_BTF','CONFIG_HAVE_EBPF_JIT','CONFIG_NETFILTER_XT_MATCH_BPF')
  def parse_config(path,missing):
   data=pathlib.Path(path).read_text(errors='replace'); values={}
