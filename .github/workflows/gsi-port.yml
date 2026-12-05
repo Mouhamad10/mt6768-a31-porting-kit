@@ -116,7 +116,9 @@ jobs:
             curl -fL --retry 8 --retry-all-errors --retry-delay 8 --connect-timeout 40 --max-time 1800 --progress-bar -o gsi.src "$URL"
           fi
           test -s gsi.src
-          ls -lh gsi.src; echo "type: $(file -b gsi.src)"
+          # Preserve source provenance before the archive/payload is removed during normalisation.
+          sha256sum gsi.src | awk '{print $1}' > source.sha256
+          ls -lh gsi.src; echo "source SHA256: $(cat source.sha256)"; echo "type: $(file -b gsi.src)"
           if file gsi.src | grep -qiE 'HTML|ASCII text'; then
             echo "::error::URL returned HTML/text, not a payload."
             head -c 400 gsi.src; exit 1
@@ -301,6 +303,8 @@ jobs:
           echo "Verified read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS)."
           mkdir -p dist
           mv "$OUT.img" dist/
+          cp source.sha256 dist/source.sha256
+          printf 'source_sha256=%s\n' "$(cat source.sha256)" > dist/source-provenance.txt
           echo "$OUT" > outname.txt
           echo "## A31 image-only result" >> "$GITHUB_STEP_SUMMARY"
           echo "- Output: **$OUT.img**" >> "$GITHUB_STEP_SUMMARY"
@@ -312,7 +316,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: a31-system-image
-          path: work/dist/*.img
+          path: work/dist/*
           if-no-files-found: error
 
       - name: Mirror a direct link (GoFile)
