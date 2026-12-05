@@ -123,4 +123,12 @@ class RepairTests(unittest.TestCase):
    self.assertEqual('IFoo',comp['system_only_manifest_hal'][0]['interfaces'][0]['name'])
    self.assertEqual(['default'],comp['system_only_manifest_hal'][0]['interfaces'][0]['instances'])
    self.assertEqual(['camera'],comp['vendor_only_manifest_hal'][0]['interfaces'][0]['instances'])
+ def test_bpf_config_assessment_flags_only_observed_disabled_features(self):
+  from a31_system_repair import assess_bpf_config
+  objs=[{'sections':['kprobe/dma_b','tp_btf/sched_switch','iter/dmabuf','fuse/media','schedcls/ingress','tracepoint/sched/sched_switch','.BTF','.BTF.ext']}]
+  cfg={'CONFIG_KPROBES':'not-set','CONFIG_DEBUG_INFO_BTF':'not-present-in-defconfig','CONFIG_FUSE_FS':'y','CONFIG_NET_CLS_BPF':'y','CONFIG_BPF_EVENTS':'y'}
+  r=assess_bpf_config(objs,cfg)
+  self.assertEqual(1,r['program_section_prefix_counts']['kprobe'])
+  self.assertEqual(1,r['program_section_prefix_counts']['tp_btf'])
+  self.assertEqual({'CONFIG_KPROBES','CONFIG_DEBUG_INFO_BTF'},{x['config'] for x in r['feature_mismatches']})
 if __name__=='__main__': unittest.main()
