@@ -7,6 +7,12 @@ class BpfloaderBootPatchTests(unittest.TestCase):
   out,meta=M.transform(src)
   self.assertTrue(meta["changed"]); self.assertIn(b"# a31-boot-compat: reboot_on_failure disabled",out)
   self.assertIn(b"service vold /system/bin/vold\n    reboot_on_failure",out)
+ def test_already_disabled_loader_is_preserved(self):
+  src=b"service bpfloader /system/bin/false\n    class core\n    oneshot\n"
+  out,meta=M.transform(src)
+  self.assertEqual(out,src)
+  self.assertFalse(meta["changed"])
+  self.assertFalse(meta["directive_found"])
  def test_missing_directive_is_idempotent(self):
   src=b"service bpfloader /system/bin/bpfloader\n    class core\n    oneshot\n"
   out,meta=M.transform(src); self.assertEqual(out,src); self.assertFalse(meta["changed"])
