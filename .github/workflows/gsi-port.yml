@@ -230,7 +230,7 @@ jobs:
             sudo mkdir -p vendor-root
             sudo mount -t ext4 -o loop,ro,noload vendor_a31_lumi.img vendor-root
             sudo python3 ../kit/tools/a31_system_repair.py sysroot \
-              --apply-safe-inet --backup-dir repair-backups --vendor-tree vendor-root --report-dir repair-reports
+              --apply-safe-inet --backup-dir repair-backups --vendor-tree vendor-root --kernel-defconfig ../kit/evidence/a31-a315f-a31_defconfig --report-dir repair-reports
             sudo umount vendor-root
             rm -f vendor_a31_lumi.img vendor_a31_lumi.img.gz
             sudo chown -R "$USER":"$USER" repair-reports repair-backups

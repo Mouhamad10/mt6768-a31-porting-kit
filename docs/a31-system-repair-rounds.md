@@ -39,3 +39,9 @@ Donor asset: `vendor_a31_lumi.img.gz`; expected compressed SHA-256: `a4c0fa5756b
 ## Small report artifact
 
 The workflow uploads `a31-system-audit-reports` separately from the multi-gigabyte system image. This keeps provenance, the 20-stage compatibility report, APEX audit, and the three repair-round JSON reports independently inspectable without downloading the full image. The report artifact is not a substitute for validating the rebuilt image or booting the device.
+
+## A31 BPF kernel baseline evidence
+
+The linked A31 kernel source branch `A315FXXS5DXB1` is at commit `66a5095b691ea5df4c416eedc6fa11890e6ce622`. Its `build_kernel.sh` explicitly selects `a31_defconfig`, and the source Makefile identifies kernel `4.14.186`. The selected defconfig enables `CONFIG_BPF`, `CONFIG_BPF_SYSCALL`, `CONFIG_BPF_JIT`, `CONFIG_BPF_JIT_ALWAYS_ON`, `CONFIG_CGROUP_BPF`, `CONFIG_NET_CLS_BPF`, `CONFIG_BPF_EVENTS`, and `CONFIG_HAVE_EBPF_JIT`; it disables `CONFIG_NET_ACT_BPF`. `CONFIG_DEBUG_INFO_BTF` is not present in the defconfig.
+
+This is a verified build-input baseline, not the generated `out/.config` and not proof of the config in the kernel currently booted on the phone. The workflow reports it as a reference only. Do not claim full BPF support until the final `.config`, kernel version/build fingerprint, BPF object requirements, helper/map/verifier features and runtime bpfloader logs are matched.

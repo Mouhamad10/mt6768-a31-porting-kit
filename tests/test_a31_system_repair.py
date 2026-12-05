@@ -49,4 +49,14 @@ class RepairTests(unittest.TestCase):
    self.assertEqual('hwbinder',r['target_vintf'][0]['transport'])
    self.assertEqual(1,len(r['vendor_comparison']['system_only_vintf']))
    self.assertEqual(1,len(r['vendor_comparison']['vendor_only_vintf']))
+ def test_a31_defconfig_is_reference_only_and_reports_bpf_gaps(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td); cfg=root/'a31_defconfig'
+   cfg.write_text('CONFIG_BPF=y\nCONFIG_BPF_SYSCALL=y\nCONFIG_BPF_JIT=y\nCONFIG_CGROUP_BPF=y\nCONFIG_NET_CLS_BPF=y\n# CONFIG_NET_ACT_BPF is not set\n')
+   r=round3_apex_bpf(root,kernel_defconfig=cfg)
+   self.assertTrue(r['kernel_defconfig_supplied'])
+   self.assertFalse(r['kernel_defconfig']['is_final_build_config'])
+   self.assertEqual('y',r['kernel_defconfig']['values']['CONFIG_BPF'])
+   self.assertEqual('not-set',r['kernel_defconfig']['values']['CONFIG_NET_ACT_BPF'])
+   self.assertIn('CONFIG_NET_ACT_BPF is disabled in the selected A31 defconfig',r['reference_defconfig_gaps'])
 if __name__=='__main__': unittest.main()

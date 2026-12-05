@@ -383,3 +383,9 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 - Round 2 compares system/vendor VINTF package/version/transport/FQName data, selected HAL ELF class/machine/SONAME/DT_NEEDED, basename-level provider availability, and linker namespace section inventories.
 - This remains evidence gathering, not a blind HAL port: no vendor HAL binary, linker directive, SELinux rule, APEX payload, or kernel code is copied or changed. Runtime namespace/symbol compatibility and BPF verifier compatibility remain unproven without device logs and exact booted kernel config.
 - Added a small `a31-system-audit-reports` GitHub Actions artifact, separate from the large system image, so the actual INET/linker/HAL/APEX/BPF reports can be retrieved and reviewed without downloading the multi-gigabyte image.
+
+### 2026-12-05 — A31 kernel BPF baseline linked to GSI audit
+
+- Verified A31 kernel source branch `A315FXXS5DXB1` at commit `66a5095b691ea5df4c416eedc6fa11890e6ce622`; `build_kernel.sh` selects `a31_defconfig`; Makefile version is 4.14.186.
+- Added the exact source defconfig snapshot and provenance metadata to `evidence/`. The GSI audit parses it as a reference baseline, never as the final generated `.config`.
+- Baseline: BPF, syscall, JIT, JIT_ALWAYS_ON, cgroup BPF, classifier BPF, BPF events and eBPF JIT enabled; NET_ACT_BPF disabled; DEBUG_INFO_BTF absent from the defconfig. The audit surfaces these gaps without changing kernel or system BPF files.
