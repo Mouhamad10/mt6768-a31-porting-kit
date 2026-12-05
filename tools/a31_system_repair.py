@@ -196,7 +196,12 @@ def round2_hal(root,vendor_root=None):
   manifest_vendor_only=vendor_keys-target_keys
   system_vintf_roots={x['file']:x.get('root_attributes',{}) for x in target_vintf}
   vendor_vintf_roots={x['file']:x.get('root_attributes',{}) for x in vendor_vintf}
-  result['vendor_comparison']={'system_vintf_roots':system_vintf_roots,'vendor_vintf_roots':vendor_vintf_roots,'vendor_vintf':vendor_vintf,'vendor_vintf_errors':vendor_vintf_errors,'vendor_hal_elf':vendor_so,
+  device_manifest_attrs=vendor_vintf_roots.get('etc/vintf/manifest.xml',{})
+  target_level=device_manifest_attrs.get('target-level')
+  framework_matrix_levels={f:str(attrs['level']) for f,attrs in system_vintf_roots.items() if attrs.get('type')=='framework' and attrs.get('level') is not None}
+  matching_fcm_files=[f for f,level in framework_matrix_levels.items() if target_level is not None and level==str(target_level)]
+  fcm_assessment={'device_manifest':'etc/vintf/manifest.xml','device_target_level':target_level,'available_framework_matrix_levels':framework_matrix_levels,'matching_framework_matrix_files':matching_fcm_files,'status':'exact-framework-matrix-found' if matching_fcm_files else 'no-exact-framework-matrix','severity':'none' if matching_fcm_files else 'high','rule':'AOSP VINTF requires manifest.target-level to exactly equal a framework compatibility-matrix level'}
+  result['vendor_comparison']={'vintf_fcm_match':fcm_assessment,'system_vintf_roots':system_vintf_roots,'vendor_vintf_roots':vendor_vintf_roots,'vendor_vintf':vendor_vintf,'vendor_vintf_errors':vendor_vintf_errors,'vendor_hal_elf':vendor_so,
    'system_only_vintf':display_keys(manifest_system_only),'vendor_only_vintf':display_keys(manifest_vendor_only),
    'system_only_manifest_hal':display_keys(manifest_system_only,'manifest'),
    'vendor_only_manifest_hal':display_keys(manifest_vendor_only,'manifest'),
