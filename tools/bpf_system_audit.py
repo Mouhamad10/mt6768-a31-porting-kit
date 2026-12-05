@@ -164,7 +164,21 @@ def classify_program_section(section: str) -> tuple[str | None, str | None]:
     rules = [
         (r"^(sched_cls|schedcls|classifier|tc)(?:/|$)", "BPF_PROG_TYPE_SCHED_CLS", None),
         (r"^(sched_act|action)(?:/|$)", "BPF_PROG_TYPE_SCHED_ACT", None),
-        (r"^xdp(?:/|$)", "BPF_PROG_TYPE_XDP", "BPF_XDP"),
+        (r"^bind4/", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET4_BIND"),
+        (r"^bind6/", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET6_BIND"),
+        (r"^cgroupskb/", "BPF_PROG_TYPE_CGROUP_SKB", None),
+        (r"^cgroupsock/", "BPF_PROG_TYPE_CGROUP_SOCK", None),
+        (r"^cgroupsockcreate/", "BPF_PROG_TYPE_CGROUP_SOCK", "BPF_CGROUP_INET_SOCK_CREATE"),
+        (r"^cgroupsockrelease/", "BPF_PROG_TYPE_CGROUP_SOCK", "BPF_CGROUP_INET_SOCK_RELEASE"),
+        (r"^egress/", "BPF_PROG_TYPE_CGROUP_SKB", "BPF_CGROUP_INET_EGRESS"),
+        (r"^getsockopt/", "BPF_PROG_TYPE_CGROUP_SOCKOPT", "BPF_CGROUP_GETSOCKOPT"),
+        (r"^ingress/", "BPF_PROG_TYPE_CGROUP_SKB", "BPF_CGROUP_INET_INGRESS"),
+        (r"^postbind4/", "BPF_PROG_TYPE_CGROUP_SOCK", "BPF_CGROUP_INET4_POST_BIND"),
+        (r"^postbind6/", "BPF_PROG_TYPE_CGROUP_SOCK", "BPF_CGROUP_INET6_POST_BIND"),
+        (r"^schedact/", "BPF_PROG_TYPE_SCHED_ACT", None),
+        (r"^setsockopt/", "BPF_PROG_TYPE_CGROUP_SOCKOPT", "BPF_CGROUP_SETSOCKOPT"),
+        (r"^sysctl$", "BPF_PROG_TYPE_CGROUP_SYSCTL", "BPF_CGROUP_SYSCTL"),
+        (r"^xdp(?:/|$)", "BPF_PROG_TYPE_XDP", None),
         (r"^(socket|skfilter)(?:/|$)", "BPF_PROG_TYPE_SOCKET_FILTER", None),
         (r"^cgroup_skb/(ingress|egress)", "BPF_PROG_TYPE_CGROUP_SKB", None),
         (r"^cgroup/connect4", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET4_CONNECT"),
@@ -349,6 +363,86 @@ def parse_btf_maps_binary(raw: bytes, map_type_enum: dict[str, int]) -> list[dic
         return []
 
 
+def extract_elf_section(path: Path, section: str, objcopy: str) -> bytes | None:
+    with tempfile.TemporaryDirectory() as td:
+        target=Path(td)/"section.bin"
+        rc, _out, _err=run_cmd([objcopy,"--dump-section",f"{section}={target}",str(path)],30)
+        if rc != 0 or not target.is_file():
+            return None
+        try:
+            return target.read_bytes()
+        except OSError:
+            return None
+
+
+def parse_bpf_prog_defs(raw: bytes | None, symbols: list[str],
+                        program_sections: list[dict], target_kver: int = 0x504BA,
+                        loader_version: int = 47) -> tuple[str, list[dict]]:
+    """Parse the current AOSP NetBpfLoad v47 bpf_prog_def ABI (92 bytes)."""
+    if raw is None:
+        return "missing_progs_section", []
+    record_size=92
+    if not raw or len(raw) % record_size:
+        return "invalid_progs_record_size", []
+    count=len(raw)//record_size
+    if len(symbols) != count:
+        return "progs_symbol_count_mismatch", []
+    defs=[]
+    for i in range(count):
+        off=i*record_size
+        uid,gid,min_kver,max_kver=struct.unpack_from("<IIII",raw,off)
+        optional=bool(raw[off+16])
+        flags=raw[off+17]
+        loader_min,loader_max=struct.unpack_from("<II",raw,off+20)
+        selinux=raw[off+28:off+60].split(b"\\0",1)[0].decode("utf-8",errors="replace")
+        pin=raw[off+60:off+92].split(b"\\0",1)[0].decode("utf-8",errors="replace")
+        symbol=symbols[i]
+        function=symbol[:-4] if symbol.endswith("_def") else symbol
+        match=next((p for p in program_sections if p["section"].split("/")[-1]==function),None)
+        active=(min_kver <= target_kver < max_kver and
+                loader_min <= loader_version < loader_max and not (flags & 0x10))
+        reason=[]
+        if target_kver < min_kver: reason.append("kernel_below_min")
+        if target_kver >= max_kver: reason.append("kernel_at_or_above_max")
+        if loader_version < loader_min: reason.append("loader_below_min")
+        if loader_version >= loader_max: reason.append("loader_at_or_above_max")
+        if flags & 0x10: reason.append("ignored_on_aarch64")
+        defs.append({
+            "symbol":symbol,"function":function,
+            "section":match["section"] if match else None,
+            "program_type":match["program_type"] if match else None,
+            "attach_type":match["attach_type"] if match else None,
+            "uid":uid,"gid":gid,"min_kver":min_kver,"max_kver":max_kver,
+            "min_kver_text":format_kver(min_kver),"max_kver_text":format_kver(max_kver),
+            "optional":optional,"ignore_flags":flags,
+            "ignore_on_aarch64":bool(flags & 0x10),
+            "bpfloader_min_ver":loader_min,"bpfloader_max_ver":loader_max,
+            "selinux_context":selinux,"pin_subdir":pin,
+            "active_for_5_4_186_loader_47":active,
+            "skip_reasons":reason,
+        })
+    if any(not d["section"] for d in defs):
+        return "progs_symbol_section_mismatch", defs
+    return "parsed", defs
+
+
+def format_kver(value: int) -> str:
+    if value in (0,0xFFFFFFFF):
+        return "0" if value==0 else "INF"
+    return f"{(value>>16)&0xFFFF}.{(value>>8)&0xFF}.{value&0xFF}"
+
+
+def parse_progs_symbols(readelf_text: str, section_index: int | None) -> list[str]:
+    if section_index is None:
+        return []
+    rows=[]
+    for line in readelf_text.splitlines():
+        m=re.match(r"^\\s*\\d+:\\s+([0-9a-fA-F]+)\\s+\\d+\\s+\\S+\\s+\\S+\\s+\\S+\\s+(\\d+)\\s+(\\S+)\\s*$",line)
+        if m and int(m.group(2))==section_index and m.group(3).endswith("_def"):
+            rows.append((int(m.group(1),16),m.group(3)))
+    return [name for _value,name in sorted(set(rows))]
+
+
 def extract_btf_section(path: Path, objcopy: str) -> bytes | None:
     with tempfile.TemporaryDirectory() as td:
         target=Path(td)/"object.btf"
@@ -456,6 +550,15 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
     build_id = re.search(r"Build ID:\s*([0-9a-fA-F]+)", hdr)
     btf_maps = []
     btf_status = "absent"
+    progs_index=None
+    for line in hdr.splitlines():
+        m=re.match(r"^\\s*\\[\\s*(\\d+)\\]\\s+\\.progs\\s+",line)
+        if m:
+            progs_index=int(m.group(1)); break
+    progs_raw=extract_elf_section(path,".progs",objcopy) if ".progs" in sections else None
+    sym_rc,sym_text,_sym_err=run_cmd([readelf,"-W","-s",str(path)],30)
+    prog_symbols=parse_progs_symbols(sym_text,progs_index) if sym_rc==0 else []
+    progs_status,program_definitions=parse_bpf_prog_defs(progs_raw,prog_symbols,programs)
     if ".BTF" in sections:
         btf_raw = extract_btf_section(path, objcopy)
         if btf_raw is not None:
@@ -477,6 +580,9 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
         "build_id": build_id.group(1) if build_id else None,
         "sections": sections,
         "program_sections": programs,
+        "progs_section_present": ".progs" in sections,
+        "progs_status": progs_status,
+        "program_definitions": program_definitions,
         "maps_section_present": ".maps" in sections,
         "btf_status": btf_status,
         "maps": btf_maps,
@@ -564,6 +670,9 @@ def main() -> int:
         "BPF_PROG_TYPE_SCHED_ACT": ("CONFIG_NET_ACT_BPF",),
         "BPF_PROG_TYPE_CGROUP_SOCK": ("CONFIG_CGROUP_BPF",),
         "BPF_PROG_TYPE_CGROUP_SOCK_ADDR": ("CONFIG_CGROUP_BPF",),
+        "BPF_PROG_TYPE_CGROUP_SOCKOPT": ("CONFIG_CGROUP_BPF",),
+        "BPF_PROG_TYPE_CGROUP_SYSCTL": ("CONFIG_CGROUP_BPF",),
+        "BPF_PROG_TYPE_CGROUP_SKB": ("CONFIG_CGROUP_BPF",),
         "BPF_PROG_TYPE_SOCK_OPS": ("CONFIG_CGROUP_BPF",),
         "BPF_PROG_TYPE_FUSE": ("CONFIG_FUSE_BPF",),
     }
@@ -639,10 +748,28 @@ def main() -> int:
     apex_uses_ringbuf="BPF_MAP_TYPE_RINGBUF" in apex_maps or any(
         h["name"].startswith("ringbuf_") for o in apex_bpf_objects for h in o.get("helper_calls",[]))
     apex_unresolved_maps=[o["path"] for o in apex_bpf_objects if o.get("maps_section_present") and not o.get("maps")]
+    apex_objects_missing_progs=[o["path"] for o in apex_bpf_objects if o.get("progs_status")!="parsed"]
+    apex_program_defs=[d for o in apex_bpf_objects for d in o.get("program_definitions",[])]
+    apex_active_program_defs=[d for d in apex_program_defs if d.get("active_for_5_4_186_loader_47")]
+    apex_version_skipped_program_defs=[d for d in apex_program_defs if not d.get("active_for_5_4_186_loader_47")]
+    apex_active_unsupported_mandatory=[
+        d for d in apex_active_program_defs if not d["optional"] and (
+            d.get("program_type") in apex_missing_programs or
+            (d.get("attach_type") and d.get("attach_type") in apex_missing_attach) or
+            (d.get("program_type") and any(x["program_type"]==d["program_type"] for x in apex_missing_program_configs)))
+    ]
+    apex_active_unsupported_optional=[
+        d for d in apex_active_program_defs if d["optional"] and (
+            d.get("program_type") in apex_missing_programs or
+            (d.get("attach_type") and d.get("attach_type") in apex_missing_attach) or
+            (d.get("program_type") and any(x["program_type"]==d["program_type"] for x in apex_missing_program_configs)))
+    ]
     apex_static_missing=bool(apex_missing_helpers or apex_missing_helper_protos or apex_missing_programs or
                              apex_missing_attach or apex_missing_maps or apex_missing_program_configs)
     if not apex_bpf_objects:
         apex_status="REVIEW_REQUIRED_NO_NETWORK_APEX_BPF_OBJECTS"
+    elif apex_objects_missing_progs:
+        apex_status="INCOMPATIBLE_NETBPFLOAD_PROGS_METADATA"
     elif not kfeatures:
         apex_status="REVIEW_REQUIRED_NO_KERNEL_SOURCE"
     elif apex_static_missing:
@@ -674,6 +801,12 @@ def main() -> int:
         "uses_jmp32":apex_uses_jmp32,
         "uses_ringbuf":apex_uses_ringbuf,
         "objects_with_unresolved_map_metadata":apex_unresolved_maps,
+        "objects_missing_or_invalid_progs_metadata":apex_objects_missing_progs,
+        "program_definitions_count":len(apex_program_defs),
+        "active_programs_for_5_4_186_loader_47":len(apex_active_program_defs),
+        "programs_skipped_by_kernel_or_loader_range":apex_version_skipped_program_defs,
+        "active_unsupported_mandatory_programs":apex_active_unsupported_mandatory,
+        "active_unsupported_optional_programs":apex_active_unsupported_optional,
     }
     report = {
         "schema": "a31-android-bpf-system-audit-v1",
