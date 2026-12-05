@@ -59,6 +59,12 @@ class RepairTests(unittest.TestCase):
    self.assertEqual('y',r['kernel_defconfig']['values']['CONFIG_BPF'])
    self.assertEqual('not-set',r['kernel_defconfig']['values']['CONFIG_NET_ACT_BPF'])
    self.assertIn('CONFIG_NET_ACT_BPF is disabled in the selected A31 defconfig',r['reference_defconfig_gaps'])
+ def test_vintf_root_attributes_preserve_target_fcm_level(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td); p=root/'etc/vintf/manifest.xml'; p.parent.mkdir(parents=True)
+   p.write_text('<manifest version="1.0" type="device" target-level="6"><hal name="vendor.example.foo"><version>1.0</version></hal></manifest>')
+   r=round2_hal(root)
+   self.assertEqual('6',r['target_vintf'][0]['root_attributes']['target-level'])
  def test_hal_audit_records_broken_library_symlink_without_crashing(self):
   with tempfile.TemporaryDirectory() as td:
    root=pathlib.Path(td); libdir=root/'system/lib64'; libdir.mkdir(parents=True)
