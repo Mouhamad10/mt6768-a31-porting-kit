@@ -1,4 +1,4 @@
-import pathlib, tempfile, unittest, sys, zipfile
+import pathlib, tempfile, unittest, sys, zipfile, subprocess
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'tools'))
 from a31_system_repair import ensure_inet_mapping, round1_linker, round2_hal, round3_apex_bpf, scan_apex_payloads
