@@ -394,8 +394,8 @@ def parse_bpf_prog_defs(raw: bytes | None, symbols: list[str],
         optional=bool(raw[off+16])
         flags=raw[off+17]
         loader_min,loader_max=struct.unpack_from("<II",raw,off+20)
-        selinux=raw[off+28:off+60].split(b"\\0",1)[0].decode("utf-8",errors="replace")
-        pin=raw[off+60:off+92].split(b"\\0",1)[0].decode("utf-8",errors="replace")
+        selinux=raw[off+28:off+60].split(b"\0",1)[0].decode("utf-8",errors="replace")
+        pin=raw[off+60:off+92].split(b"\0",1)[0].decode("utf-8",errors="replace")
         symbol=symbols[i]
         function=symbol[:-4] if symbol.endswith("_def") else symbol
         match=next((p for p in program_sections if p["section"].split("/")[-1]==function),None)
@@ -437,7 +437,7 @@ def parse_progs_symbols(readelf_text: str, section_index: int | None) -> list[st
         return []
     rows=[]
     for line in readelf_text.splitlines():
-        m=re.match(r"^\\s*\\d+:\\s+([0-9a-fA-F]+)\\s+\\d+\\s+\\S+\\s+\\S+\\s+\\S+\\s+(\\d+)\\s+(\\S+)\\s*$",line)
+        m=re.match(r"^\s*\d+:\s+([0-9a-fA-F]+)\s+\d+\s+\S+\s+\S+\s+\S+\s+(\d+)\s+(\S+)\s*$",line)
         if m and int(m.group(2))==section_index and m.group(3).endswith("_def"):
             rows.append((int(m.group(1),16),m.group(3)))
     return [name for _value,name in sorted(set(rows))]
@@ -552,7 +552,7 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
     btf_status = "absent"
     progs_index=None
     for line in hdr.splitlines():
-        m=re.match(r"^\\s*\\[\\s*(\\d+)\\]\\s+\\.progs\\s+",line)
+        m=re.match(r"^\s*\[\s*(\d+)\]\s+\.progs\s+",line)
         if m:
             progs_index=int(m.group(1)); break
     progs_raw=extract_elf_section(path,".progs",objcopy) if ".progs" in sections else None
