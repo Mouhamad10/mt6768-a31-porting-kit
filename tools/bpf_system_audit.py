@@ -491,16 +491,6 @@ def parse_progs_symbols(readelf_text: str, section_index: int | None) -> list[st
     return parse_section_symbols(readelf_text, section_index, "_def")
 
 
-    if section_index is None:
-        return []
-    rows=[]
-    for line in readelf_text.splitlines():
-        m=re.match(r"^\s*\d+:\s+([0-9a-fA-F]+)\s+\d+\s+\S+\s+\S+\s+\S+\s+(\d+)\s+(\S+)\s*$",line)
-        if m and int(m.group(2))==section_index and m.group(3).endswith("_def"):
-            rows.append((int(m.group(1),16),m.group(3)))
-    return [name for _value,name in sorted(set(rows))]
-
-
 def extract_btf_section(path: Path, objcopy: str) -> bytes | None:
     with tempfile.TemporaryDirectory() as td:
         target=Path(td)/"object.btf"
@@ -608,6 +598,7 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
     build_id = re.search(r"Build ID:\s*([0-9a-fA-F]+)", hdr)
     btf_maps = []
     btf_status = "absent"
+    sym_rc,sym_text,_sym_err=run_cmd([readelf,"-W","-s",str(path)],30)
     maps_section_name="maps" if "maps" in sections else ".maps" if ".maps" in sections else None
     maps_index=None
     if maps_section_name:
