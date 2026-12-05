@@ -288,8 +288,6 @@ jobs:
           echo "Verified read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS)."
           mkdir -p dist
           mv "$OUT.img" dist/
-          cp source.sha256 dist/source.sha256
-          printf 'source_sha256=%s\n' "$(cat source.sha256)" > dist/source-provenance.txt
           echo "$OUT" > outname.txt
           echo "## A31 image-only result" >> "$GITHUB_STEP_SUMMARY"
           echo "- Output: **$OUT.img**" >> "$GITHUB_STEP_SUMMARY"
