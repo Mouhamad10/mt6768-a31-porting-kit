@@ -158,11 +158,13 @@ def helper_proto_status(required_ids, helper_names, available, references):
 
 def classify_program_section(section: str) -> tuple[str | None, str | None]:
     s = section.lower().lstrip(".")
+    # Android and libbpf use several historical section aliases. Keep this table
+    # explicit: silently ignoring an unknown prefix would under-report kernel needs.
     rules = [
-        (r"^(sched_cls|classifier|tc/)", "BPF_PROG_TYPE_SCHED_CLS", None),
-        (r"^(sched_act|action)", "BPF_PROG_TYPE_SCHED_ACT", None),
-        (r"^xdp", "BPF_PROG_TYPE_XDP", "BPF_XDP"),
-        (r"^socket", "BPF_PROG_TYPE_SOCKET_FILTER", None),
+        (r"^(sched_cls|schedcls|classifier|tc)(?:/|$)", "BPF_PROG_TYPE_SCHED_CLS", None),
+        (r"^(sched_act|action)(?:/|$)", "BPF_PROG_TYPE_SCHED_ACT", None),
+        (r"^xdp(?:/|$)", "BPF_PROG_TYPE_XDP", "BPF_XDP"),
+        (r"^(socket|skfilter)(?:/|$)", "BPF_PROG_TYPE_SOCKET_FILTER", None),
         (r"^cgroup_skb/(ingress|egress)", "BPF_PROG_TYPE_CGROUP_SKB", None),
         (r"^cgroup/connect4", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET4_CONNECT"),
         (r"^cgroup/connect6", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET6_CONNECT"),
@@ -174,18 +176,28 @@ def classify_program_section(section: str) -> tuple[str | None, str | None]:
         (r"^cgroup/bind6", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET6_BIND"),
         (r"^cgroup/sock_create", "BPF_PROG_TYPE_CGROUP_SOCK", "BPF_CGROUP_INET_SOCK_CREATE"),
         (r"^cgroup/sock_ops", "BPF_PROG_TYPE_SOCK_OPS", "BPF_CGROUP_SOCK_OPS"),
-        (r"^sockops", "BPF_PROG_TYPE_SOCK_OPS", "BPF_CGROUP_SOCK_OPS"),
+        (r"^sockops(?:/|$)", "BPF_PROG_TYPE_SOCK_OPS", "BPF_CGROUP_SOCK_OPS"),
+        (r"^connect4(?:/|$)", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET4_CONNECT"),
+        (r"^connect6(?:/|$)", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET6_CONNECT"),
+        (r"^sendmsg4(?:/|$)", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_UDP4_SENDMSG"),
+        (r"^sendmsg6(?:/|$)", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_UDP6_SENDMSG"),
+        (r"^recvmsg4(?:/|$)", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_UDP4_RECVMSG"),
+        (r"^recvmsg6(?:/|$)", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_UDP6_RECVMSG"),
         (r"^sk_skb/stream_parser", "BPF_PROG_TYPE_SK_SKB", "BPF_SK_SKB_STREAM_PARSER"),
         (r"^sk_skb/stream_verdict", "BPF_PROG_TYPE_SK_SKB", "BPF_SK_SKB_STREAM_VERDICT"),
         (r"^sk_msg", "BPF_PROG_TYPE_SK_MSG", "BPF_SK_MSG_VERDICT"),
-        (r"^tracepoint", "BPF_PROG_TYPE_TRACEPOINT", None),
-        (r"^raw_tracepoint", "BPF_PROG_TYPE_RAW_TRACEPOINT", None),
-        (r"^kprobe", "BPF_PROG_TYPE_KPROBE", None),
-        (r"^perf_event", "BPF_PROG_TYPE_PERF_EVENT", None),
-        (r"^flow_dissector", "BPF_PROG_TYPE_FLOW_DISSECTOR", "BPF_FLOW_DISSECTOR"),
-        (r"^lwt_in", "BPF_PROG_TYPE_LWT_IN", "BPF_LWT_IN"),
-        (r"^lwt_out", "BPF_PROG_TYPE_LWT_OUT", "BPF_LWT_OUT"),
-        (r"^lwt_xmit", "BPF_PROG_TYPE_LWT_XMIT", "BPF_LWT_XMIT"),
+        (r"^(tracepoint|tp)(?:/|$)", "BPF_PROG_TYPE_TRACEPOINT", None),
+        (r"^(raw_tracepoint|raw_tp)(?:/|$)", "BPF_PROG_TYPE_RAW_TRACEPOINT", None),
+        (r"^tp_btf/", "BPF_PROG_TYPE_TRACING", "BPF_TRACE_RAW_TP"),
+        (r"^iter/", "BPF_PROG_TYPE_TRACING", "BPF_TRACE_ITER"),
+        (r"^fuse/", "BPF_PROG_TYPE_FUSE", None),
+        (r"^syscall$", "BPF_PROG_TYPE_SYSCALL", None),
+        (r"^kprobe(?:/|$)", "BPF_PROG_TYPE_KPROBE", None),
+        (r"^perf_event(?:/|$)", "BPF_PROG_TYPE_PERF_EVENT", None),
+        (r"^flow_dissector(?:/|$)", "BPF_PROG_TYPE_FLOW_DISSECTOR", "BPF_FLOW_DISSECTOR"),
+        (r"^lwt_in(?:/|$)", "BPF_PROG_TYPE_LWT_IN", "BPF_LWT_IN"),
+        (r"^lwt_out(?:/|$)", "BPF_PROG_TYPE_LWT_OUT", "BPF_LWT_OUT"),
+        (r"^lwt_xmit(?:/|$)", "BPF_PROG_TYPE_LWT_XMIT", "BPF_LWT_XMIT"),
     ]
     for pattern, prog, attach in rules:
         if re.search(pattern, s):
@@ -315,7 +327,7 @@ def extract_apex_payload(apex: Path, dest: Path) -> dict:
 
 
 def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, bpftool: str, map_enum: dict[str, int], helper_ids: dict[int, str]) -> dict:
-    rc, hdr, err = run_cmd([readelf, "-h", "-S", "-n", str(path)], 30)
+    rc, hdr, err = run_cmd([readelf, "-W", "-h", "-S", "-n", str(path)], 30)
     if rc != 0:
         return {"path": path.relative_to(root).as_posix(), "status": "readelf_failed", "error": err[-1000:]}
     machine = re.search(r"Machine:\s*(.+)", hdr)
