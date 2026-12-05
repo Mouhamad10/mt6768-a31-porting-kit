@@ -105,6 +105,22 @@ class ExtractTests(unittest.TestCase):
    r=normalize(s,root/'out')
    self.assertEqual(r['selected_member'],'image-data.bin')
    self.assertEqual((root/'out/system.img').read_bytes(),payload)
+ def test_legacy_v7_tar_is_recognized(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'legacy-v7.tar';payload=self.payload()
+   with tarfile.open(s,'w',format=tarfile.V7_FORMAT) as t:
+    info=tarfile.TarInfo('legacy-system.bin');info.size=len(payload);t.addfile(info,io.BytesIO(payload))
+   r=normalize(s,root/'out')
+   self.assertEqual(r['selected_member'],'legacy-system.bin')
+   self.assertEqual((root/'out/system.img').read_bytes(),payload)
+ def test_multiple_canonical_image_paths_are_rejected(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'ambiguous.zip'
+   with zipfile.ZipFile(s,'w') as z:
+    z.writestr('first/system.img',self.payload())
+    z.writestr('second/system.img',self.payload())
+   with self.assertRaisesRegex(ValueError,'multiple canonical'):
+    normalize(s,root/'out')
  def test_f2fs_and_unknown_filesystems_are_preserved(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);f2fs=bytearray(4096);f2fs[1024:1028]=bytes.fromhex('1020f5f2')
