@@ -20,9 +20,9 @@ def audit(root: Path) -> dict:
         if base.is_dir():
             rc_files.extend(p for p in base.rglob("*.rc") if p.is_file() and not p.is_symlink())
     services=[]; actions=[]; imports=[]
-    service_re=re.compile(r"^\\s*service\\s+(\\S+)\\s+(\\S+)")
-    action_re=re.compile(r"^\\s*on\\s+(.+)")
-    import_re=re.compile(r"^\\s*import\\s+(\\S+)")
+    service_re=re.compile(r"^\s*service\s+(\S+)\s+(\S+)")
+    action_re=re.compile(r"^\s*on\s+(.+)")
+    import_re=re.compile(r"^\s*import\s+(\S+)")
     for path in sorted(set(rc_files)):
         try: lines=path.read_text(errors="replace").splitlines()
         except OSError: continue
@@ -74,9 +74,9 @@ def audit(root: Path) -> dict:
     prop_waits=[]; prop_sets=[]
     for rel,content in all_text:
         for no,line in enumerate(content.splitlines(),1):
-            if re.search(r"wait_for_prop\\s+bpf\\.progs_loaded\\s+1",line):
+            if re.search(r"wait_for_prop\s+bpf\.progs_loaded\s+1",line):
                 prop_waits.append({"file":rel,"line":no,"text":line.strip()})
-            if re.search(r"setprop\\s+bpf\\.progs_loaded\\s+1",line):
+            if re.search(r"setprop\s+bpf\.progs_loaded\s+1",line):
                 prop_sets.append({"file":rel,"line":no,"text":line.strip()})
     disabled=[s for s in bpf_services if s["disabled_stub"] or "disabled" in s["options"]]
     return {
@@ -104,7 +104,7 @@ def main():
     ap.add_argument("--output",type=Path,default=Path("bpf-boot-chain-audit.json"))
     a=ap.parse_args()
     report=audit(a.system_root)
-    a.output.write_text(json.dumps(report,indent=2)+"\\n")
+    a.output.write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps({"loader_state":report["interpretation"]["loader_state"],
                       "bpf_services":len(report["bpf_services"]),
                       "netd_services":len(report["netd_services"]),
