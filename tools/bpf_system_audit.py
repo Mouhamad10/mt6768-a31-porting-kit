@@ -795,10 +795,13 @@ def main() -> int:
     # Keep their compatibility conclusions separate.
     apex_bpf_objects=[o for o in bpf_objects if o.get("origin") != "system" and "etc/bpf/" in o.get("path","") and o.get("path","").endswith(".o")]
     apex_other_bpf_objects=[o for o in bpf_objects if o.get("origin") != "system" and o not in apex_bpf_objects]
-    apex_helpers=sorted({h["id"] for o in apex_bpf_objects for h in o.get("helper_calls",[])})
-    apex_programs=sorted({p["program_type"] for o in apex_bpf_objects for p in o.get("program_sections",[])})
-    apex_attach=sorted({p["attach_type"] for o in apex_bpf_objects for p in o.get("program_sections",[]) if p.get("attach_type")})
-    apex_maps=sorted({m["map_type"] for o in apex_bpf_objects for m in o.get("maps",[]) if m.get("map_type")!="UNKNOWN"})
+    apex_objects_missing_global_loader_version=[o["path"] for o in apex_bpf_objects if o.get("object_loader_status")!="parsed"]
+    apex_active_loader_objects=[o for o in apex_bpf_objects if o.get("active_for_netbpfload_v47")]
+    apex_skipped_loader_objects=[o for o in apex_bpf_objects if o.get("object_loader_status")=="parsed" and not o.get("active_for_netbpfload_v47")]
+    apex_helpers=sorted({h["id"] for o in apex_active_loader_objects for h in o.get("helper_calls",[])})
+    apex_programs=sorted({p["program_type"] for o in apex_active_loader_objects for p in o.get("program_sections",[])})
+    apex_attach=sorted({p["attach_type"] for o in apex_active_loader_objects for p in o.get("program_sections",[]) if p.get("attach_type")})
+    apex_maps=sorted({m["map_type"] for o in apex_active_loader_objects for m in o.get("maps",[]) if m.get("map_type")!="UNKNOWN"})
     apex_missing_helpers=[x for x in apex_helpers if x not in helper_names]
     apex_helper_proto_records,apex_missing_helper_protos=([],[])
     if kfeatures:
@@ -813,13 +816,10 @@ def main() -> int:
         for ptype in apex_programs for option in config_requirements.get(ptype,())
         if config.get(option)!="y"
     ] if a.kernel_config else [])
-    apex_uses_jmp32=any(x.get("uses_jmp32") for x in apex_bpf_objects)
+    apex_uses_jmp32=any(x.get("uses_jmp32") for x in apex_active_loader_objects)
     apex_uses_ringbuf="BPF_MAP_TYPE_RINGBUF" in apex_maps or any(
-        h["name"].startswith("ringbuf_") for o in apex_bpf_objects for h in o.get("helper_calls",[]))
-    apex_unresolved_maps=[o["path"] for o in apex_bpf_objects if o.get("maps_section_present") and not o.get("maps")]
-    apex_objects_missing_global_loader_version=[o["path"] for o in apex_bpf_objects if o.get("object_loader_status")!="parsed"]
-    apex_active_loader_objects=[o for o in apex_bpf_objects if o.get("active_for_netbpfload_v47")]
-    apex_skipped_loader_objects=[o for o in apex_bpf_objects if o.get("object_loader_status")=="parsed" and not o.get("active_for_netbpfload_v47")]
+        h["name"].startswith("ringbuf_") for o in apex_active_loader_objects for h in o.get("helper_calls",[]))
+    apex_unresolved_maps=[o["path"] for o in apex_active_loader_objects if o.get("maps_section_present") and not o.get("maps")]
     apex_objects_missing_progs=[o["path"] for o in apex_active_loader_objects if o.get("progs_status")!="parsed"]
     apex_objects_invalid_maps=[o["path"] for o in apex_active_loader_objects if o.get("maps_loader_section_present") and o.get("maps_status")!="parsed"]
     apex_objects_missing_maps_section=[o["path"] for o in apex_active_loader_objects if o.get("maps") and not o.get("maps_loader_section_present")]
