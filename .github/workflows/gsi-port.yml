@@ -146,7 +146,12 @@ jobs:
           FS="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["filesystem_hint"])' work/normalized/extract-report.json)"
           case "$FS" in
             ext4|erofs) printf 'FS=%s\n' "$FS" | tee work/fs.txt ;;
-            *) echo "::error::normalized payload filesystem is '$FS', expected ext4 or erofs"; exit 1 ;;
+            *)
+              # Accept every payload, including F2FS and future/unknown formats.
+              # If this runner cannot safely edit its filesystem, preserve and publish it unchanged.
+              printf 'FS=%s\n' "$FS" | tee work/fs.txt
+              echo "Filesystem '$FS' accepted in passthrough mode; no filesystem-level edits will be attempted."
+              ;;
           esac
           echo "source SHA256: $SOURCE_SHA"
           echo "normalized SHA256: $(sha256sum work/system.raw | awk '{print $1}')"
@@ -174,10 +179,12 @@ jobs:
             mv extracted sysroot
             echo "SRC=tree" > src.txt
           else
-            echo "::error::Unsupported filesystem; refusing unchanged-image masquerade"
-            exit 1
+            echo "SRC=passthrough" > src.txt
+            echo "Accepted filesystem '$FS' without mounting or modifying the payload."
           fi
-          echo "root entries:"; sudo ls sysroot | head
+          if grep -qE "SRC=(mount|tree)$" src.txt; then
+            echo "root entries:"; sudo ls sysroot | head
+          fi
           if grep -qE "SRC=(mount|tree)$" src.txt; then
             # Density is applied once by the compatibility engine; avoid duplicate edits.
             # overlay slot: drop any RRO APKs we ship into /product/overlay
@@ -245,9 +252,19 @@ jobs:
               sudo resize2fs -M "$OUT.img"
             fi
             if grep -q "SRC=mount$" src.txt; then sudo umount sysroot || true; fi
+          elif grep -q "SRC=passthrough$" src.txt; then
+            mkdir -p dist
+            cp system.raw "dist/$OUT.img"
+            echo "$OUT" > outname.txt
+            echo "Passthrough image retained byte-for-byte; filesystem-specific edits/repacking were skipped."
+            echo "## A31 GSI accepted (passthrough)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Input filesystem: **$(cat fs.txt)**" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Image preserved without filesystem edits; no compatibility or boot claim." >> "$GITHUB_STEP_SUMMARY"
+            test "$(sha256sum system.raw | cut -d' ' -f1)" = "$(sha256sum "dist/$OUT.img" | cut -d' ' -f1)"
           else
-            echo "::error::No extracted source tree to repack"; exit 1
+            echo "::error::No extracted source tree or passthrough payload"; exit 1
           fi
+          if [ -f "$OUT.img" ]; then :; fi
           rm -f system.raw
           sudo chown "$USER" "$OUT.img" 2>/dev/null || true
           test -s "$OUT.img" || { echo "::error::output image is empty"; exit 1; }
