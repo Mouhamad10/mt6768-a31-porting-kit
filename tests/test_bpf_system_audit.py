@@ -1,5 +1,6 @@
 import importlib.util
 import pathlib
+import struct
 import tempfile
 import unittest
 
