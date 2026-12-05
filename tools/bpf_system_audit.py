@@ -279,7 +279,7 @@ def parse_btf_maps_binary(raw: bytes, map_type_enum: dict[str, int]) -> list[dic
         def get_string(offset: int) -> str:
             if offset < 0 or offset >= len(strings):
                 return ""
-            end = strings.find(b"\\0", offset)
+            end = strings.find(b"\0", offset)
             if end < 0:
                 return ""
             return strings[offset:end].decode("utf-8", errors="replace")
