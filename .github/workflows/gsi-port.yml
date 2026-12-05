@@ -651,6 +651,12 @@ jobs:
           set -e
           sudo sync
           sudo umount vendor-write-root
+          # The bridge ran as root against the root-owned writable mount. Return
+          # ownership of its JSON report before the unprivileged post-processing
+          # step updates the status and output metadata.
+          if [ -f vendor-gsi-bridge-apply.json ]; then
+            sudo chown "$USER":"$USER" vendor-gsi-bridge-apply.json
+          fi
           if [ "$PATCH_RC" -ne 0 ]; then
             echo "::error::Vendor bridge patch failed; comparison image is not published."
             rm -f vendor_a31_lumi-comparison-patched.img
