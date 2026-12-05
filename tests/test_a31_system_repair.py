@@ -131,4 +131,6 @@ class RepairTests(unittest.TestCase):
   self.assertEqual(1,r['program_section_prefix_counts']['kprobe'])
   self.assertEqual(1,r['program_section_prefix_counts']['tp_btf'])
   self.assertEqual({'CONFIG_KPROBES','CONFIG_DEBUG_INFO_BTF'},{x['config'] for x in r['feature_mismatches']})
+  core=assess_bpf_config(objs,{'CONFIG_BPF':'not-set','CONFIG_BPF_SYSCALL':'not-set','CONFIG_KPROBES':'y','CONFIG_DEBUG_INFO_BTF':'y','CONFIG_FUSE_FS':'y','CONFIG_NET_CLS_BPF':'y','CONFIG_BPF_EVENTS':'y','CONFIG_CGROUP_BPF':'not-set'})
+  self.assertTrue({'CONFIG_BPF','CONFIG_BPF_SYSCALL','CONFIG_CGROUP_BPF'}.issubset({x['config'] for x in core['feature_mismatches']}))
 if __name__=='__main__': unittest.main()
