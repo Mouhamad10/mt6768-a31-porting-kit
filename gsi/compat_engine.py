@@ -53,11 +53,30 @@ def stage2():
         report["warnings"].append("BPF/SELinux candidate files found. Compatibility is audited only; patches require matching Kernel/verifier/policy evidence.")
 
 def stage3():
-    found = [str(p) for p in ROOT.rglob("*") if p.is_file() and (p.name.endswith(".capex") or "_compressed.apex" in p.name)]
-    ap = [str(p) for p in ROOT.rglob("*") if p.is_file() and p.suffix == ".apex"]
-    record("3-apex", "needs-review" if found or ap else "not-applicable", {"compressed_apex": found, "flat_apex": ap[:300], "flat_apex_count": len(ap)})
-    if found or ap:
-        report["warnings"].append("APEX components inventoried. Do not replace payloads without matching Android release, manifests, signatures and dependency checks.")
+    """Inspect APEX/CAPEX container structure without replacing signed components."""
+    import sys
+    tool = ROOT.parent / "tools" / "apex_audit.py"
+    if not tool.is_file():
+        record("3-apex", "audit-unavailable", {"reason": "tools/apex_audit.py missing"})
+        report["warnings"].append("APEX structural audit helper is missing; no APEX changes were attempted.")
+        return
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("a31_apex_audit", tool)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        result = module.audit_tree(ROOT)
+        statuses = [item["status"] for item in result["items"]]
+        bad = [item for item in result["items"] if item["status"] not in ("structurally-complete", "compressed-apex-wrapper")]
+        status = "needs-review" if bad else ("audit" if result["count"] else "not-applicable")
+        record("3-apex", status, result)
+        if bad:
+            report["warnings"].append("One or more APEX/CAPEX containers are incomplete or opaque; inspect stage 3 details. No payload was modified.")
+        if result["count"]:
+            report["warnings"].append("APEX audit checks container structure only; signature trust, payload compatibility and runtime activation remain unverified.")
+    except Exception as exc:
+        record("3-apex", "audit-error", {"error": str(exc)})
+        report["warnings"].append("APEX structural audit failed; no APEX changes were attempted.")
 
 def stage4():
     keys = ("oplus", "oppo", "qualcomm", "qti", "soundtrigger", "geocoder", "performance", "composer", "bluetooth")
