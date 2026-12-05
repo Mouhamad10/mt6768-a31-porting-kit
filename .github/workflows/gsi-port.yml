@@ -523,6 +523,7 @@ jobs:
           test -n "$OBJDUMP" || { echo "::error::LLVM objdump is required for BPF instruction decoding"; exit 1; }
           sudo python3 ../kit/tools/bpf_system_audit.py sysroot \
             --kernel-source kernel-evidence \
+            --kernel-config kernel-evidence/arch/arm64/configs/a31_defconfig \
             --workdir bpf-system-audit-work \
             --output bpf-system-audit.json \
             --objdump "$OBJDUMP" --readelf readelf --bpftool bpftool
@@ -537,6 +538,8 @@ jobs:
           print("BPF ELF objects:",b["bpf_object_count"])
           print("Required program types:",b["compatibility"]["required_program_types"])
           print("Missing program types:",b["compatibility"]["missing_program_types_from_a31_uapi"])
+          print("Missing program types by defconfig:",b["compatibility"]["missing_program_types_by_config"])
+          print("CONFIG_DEBUG_INFO_BTF:",b["compatibility"]["kernel_config_debug_info_btf"])
           print("Missing attach types:",b["compatibility"]["missing_attach_types_from_a31_uapi"])
           print("Missing helper prototypes:",len(b["compatibility"]["missing_helper_prototypes"] or []))
           print("Init loader state:",boot["interpretation"]["loader_state"])
