@@ -32,6 +32,15 @@ class ExtractTests(unittest.TestCase):
    self.assertEqual(hashlib.sha256(s.read_bytes()).hexdigest(),r['source_sha256'])
    self.assertNotEqual(r['source_sha256'],hashlib.sha256(payload).hexdigest())
 
+ def test_zstd_normalized_with_bounded_stream(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'payload.zst';s.write_bytes(bytes.fromhex('28b52ffd')+b'compressed')
+   def fake_run(cmd,dst,limit):
+    pathlib.Path(dst).write_bytes(self.payload())
+   with patch('tools.gsi_extract.shutil.which',side_effect=lambda name:'/fake/zstd' if name=='zstd' else None),patch('tools.gsi_extract.run_bounded',side_effect=fake_run):
+    r=normalize(s,root/'out')
+   self.assertEqual(r['transformations'],['zstd'])
+   self.assertEqual((root/'out/system.img').read_bytes(),self.payload())
  def test_bzip2_normalized(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'payload.bz2';s.write_bytes(bz2.compress(self.payload()));r=normalize(s,root/'out')
