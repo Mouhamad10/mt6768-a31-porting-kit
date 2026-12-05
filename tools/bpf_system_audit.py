@@ -391,10 +391,11 @@ def classify_object_loader_metadata(loader_min: int | None, loader_max: int | No
 
 
 def classify_object_map_metadata(android_maps_present: bool, legacy_raw: bytes | None,
-                                 symbols: list[str], map_type_enum: dict[str, int]) -> tuple[str, list[dict]]:
+                                 symbols: list[str], map_type_enum: dict[str, int],
+                                 target_kver: int = 0x040E00BA) -> tuple[str, list[dict]]:
     if android_maps_present:
         return "modern_android_maps_unparsed", []
-    return parse_bpf_map_defs(legacy_raw, symbols, map_type_enum)
+    return parse_bpf_map_defs(legacy_raw, symbols, map_type_enum, target_kver=target_kver)
 
 
 def parse_bpf_map_defs(raw: bytes | None, symbols: list[str],
@@ -442,7 +443,7 @@ def parse_bpf_map_defs(raw: bytes | None, symbols: list[str],
 
 
 def parse_bpf_prog_defs(raw: bytes | None, symbols: list[str],
-                        program_sections: list[dict], target_kver: int = 0x504BA,
+                        program_sections: list[dict], target_kver: int = 0x040E00BA,
                         loader_version: int = 47) -> tuple[str, list[dict]]:
     """Parse the current AOSP NetBpfLoad v47 bpf_prog_def ABI (92 bytes)."""
     if raw is None:
@@ -484,7 +485,7 @@ def parse_bpf_prog_defs(raw: bytes | None, symbols: list[str],
             "ignore_on_aarch64":bool(flags & 0x10),
             "bpfloader_min_ver":loader_min,"bpfloader_max_ver":loader_max,
             "selinux_context":selinux,"pin_subdir":pin,
-            "active_for_5_4_186_loader_47":active,
+            "active_for_target_kernel_loader":active,
             "skip_reasons":reason,
         })
     if any(not d["section"] for d in defs):
@@ -507,7 +508,7 @@ def parse_kernel_version_from_makefile(source: Path | None) -> int | None:
     text = makefile.read_text(errors="replace")
     values = {}
     for key in ("VERSION", "PATCHLEVEL", "SUBLEVEL"):
-        match = re.search(rf"(?m)^{key}\\s*=\\s*(\\d+)", text)
+        match = re.search(rf"(?m)^{key}\s*=\s*(\d+)", text)
         if not match:
             return None
         values[key] = int(match.group(1))
@@ -663,10 +664,7 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
     maps_raw = extract_elf_section(path, maps_section_name, objcopy) if maps_section_name else None
     map_symbols = parse_section_symbols(sym_text, maps_index) if sym_rc == 0 else []
     maps_status, map_definitions = classify_object_map_metadata(
-        android_maps_present, maps_raw, map_symbols, map_enum)
-    if not android_maps_present and maps_raw is not None:
-        maps_status, map_definitions = parse_bpf_map_defs(
-            maps_raw, map_symbols, map_enum, target_kver=target_kver)
+        android_maps_present, maps_raw, map_symbols, map_enum, target_kver=target_kver)
 
     btf_maps = []
     btf_status = "absent"
@@ -919,8 +917,8 @@ def main() -> int:
     apex_active_missing_map_types=[d for d in apex_active_map_defs if d.get("map_type")=="UNKNOWN"]
     apex_active_bad_maps=[d for d in apex_active_map_defs if d.get("zero")!=0]
     apex_program_defs=[d for o in apex_active_loader_objects for d in o.get("program_definitions",[])]
-    apex_active_program_defs=[d for d in apex_program_defs if d.get("active_for_5_4_186_loader_47")]
-    apex_version_skipped_program_defs=[d for d in apex_program_defs if not d.get("active_for_5_4_186_loader_47")]
+    apex_active_program_defs=[d for d in apex_program_defs if d.get("active_for_target_kernel_loader")]
+    apex_version_skipped_program_defs=[d for d in apex_program_defs if not d.get("active_for_target_kernel_loader")]
     apex_active_unsupported_mandatory=[
         d for d in apex_active_program_defs if not d["optional"] and (
             d.get("program_type") in apex_missing_programs or
