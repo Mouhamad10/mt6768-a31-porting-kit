@@ -113,10 +113,10 @@ class ExtractTests(unittest.TestCase):
    with tarfile.open(s,'w',format=tarfile.GNU_FORMAT) as t:
     info=tarfile.TarInfo('legacy-system.bin');info.size=len(payload);t.addfile(info,io.BytesIO(payload))
    raw=bytearray(s.read_bytes())
-   raw[257:265]=b'\\0'*8
+   raw[257:265]=b'\0'*8
    raw[148:156]=b'        '
    checksum=sum(raw[:512])
-   raw[148:156]=f'{checksum:06o}\\0 '.encode()
+   raw[148:156]=f'{checksum:06o}\0 '.encode()
    s.write_bytes(raw)
    r=normalize(s,root/'out')
    self.assertEqual(r['selected_member'],'legacy-system.bin')
