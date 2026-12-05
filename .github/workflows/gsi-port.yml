@@ -18,7 +18,6 @@ on:
       - .github/workflows/gsi-port.yml
       - tools/a31_system_repair.py
       - tools/linker_namespace_audit.py
-      - tests/test_a31_system_repair.py
   workflow_dispatch:
     inputs:
       gsi_url:
