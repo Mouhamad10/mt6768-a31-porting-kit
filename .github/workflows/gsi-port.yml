@@ -623,6 +623,55 @@ jobs:
                 "property_conflicts=",len(r["property_conflicts"]))
           PY
 
+      - name: Apply evidence-gated vendor bridge patch to writable Lumi comparison copy
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          if ! mountpoint -q vendor-root; then
+            echo '{"status":"SKIPPED_NO_VENDOR_DONOR","mutations":[]}' > vendor-gsi-bridge-apply.json
+            exit 0
+          fi
+          # Keep the original donor untouched; patch only an isolated image copy.
+          cp --reflink=auto --sparse=always vendor_a31_lumi.img vendor_a31_lumi-comparison-patched.img
+          mkdir -p vendor-write-root
+          if ! sudo mount -o loop,rw vendor_a31_lumi-comparison-patched.img vendor-write-root; then
+            rm -f vendor_a31_lumi-comparison-patched.img
+            echo '{"status":"PATCH_COPY_MOUNT_FAILED","mutations":[]}' > vendor-gsi-bridge-apply.json
+            exit 0
+          fi
+          set +e
+          sudo python3 ../kit/tools/vendor_gsi_bridge.py \
+            --vendor-root vendor-write-root --system-root sysroot \
+            --report vendor-gsi-bridge-apply.json --apply
+          PATCH_RC=$?
+          set -e
+          sudo sync
+          sudo umount vendor-write-root
+          if [ "$PATCH_RC" -ne 0 ]; then
+            echo "::error::Vendor bridge patch failed; comparison image is not published."
+            rm -f vendor_a31_lumi-comparison-patched.img
+            exit 1
+          fi
+          sudo e2fsck -fn vendor_a31_lumi-comparison-patched.img
+          python3 - <<'PY'
+          import json,pathlib,hashlib
+          p=pathlib.Path("vendor-gsi-bridge-apply.json")
+          r=json.loads(p.read_text())
+          image=pathlib.Path("vendor_a31_lumi-comparison-patched.img")
+          if r.get("mutations"):
+              h=hashlib.sha256()
+              with image.open("rb") as f:
+                  for chunk in iter(lambda:f.read(1024*1024),b""): h.update(chunk)
+              r["patched_image"]={"file":image.name,"sha256":h.hexdigest(),"role":"SM-A315G comparison-only; NOT an SM-A315F flash image"}
+              r["status"]="PATCHED_COMPARISON_COPY"
+          else:
+              image.unlink(missing_ok=True)
+              r["status"]="NO_ELIGIBLE_VENDOR_MUTATION"
+          p.write_text(json.dumps(r,indent=2)+"\n")
+          print(json.dumps({"status":r["status"],"mutations":len(r.get("mutations",[])),"patched_image":r.get("patched_image")},indent=2))
+          PY
+
       - name: Unmount SM-A315G comparison-only vendor donor
         if: always() && steps.normalize.outputs.processable == 'true'
         run: |
@@ -709,6 +758,17 @@ jobs:
             echo "- Output filesystem: **EROFS**"
             echo "- Compression: **$COMPRESSION** (level $COMPRESSION_LEVEL)."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload patched Lumi comparison vendor (only when a real patch was applied)
+        if: always() && steps.normalize.outputs.processable == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: a315g-lumi-vendor-patched-comparison-only
+          path: |
+            work/vendor_a31_lumi-comparison-patched.img
+            work/vendor-gsi-bridge-apply.json
+          if-no-files-found: ignore
+          compression-level: 0
 
       - name: Upload image only
         if: steps.normalize.outputs.processable == 'true'
