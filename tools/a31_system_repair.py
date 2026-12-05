@@ -194,7 +194,9 @@ def round2_hal(root,vendor_root=None):
     'interfaces':[{'name':i[0],'instances':list(i[1])} for i in x[5]]} for x in sorted(keys,key=repr) if kind is None or x[0]==kind]
   manifest_system_only=target_keys-vendor_keys
   manifest_vendor_only=vendor_keys-target_keys
-  system_vintf_roots={x['file']:x.get('root_attributes',{}) for x in target_vintf}\n  vendor_vintf_roots={x['file']:x.get('root_attributes',{}) for x in vendor_vintf}\n  result['vendor_comparison']={'system_vintf_roots':system_vintf_roots,'vendor_vintf_roots':vendor_vintf_roots,'vendor_vintf':vendor_vintf,'vendor_vintf_errors':vendor_vintf_errors,'vendor_hal_elf':vendor_so,
+  system_vintf_roots={x['file']:x.get('root_attributes',{}) for x in target_vintf}
+  vendor_vintf_roots={x['file']:x.get('root_attributes',{}) for x in vendor_vintf}
+  result['vendor_comparison']={'system_vintf_roots':system_vintf_roots,'vendor_vintf_roots':vendor_vintf_roots,'vendor_vintf':vendor_vintf,'vendor_vintf_errors':vendor_vintf_errors,'vendor_hal_elf':vendor_so,
    'system_only_vintf':display_keys(manifest_system_only),'vendor_only_vintf':display_keys(manifest_vendor_only),
    'system_only_manifest_hal':display_keys(manifest_system_only,'manifest'),
    'vendor_only_manifest_hal':display_keys(manifest_vendor_only,'manifest'),
