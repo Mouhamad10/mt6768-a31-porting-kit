@@ -2,13 +2,19 @@
 """Read-only structural audit of Android APEX/CAPEX containers; never rewrites payloads."""
 import argparse, hashlib, json, pathlib, zipfile
 
+def digest_file(path):
+    h=hashlib.sha256()
+    with open(path,'rb') as stream:
+        for chunk in iter(lambda:stream.read(1024*1024),b''):h.update(chunk)
+    return h.hexdigest()
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 def inspect_one(path):
     path=pathlib.Path(path)
     item={"path":str(path),"size":path.stat().st_size,"sha256":None,"container":"unknown","status":"opaque","members":[],"errors":[]}
-    item["sha256"]=digest(path.read_bytes())
+    item["sha256"]=digest_file(path)
     if not zipfile.is_zipfile(path):
         item["errors"].append("not a readable ZIP-based APEX/CAPEX container")
         return item
