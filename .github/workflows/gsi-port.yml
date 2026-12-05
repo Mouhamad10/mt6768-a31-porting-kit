@@ -533,6 +533,8 @@ jobs:
             --apex-root bpf-system-audit-work \
             --output bpf-boot-chain-audit.json
           sudo chown "$USER":"$USER" bpf-system-audit.json bpf-boot-chain-audit.json
+          # The auditor extracts read-only APEX payloads as root; evidence packaging below runs unprivileged.
+          sudo chown -R "$USER":"$USER" bpf-system-audit-work
           python3 - <<'PY'
           import json
           b=json.load(open("bpf-system-audit.json"))
