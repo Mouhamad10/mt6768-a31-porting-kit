@@ -357,3 +357,15 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 - Added APEX audit results to the GSI artifact and added both GSI intake and APEX audit suites to Port Evidence CI.
 - Rewrote `docs/06-gsi-porting.md` to remove the former ext4/EROFS-only acceptance claim and document passthrough semantics, 7z retention, provenance, and stage 3.
 - Validation passed: Port Evidence Pipeline [47502249813](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502249813) (including extractor, APEX/CAPEX, and GSI workflow YAML/shell syntax suites); Compatibility Engine [47502249742](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502249742) (20-stage engine including stage-3 APEX integration); A31 GSI Port Engine validation [47502249702](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502249702); and ELF audit [47502249807](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502249807). No real GSI was downloaded in this commit series; no A31 boot/flash result is claimed.
+
+### 2026-12-05 — GSI archive selection and TAR detection hardening
+
+- Replaced the `ustar`-magic-only TAR probe with Python's TAR parser in uncompressed mode. This recognizes legacy pre-ustar V7 TAR headers while requiring at least one parsed member, preventing arbitrary raw payloads from being misclassified as empty TAR archives. Compressed TAR streams remain handled by the existing decompression pipeline.
+- Made canonical image selection fail closed when an archive contains multiple canonical system-image paths instead of silently selecting one. Generic vendor-named payload fallback remains available when no canonical image is present.
+- Added regression coverage for legacy V7 TAR, ambiguous canonical image paths, and the existing archive formats. CI exposed issues in the initial regression fixture/detector; both were corrected and the final head passed.
+- Final feature-branch validation at `4ada8bde7fcc451ae25f0d88adbc46cff7a57839`:
+  - Port Evidence Pipeline: [47502937117](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502937117) — success.
+  - A31 GSI Port Engine: [47502937064](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502937064) — success.
+  - Compatibility Engine: [47502937225](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502937225) — success.
+  - ELF audit comparison: [47502937095](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502937095) — success.
+- These are synthetic/unit/CI validations. The manual `gsi-port.yml` has still not been run against a real GSI input in this change set, and no physical A31 flash/boot is claimed.
