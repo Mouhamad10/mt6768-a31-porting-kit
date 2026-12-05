@@ -22,21 +22,25 @@ class BpfBootChainAuditTests(unittest.TestCase):
 
     def test_scans_extracted_tethering_apex_init_and_binary(self):
         with tempfile.TemporaryDirectory() as td:
-            root=pathlib.Path(td)
-            sysinit=root/"system/etc/init"; sysinit.mkdir(parents=True)
-            apex=root/"apex-work/com.android.tethering/root"
+            base=pathlib.Path(td)
+            root=base/"sysroot"; sysinit=root/"system/etc/init"; sysinit.mkdir(parents=True)
+            apex_root=base/"apex-work"
+            apex=apex_root/"com.android.tethering/root"
             init=apex/"etc/init"; init.mkdir(parents=True)
             bindir=apex/"bin"; bindir.mkdir(parents=True)
             binary=bindir/"netbpfload"; binary.write_bytes(b"test-binary")
             (init/"netbpfload.rc").write_text(
-                "service mdnsd_netbpfload /apex/com.android.tethering/bin/netbpfload\n"
-                "    class core\n    oneshot\n")
-            result=MOD.audit(root,root/"apex-work")
+                "service mdnsd_netbpfload /apex/com.android.tethering/bin/netbpfload\\n"
+                "    class core\\n    oneshot\\n"
+                "on boot\\n    wait_for_prop bpf.progs_loaded 1\\n")
+            result=MOD.audit(root,apex_root)
             self.assertEqual(result["apex_init_rc_count"],1)
             service=result["bpf_services"][0]
             self.assertEqual(service["name"],"mdnsd_netbpfload")
             self.assertTrue(service["binary"]["exists"])
             self.assertEqual(service["binary"]["sha256"],MOD.sha256(binary))
+            self.assertEqual(len(result["bpf_property_waits"]),1)
+            self.assertTrue(result["bpf_property_waits"][0]["file"].startswith("apex-extracted/"))
 
     def test_does_not_invent_a_loader_or_property_wait(self):
         with tempfile.TemporaryDirectory() as td:
