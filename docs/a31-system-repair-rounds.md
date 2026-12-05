@@ -57,3 +57,7 @@ The first ext4 GSI audit showed AIDL/HIDL HAL package names may be child `<name>
 ## HAL/VINTF scanner precision update
 
 The HAL comparison now traverses symlinked system/vendor directory trees safely, discovers VINTF XML by parsed HAL declarations rather than filename assumptions, discovers linker configs through symlinked directories, separates ELF basename/SONAME comparison by 32-bit vs 64-bit library roots, and checks DT_NEEDED basename presence against the complete shared-library inventory instead of the HAL-filtered subset. This remains static evidence; it does not prove Android linker namespace loadability or symbol compatibility.
+
+### GSI workflow trigger coverage
+
+Changes to `tools/a31_system_repair.py`, `tools/linker_namespace_audit.py`, or its regression tests now trigger the real GSI workflow, not only unit-test CI. This ensures the updated audit implementation is exercised against the actual system image and A31 Lumi vendor donor.
