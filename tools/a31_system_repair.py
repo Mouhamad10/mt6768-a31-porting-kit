@@ -155,6 +155,11 @@ def round2_hal(root,vendor_root=None):
     if m and re.search(r'(?i)(hal|vendor|audio|camera|radio|bluetooth|composer|sensor|power|light|gatekeeper|keymaster|thermal|health|fingerprint|gnss|vibrator|wifi)',m.group(1)+' '+m.group(2)):
      target_rc.append({'file':str(p.relative_to(root)),'line':n,'service':m.group(1),'command':m.group(2)})
   except OSError: pass
+ def by_abi(items,key):
+  out={}
+  for item in items:
+   if item.get('readelf_status')=='ok' and item.get(key): out.setdefault(item.get('abi','unknown'),set()).add(item[key])
+  return out
  target_so=relevant_so(root)
  result={'schema':'a31-hal-compat-evidence-v3','target_vintf':target_vintf,'target_vintf_errors':target_vintf_errors,'target_hal_elf':target_so,'target_init_services':target_rc,'vendor_comparison':None,'linker_comparison':None,'actions_taken':[],'assessment':'read-only system/vendor evidence; no HAL binary was copied or replaced'}
  if vendor_root:
@@ -166,11 +171,6 @@ def round2_hal(root,vendor_root=None):
    return (x.get('kind','manifest'),x['package'],tuple(x['versions']),x.get('transport'),tuple(x['fqnames']))
   target_keys={vintf_key(x) for x in target_vintf}
   vendor_keys={vintf_key(x) for x in vendor_vintf}
-  def by_abi(items,key):
-   out={}
-   for item in items:
-    if item.get('readelf_status')=='ok' and item.get(key): out.setdefault(item['abi'],set()).add(item[key])
-   return out
   target_names=by_abi(target_so,'basename'); vendor_names=by_abi(vendor_so,'basename')
   target_sonames=by_abi(target_so,'soname'); vendor_sonames=by_abi(vendor_so,'soname')
   def diff_by_abi(left,right):
@@ -227,8 +227,18 @@ def round3_apex_bpf(root,kernel_config=None,kernel_defconfig=None):
        item['status']='structurally-complete' if all(names.count(n)==1 for n in need) else 'incomplete'
     except (OSError,zipfile.BadZipFile,RuntimeError) as exc: item['error']=str(exc)
    apex.append(item)
+ def walk_tree(base):
+  seen=set()
+  for current,dirs,files in os.walk(base,followlinks=True):
+   real=os.path.realpath(current)
+   if real in seen:
+    dirs[:]=[]
+    continue
+   seen.add(real)
+   for name in files:
+    yield pathlib.Path(current)/name
  bpf=[]
- for p in sorted(root.rglob('*')):
+ for p in sorted(walk_tree(root),key=lambda x:str(x)):
   rel=p.relative_to(root).as_posix().lower()
   if p.suffix.lower() not in ('.o','.bpf') or ('bpf' not in rel and '/bpf/' not in '/'+rel): continue
   item={'path':str(p.relative_to(root)),'extension':p.suffix.lower(),'size':None,'sha256':None,'elf':False,'machine':None,'elf_class':None,'sections':[]}
