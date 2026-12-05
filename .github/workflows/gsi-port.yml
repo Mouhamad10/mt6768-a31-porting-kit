@@ -142,7 +142,7 @@ jobs:
 
       - name: Free disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
+          timeout 90s sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
                       /opt/hostedtoolcache/CodeQL /usr/local/share/boost /opt/az 2>/dev/null || true
           timeout 30s sudo docker image prune -af 2>/dev/null || true
           df -h / | tail -1
