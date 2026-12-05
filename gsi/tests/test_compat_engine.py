@@ -171,6 +171,6 @@ class EngineTests(unittest.TestCase):
         self.assertIn('Passthrough SHA256 verified',text)
         self.assertIn('No extracted source tree or passthrough payload',text)
         extractor=pathlib.Path(__file__).resolve().parents[2]/"tools"/"gsi_extract.py"
-        self.assertIn('7z x -so',extractor.read_text())
+        self.assertIn("'7z','x','-so'",extractor.read_text())
 
 if __name__=="__main__": unittest.main()
