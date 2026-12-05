@@ -1,5 +1,6 @@
 import importlib.util
 import pathlib
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -57,6 +58,37 @@ class BpfSystemAuditTests(unittest.TestCase):
         self.assertEqual(MOD.parse_objdump(disassembly), {
             "helper_ids": [1, 2], "uses_jmp32": True, "uses_alu32": True
         })
+
+    def test_collect_helper_proto_symbols_and_references(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "kernel/bpf").mkdir(parents=True)
+            (root / "net/core").mkdir(parents=True)
+            (root / "kernel/bpf/helpers.c").write_text(
+                "const struct bpf_func_proto bpf_map_lookup_elem_proto = { };\n"
+            )
+            (root / "net/core/filter.c").write_text(
+                "static const struct bpf_func_proto bpf_skb_load_bytes_proto = { };\n"
+                "return &bpf_skb_load_bytes_proto;\n"
+            )
+            self.assertEqual(MOD.collect_helper_proto_symbols(root), [
+                "bpf_map_lookup_elem_proto", "bpf_skb_load_bytes_proto"
+            ])
+            self.assertEqual(MOD.collect_helper_proto_references(root), [
+                "bpf_skb_load_bytes_proto"
+            ])
+
+    def test_helper_proto_status_detects_missing_implementation_not_missing_uapi_id(self):
+        names = {1: "map_lookup_elem", 2: "skb_load_bytes", 3: "get_socket_cookie"}
+        available = {
+            "bpf_map_lookup_elem_proto",
+            "bpf_get_socket_cookie_sock_addr_proto",
+        }
+        references = {"bpf_map_lookup_elem_proto"}
+        records, missing = MOD.helper_proto_status([1, 2, 3], names, available, references)
+        self.assertEqual([x["id"] for x in missing], [2])
+        self.assertEqual(records[0]["present_symbols"], ["bpf_map_lookup_elem_proto"])
+        self.assertEqual(records[2]["present_symbols"], ["bpf_get_socket_cookie_sock_addr_proto"])
 
     def test_btf_map_type_resolution(self):
         btf = """

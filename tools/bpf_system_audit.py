@@ -76,6 +76,85 @@ def parse_helper_ids(header: str) -> dict[int, str]:
     names = re.findall(r"FN\((\w+)\)", marker.group(1))
     return {idx: name for idx, name in enumerate(names)}
 
+def collect_helper_proto_symbols(source: Path) -> list[str]:
+    """Return helper-prototype symbols that have actual C definitions."""
+    pattern = re.compile(
+        r"\b(?:static\s+)?const\s+struct\s+bpf_func_proto\s+"
+        r"(bpf_[A-Za-z0-9_]+_proto)\s*=\s*\{"
+    )
+    found = set()
+    for root_name in ("kernel", "net", "drivers"):
+        root = source / root_name
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*.c"):
+            try:
+                text = path.read_text(errors="replace")
+            except OSError:
+                continue
+            found.update(pattern.findall(text))
+    return sorted(found)
+
+
+def collect_helper_proto_references(source: Path) -> list[str]:
+    """Return helper-prototype symbols referenced by kernel C source."""
+    pattern = re.compile(r"&\s*(bpf_[A-Za-z0-9_]+_proto)\b")
+    found = set()
+    for root_name in ("kernel", "net", "drivers"):
+        root = source / root_name
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*.c"):
+            try:
+                text = path.read_text(errors="replace")
+            except OSError:
+                continue
+            found.update(pattern.findall(text))
+    return sorted(found)
+
+
+def helper_proto_candidates(helper_name: str) -> list[str]:
+    """Map UAPI helper names to their kernel prototype symbol(s)."""
+    variants = {
+        "get_socket_cookie": [
+            "bpf_get_socket_cookie_proto",
+            "bpf_get_socket_cookie_sock_addr_proto",
+            "bpf_get_socket_cookie_sock_ops_proto",
+        ],
+        "sk_lookup_tcp": [
+            "bpf_skc_lookup_tcp_proto",
+            "bpf_sock_addr_skc_lookup_tcp_proto",
+            "bpf_sock_ops_skc_lookup_tcp_proto",
+            "bpf_xdp_skc_lookup_tcp_proto",
+        ],
+    }
+    return variants.get(helper_name, [f"bpf_{helper_name}_proto"])
+
+
+def helper_proto_status(required_ids, helper_names, available, references):
+    """Report required helper prototypes; UAPI IDs alone do not prove support."""
+    records = []
+    missing = []
+    for helper_id in sorted(required_ids):
+        helper_name = helper_names.get(helper_id)
+        if not helper_name or helper_name == "unspec":
+            continue
+        candidates = helper_proto_candidates(helper_name)
+        present = [symbol for symbol in candidates if symbol in available]
+        registered = [symbol for symbol in candidates if symbol in references]
+        row = {
+            "id": helper_id,
+            "name": helper_name,
+            "candidate_symbols": candidates,
+            "present_symbols": present,
+            "referenced_symbols": registered,
+        }
+        records.append(row)
+        if not present:
+            missing.append(row)
+    return records, missing
+
+
 
 def classify_program_section(section: str) -> tuple[str | None, str | None]:
     s = section.lower().lstrip(".")
@@ -189,6 +268,8 @@ def kernel_features(source: Path | None) -> dict:
         "kernel_release": (source / "Makefile").read_text(errors="replace").split("SUBLEVEL = ")[-1].splitlines()[0].strip()
             if (source / "Makefile").is_file() and "SUBLEVEL = " in (source / "Makefile").read_text(errors="replace") else None,
         "helper_ids": {str(k): v for k, v in helpers.items()},
+        "helper_proto_symbols": collect_helper_proto_symbols(source),
+        "helper_proto_references": collect_helper_proto_references(source),
         "map_types": {str(k): v for k, v in map_types.items()},
         "program_types": {str(k): v for k, v in prog_types.items()},
         "attach_types": {str(k): v for k, v in attach_types.items()},
@@ -327,6 +408,14 @@ def main() -> int:
     required_maps = sorted({m["map_type"] for o in bpf_objects for m in o.get("maps", []) if m.get("map_type") != "UNKNOWN"})
     helper_names = parse_helper_ids((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace")) if a.kernel_source else {}
     missing_helpers = [x for x in required_helpers if x not in helper_names]
+    helper_proto_records, missing_helper_protos = ([], [])
+    if kfeatures:
+        helper_proto_records, missing_helper_protos = helper_proto_status(
+            required_helpers,
+            helper_names,
+            set(kfeatures.get("helper_proto_symbols", [])),
+            set(kfeatures.get("helper_proto_references", [])),
+        )
     prog_enum = parse_enum((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace"), "bpf_prog_type") if a.kernel_source else {}
     map_enum = parse_enum((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace"), "bpf_map_type") if a.kernel_source else {}
     attach_enum = parse_enum((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace"), "bpf_attach_type") if a.kernel_source else {}
@@ -339,6 +428,9 @@ def main() -> int:
     compatibility = {
         "required_helper_ids": required_helpers,
         "missing_helper_ids_from_a31_uapi": missing_helpers if a.kernel_source else None,
+        "required_helper_prototypes": helper_proto_records if a.kernel_source else None,
+        "missing_helper_prototypes": missing_helper_protos if a.kernel_source else None,
+        "available_helper_prototype_count": len(kfeatures.get("helper_proto_symbols", [])) if kfeatures else None,
         "required_program_types": required_programs,
         "missing_program_types_from_a31_uapi": missing_programs if a.kernel_source else None,
         "required_attach_types": required_attach,
@@ -354,7 +446,7 @@ def main() -> int:
         "donor_feature_matrix": dfeatures or None,
     }
     unresolved_maps = [o["path"] for o in bpf_objects if o.get("maps_section_present") and not o.get("maps")]
-    static_missing = bool(missing_helpers or missing_programs or missing_attach or missing_maps)
+    static_missing = bool(missing_helpers or missing_helper_protos or missing_programs or missing_attach or missing_maps)
     if not kfeatures:
         compatibility_status = "REVIEW_REQUIRED_NO_KERNEL_SOURCE"
     elif static_missing:
@@ -383,6 +475,7 @@ def main() -> int:
         "limitations": [
             "Only ELF objects found in the system tree and selected networking APEX payloads are inventoried.",
             "Unrecognized ELF sections or BTF map definitions remain unknown; unknown is not treated as supported.",
+            "Helper prototype symbol presence is necessary but does not prove that a helper is exposed to the specific program type.",
             "Static object analysis does not replace BPF_PROG_LOAD, verifier-log, attach, tethering, IPv4/IPv6, or CLAT runtime tests.",
         ],
     }
