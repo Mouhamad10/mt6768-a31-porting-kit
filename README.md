@@ -66,6 +66,19 @@ This plan governs all remaining GSI work. It takes precedence over historical ro
 - The guarded stopgap remains in the image workflow for inputs where a real `bpfloader` service has `reboot_on_failure`; it changes only that directive, keeps a verified per-file backup, and explicitly warns that eBPF-backed tethering/CLAT may be degraded. It does not claim to repair eBPF.
 - No System BPF object or signed APEX payload was modified. No kernel change was made.
 
+**Target-kernel source evidence added (read-only; no kernel files changed)**
+- Compared against `Mouhamad10/SM-A315F` branch `a31-bpf-5.4-port` at `4ccfe6cb78bd94804126eababe402cdc8f3ae0ab`; tracked A31 defconfig: `arch/arm64/configs/a31_defconfig` (`9849f31fc26d57dd1ecb7fd448ad83d182d6a98b`).
+- Defconfig enables `CONFIG_BPF_SYSCALL`, `CONFIG_CGROUP_BPF`, `CONFIG_BPF_EVENTS`, `CONFIG_NET_CLS_BPF`, and `CONFIG_BPF_JIT`; it explicitly disables `CONFIG_KPROBES` and `CONFIG_NET_ACT_BPF`.
+- That branch's BPF UAPI does **not** define `BPF_PROG_TYPE_TRACING`, `BPF_PROG_TYPE_FUSE`, `BPF_PROG_TYPE_SYSCALL`, `BPF_TRACE_RAW_TP`, `BPF_TRACE_ITER`, `BPF_MAP_TYPE_RINGBUF`, or `BPF_MAP_TYPE_STRUCT_OPS`. It does define `BPF_PROG_TYPE_RAW_TRACEPOINT`.
+- Cross-correlating the Run 153 System inventory shows incompatible System sections: 15 `tp_btf/*`, one `iter/*`, one `fuse/*`, one `kprobe/*`, and the `syscall` program in `wakeupsourcesIter.bpf`. The kprobe section is additionally blocked by `CONFIG_KPROBES=n`. Mixed objects such as `cpustats.bpf` also contain a `skfilter/*` program, so deleting the whole object would discard a potentially supported program.
+- This is sufficient to reject a blanket re-enable of the platform loader. It is **not** sufficient to claim that all remaining programs load: the tracked defconfig is not a captured `.config` from the booted handset, and helper/verifier/BTF runtime behavior still needs validation.
+
+**Phase 1 engineering changes**
+- `tools/bpf_system_audit.py` now recognizes Android's actual section aliases (`schedcls`, `skfilter`, `raw_tp`, `tp_btf`, `iter`, `fuse`, and unprefixed cgroup socket-address sections), uses non-truncated ELF section names, and compares requirements against a supplied target config.
+- Added `tools/bpf_boot_chain_audit.py` to inspect the System init chain, bpfloader/netbpfload service commands, executable presence, netd service and BPF property waits.
+- The GSI workflow now checks out the A31 BPF source read-only and captures the exact BPF objects, relevant init RC files, loader/netd binaries and machine-readable reports in a small evidence artifact. This is designed to establish whether a selective System-only repair is safe before changing object files or loader policy.
+- Both new BPF test suites and the complete Port Engine validation passed on commit `0aaa5866821ccb7db18701212ca5c34243839d5f`.
+
 **Remaining Phase 1 blocker (must not be papered over)**
 - The report does not contain the exact configuration and runtime verifier/helper/BTF evidence for the kernel that will actually boot this GSI. A defconfig or donor source tree alone cannot prove runtime support.
 - Consequently, selectively replacing or disabling the 37 objects is not yet justified. A System image cannot add missing kernel BPF program types, helpers, map types, verifier logic or BTF support.
