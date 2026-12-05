@@ -1,0 +1,16 @@
+One UI 9.5 Android 17 EROFS system image
+Source: https://gofile.io/d/sOsXGKKg
+Target: Samsung Galaxy A31 SM-A315F / MT6768 / A315FXXS5DXB1
+
+Run the complete system port pipeline after the userspace EROFS integrity-check/extraction change.
+Use fsck.erofs full extraction with xattrs; fail closed on any inode/data integrity or extraction error.
+Apply only the existing evidence-gated system recipe and boot stopgap, preserve original backups, and run all system/ELF/APEX/property/VINTF audits.
+
+Vendor scope:
+- Compare the published SM-A315G Lumi vendor only as comparison evidence.
+- Do not modify or publish it as an SM-A315F flashable vendor.
+- Run vendor/GSI bridge, HAL inventory, VINTF comparison, and linker/SELinux audits read-only.
+- Mark vendor readiness BLOCKED until exact SM-A315F A315FXXS5DXB1 vendor/ODM images and provenance are available.
+- Do not change fstab, SELinux policy, VINTF, HAL binaries, or copy libraries without exact target evidence.
+
+Do not merge to main.

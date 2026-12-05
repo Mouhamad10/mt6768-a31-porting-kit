@@ -1,0 +1,25 @@
+name: Boot signature database tests
+
+on:
+  push:
+    branches: [a31-erofs-forensic-audit]
+    paths:
+      - "tools/boot-signatures.json"
+      - "tests/test_boot_signatures.py"
+      - ".github/workflows/boot-signature-tests.yml"
+  pull_request:
+    paths:
+      - "tools/boot-signatures.json"
+      - "tests/test_boot_signatures.py"
+      - ".github/workflows/boot-signature-tests.yml"
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate boot signature database
+        run: python -m unittest discover -s tests -p "test_boot_signatures.py" -v

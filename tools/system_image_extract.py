@@ -1,28 +1,116 @@
 #!/usr/bin/env python3
-"""Read-only extraction of ext4/EROFS system image into a fresh destination tree."""
-import argparse, pathlib, subprocess, shutil, sys
-def detect(p):
- b=p.read_bytes()[:4096]
- if len(b)>=1082 and b[1080:1082]==b'\x53\xef':return 'ext4'
- if len(b)>=1028 and b[1024:1028]==b'\xe2\xe1\xf5\xe0':return 'erofs'
- return 'unknown'
+"""Read-only extraction of ext4/EROFS system images into a fresh destination tree."""
+import argparse
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+try:
+    from .tree_metadata import copy_root_metadata
+except ImportError:
+    from tree_metadata import copy_root_metadata
+
+
+def detect(path):
+    # System images can be several gigabytes; read only the filesystem magic.
+    with pathlib.Path(path).open("rb") as stream:
+        stream.seek(1080)
+        ext_magic = stream.read(2)
+        stream.seek(1024)
+        erofs_magic = stream.read(4)
+    if ext_magic == bytes.fromhex("53ef"):
+        return "ext4"
+    if erofs_magic == bytes.fromhex("e2e1f5e0"):
+        return "erofs"
+    return "unknown"
+
+
+def extract_mounted(image, destination, filesystem):
+    if filesystem not in ("ext4", "erofs"):
+        raise ValueError("read-only mount extraction supports only ext4 and EROFS")
+    if os.geteuid() != 0:
+        raise RuntimeError(f"{filesystem.upper()} tree extraction requires root for a read-only mount; run with sudo")
+    mount_tool = shutil.which("mount")
+    umount_tool = shutil.which("umount")
+    copy_tool = shutil.which("cp")
+    if not mount_tool or not umount_tool or not copy_tool:
+        raise RuntimeError("mount, umount and cp are required for metadata-preserving extraction")
+
+    mountpoint = pathlib.Path(tempfile.mkdtemp(prefix=f".{filesystem}-extract-", dir=str(destination.parent)))
+    mounted = False
+    try:
+        options = "loop,ro,noload" if filesystem == "ext4" else "loop,ro"
+        result = subprocess.run(
+            [mount_tool, "-t", filesystem, "-o", options, str(image), str(mountpoint)],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        if result.returncode:
+            raise RuntimeError(f"read-only {filesystem} mount failed: " + result.stderr[-4000:])
+        mounted = True
+
+        result = subprocess.run(
+            [copy_tool, "-a", "--", str(mountpoint) + "/.", str(destination) + "/"],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        if result.returncode:
+            raise RuntimeError(f"metadata-preserving {filesystem} copy failed: " + result.stderr[-4000:])
+
+        # cp -a copies descendants; restore the mounted filesystem root metadata too.
+        copy_root_metadata(mountpoint, destination)
+    finally:
+        if mounted:
+            result = subprocess.run(
+                [umount_tool, str(mountpoint)],
+                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+            if result.returncode:
+                raise RuntimeError(f"{filesystem} extraction unmount failed: " + result.stderr[-4000:])
+        shutil.rmtree(mountpoint, ignore_errors=True)
+
+
+def extract_erofs(image, destination):
+    """Compatibility wrapper retained for existing callers/tests."""
+    return extract_mounted(image, destination, "erofs")
+
+
+def extract_ext4(image, destination):
+    return extract_mounted(image, destination, "ext4")
+
 def main():
- a=argparse.ArgumentParser();a.add_argument('image');a.add_argument('destination');x=a.parse_args()
- image=pathlib.Path(x.image).resolve(); dest=pathlib.Path(x.destination).resolve()
- if not image.is_file():raise SystemExit('image file not found')
- if dest.exists() and any(dest.iterdir()):raise SystemExit('destination must be absent or empty')
- dest.mkdir(parents=True,exist_ok=True); fs=detect(image)
- if fs=='ext4':
-  tool=shutil.which('debugfs')
-  if not tool:raise SystemExit('debugfs missing; install e2fsprogs')
-  cmd=[tool,'-R',f'rdump / {dest}',str(image)]
- elif fs=='erofs':
-  tool=shutil.which('fsck.erofs')
-  if not tool:raise SystemExit('fsck.erofs missing; install erofs-utils')
-  cmd=[tool,'--extract='+str(dest),str(image)]
- else:raise SystemExit('unsupported/unknown filesystem; convert Android sparse/compressed image first')
- result=subprocess.run(cmd,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
- if result.returncode:
-  print(result.stdout);print(result.stderr,file=sys.stderr);raise SystemExit(result.returncode)
- print(f'Extracted read-only {fs} image tree to {dest}. Verify extraction output and permissions/xattrs before use.')
-if __name__=='__main__':main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image")
+    parser.add_argument("destination")
+    args = parser.parse_args()
+
+    image = pathlib.Path(args.image).resolve()
+    destination_arg = pathlib.Path(args.destination)
+    if destination_arg.is_symlink():
+        raise SystemExit("destination must not be a symlink")
+    destination = destination_arg.resolve()
+
+    if not image.is_file():
+        raise SystemExit("image file not found")
+    if destination.exists():
+        if not destination.is_dir():
+            raise SystemExit("destination must be a directory")
+        if any(destination.iterdir()):
+            raise SystemExit("destination must be absent or empty")
+    destination.mkdir(parents=True, exist_ok=True)
+
+    filesystem = detect(image)
+    if filesystem in ("ext4", "erofs"):
+        try:
+            extract_mounted(image, destination, filesystem)
+        except Exception as exc:
+            raise SystemExit(f"{filesystem.upper()} extraction failed: " + str(exc))
+    else:
+        raise SystemExit("unsupported/unknown filesystem; convert Android sparse/compressed image first")
+
+    print(f"Extracted {filesystem} image tree with a read-only mount and metadata-preserving copy to {destination}.")
+
+
+if __name__ == "__main__":
+    main()

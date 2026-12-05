@@ -1,0 +1,109 @@
+name: Bridge A31 Lumi vendor with selected GSI
+
+on:
+  push:
+    branches: [vendor-lumi-gsi-bridge, a31-erofs-forensic-audit]
+    paths:
+      - ".github/workflows/vendor-lumi-gsi-bridge.yml"
+  pull_request:
+    branches: [a31-erofs-forensic-audit]
+    paths:
+      - ".github/workflows/vendor-lumi-gsi-bridge.yml"
+  workflow_dispatch:
+    inputs:
+      gsi_url:
+        description: "RAW GSI system image URL (One UI 9.5 EXT4 default)"
+        required: true
+        default: "https://pixeldrain.com/api/file/TsrGCVBL?download"
+      label:
+        description: "Artifact label"
+        required: true
+        default: "oneui95-lumi-a31"
+      apply_vendor_patches:
+        description: "Apply only evidence-gated vendor edits (otherwise audit only)"
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
+
+      - name: Install image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends e2fsprogs file curl gzip python3
+
+      - name: Download and verify official A31 Lumi vendor release asset
+        run: |
+          set -euo pipefail
+          mkdir -p work/vendor-source
+          curl -fL --retry 6 --retry-all-errors --retry-delay 5 \
+            https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz \
+            -o work/vendor-source/vendor_a31_lumi.img.gz
+          test -s work/vendor-source/vendor_a31_lumi.img.gz
+          echo "5b04a1d931a461ed946fa07e6f7aef771f127253b629ce499dfe92883b267ef0  work/vendor-source/vendor_a31_lumi.img.gz" | sha256sum -c -
+          gzip -dc work/vendor-source/vendor_a31_lumi.img.gz > work/vendor.img
+          test -s work/vendor.img
+          test "$(blkid -p -s TYPE -o value work/vendor.img)" = "ext4"
+          cp work/vendor.img work/vendor-original.img
+          echo "Vendor release asset verified and expanded to ext4."
+
+      - name: Download and extract RAW GSI
+        env:
+          GSI_URL: ${{ inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}
+        run: |
+          set -euo pipefail
+          cd work
+          curl -fL --retry 8 --retry-all-errors --retry-delay 8 \
+            --connect-timeout 40 --max-time 1800 --max-filesize 17179869184 \
+            --progress-bar -o gsi.src "$GSI_URL"
+          test -s gsi.src
+          python3 ../tools/gsi_extract.py gsi.src normalized --max-bytes 17179869184
+          test -s normalized/system.img
+          test "$(blkid -p -s TYPE -o value normalized/system.img)" = "ext4"
+
+      - name: Mount both filesystems and apply evidence-gated vendor bridge
+        env:
+          APPLY: ${{ github.event_name != 'workflow_dispatch' || inputs.apply_vendor_patches }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/vendor-root work/system-root
+          fsck_ext4() { sudo e2fsck -f -y "$1" || { rc=$?; [ "$rc" -eq 1 ] || return "$rc"; }; }
+          fsck_ext4 work/vendor.img
+          sudo mount -o loop,rw work/vendor.img work/vendor-root
+          sudo mount -o loop,ro work/normalized/system.img work/system-root
+          cleanup() {
+            sudo umount work/system-root 2>/dev/null || true
+            sudo umount work/vendor-root 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          ARGS=(--vendor-root work/vendor-root --system-root work/system-root --report work/vendor-gsi-bridge-report.json)
+          if [ "$APPLY" = "true" ]; then ARGS+=(--apply); fi
+          sudo python3 tools/vendor_gsi_bridge.py "${ARGS[@]}"
+          sudo chown "$USER":"$USER" work/vendor-gsi-bridge-report.json
+          cleanup
+          trap - EXIT
+          fsck_ext4 work/vendor.img
+          sha256sum work/vendor.img > work/vendor-output.sha256
+          sha256sum work/vendor-original.img > work/vendor-original.sha256
+
+      - name: Publish vendor image and forensic report
+        uses: actions/upload-artifact@v4
+        with:
+          name: a31-lumi-vendor-bridge-${{ inputs.label || 'oneui95-lumi-a31' }}
+          path: |
+            work/vendor.img
+            work/vendor-gsi-bridge-report.json
+            work/vendor-output.sha256
+            work/vendor-original.sha256
+          if-no-files-found: error
+          retention-days: 14

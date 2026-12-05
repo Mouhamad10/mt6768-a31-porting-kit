@@ -1,8 +1,13 @@
 name: System patch tests
 on:
   push:
-    branches: [main]
-    paths: [tools/system_patch.py, tests/test_system_patch.py, .github/workflows/system-patch-tests.yml]
+    branches: [main, a31-erofs-forensic-audit]
+    paths:
+      - tools/system_patch.py
+      - tests/test_system_patch.py
+      - tools/platform_xml_gid_patch.py
+      - tests/test_platform_xml_gid_patch.py
+      - .github/workflows/system-patch-tests.yml
   workflow_dispatch:
 jobs:
   test:
@@ -11,3 +16,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test reversible property patching
         run: python3 tests/test_system_patch.py
+      - name: Test evidence-gated platform.xml group patch
+        run: python3 tests/test_platform_xml_gid_patch.py

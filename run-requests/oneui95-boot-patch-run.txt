@@ -1,0 +1,37 @@
+One UI 9.5 Android 17 system image
+Source: https://pixeldrain.com/api/file/TsrGCVBL?download
+Target: Samsung Galaxy A31 SM-A315F / MT6768 / A315FXXS5DXB1
+
+Run the full system port pipeline using the previously validated EXT4 source.
+Preserve the proven metadata/xattr extraction path; do not use fsck.erofs extraction as a replacement for the source-tree copy because capability xattrs may be lost during ownership restoration.
+Apply only evidence-gated system changes: exact-hash default-permissions XML syntax repairs, exact-pair property-context collision repair only if the A315F source pair proves it, the 20-stage compatibility engine, validated APEX handling, and the guarded legacy-kernel BPF stopgap. Rebuild EROFS LZ4HC level 12 at density 420 and perform full post-build metadata verification.
+
+Exact target Vendor provenance:
+- Use Samsung FUS artifact run 47381622264, artifact a31-a315f-stock-vendor.
+- Model SM-A315F, firmware A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1.
+- Vendor image SHA-256 c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6; verify provenance and LP metadata before read-only mount.
+- The A315G Lumi image is historical comparison evidence only; do not label it A315F or use it as the target patch base.
+
+Capacity facts from exact A315F FUS LP metadata (slot 0):
+- Stock logical System partition: 4,282,175,488 bytes.
+- Stock main-group headroom: 589,725,696 bytes.
+- The historical 5,995,782,144-byte ceiling is not the exact A315F stock System size and must not be used as a flash-fit claim.
+- A rebuilt 4,556,623,872-byte image exceeds the stock System partition by 274,448,384 bytes. The aligned resize candidate is 4,557,111,296 bytes and fits the stock main-group headroom on paper, but live-device LP metadata, active block size, metadata slots and alignment must be verified before any resize or flash. Never mark flash-ready from stock FUS data alone.
+
+SELinux/VINTF:
+- Pin secilc/libsepol 3.11-1 for Android 17 CIL parsing.
+- Evaluate active nlmsg extended-permission rules against the verified stock A315F 4.14.186 kernel capability evidence; a host compile alone does not prove target runtime compatibility.
+- Use VINTF-only, matrix-aware parsing. Do not parse unrelated Samsung XML files under system/etc as VINTF manifests.
+
+Vendor scope:
+- Run exact A315F system/vendor property-context, HAL/ELF/linker/APEX, init, VINTF and split-SELinux audits read-only.
+- Do not patch fstab, VINTF, HAL binaries, libraries, or vendor files without exact evidence and postconditions.
+- Do not use the historical product=nofail artifact; later evidence documents an earlier-stage boot regression with nofail.
+- Keep flash readiness and physical boot status NOT_ASSESSED until live LP metadata and device testing are complete.
+
+Do not merge to main.
+
+Execution continuation:
+- CAPEX handling distinguishes real Android compressed APEX containers (must contain original_apex) from ordinary APEX ZIPs carrying a _compressed.apex filename; ordinary APEX payloads remain byte-for-byte.
+- Run APEX regression tests, then the complete system pipeline.
+- The BPF stopgap must run on push/PR runs by using the workflow_dispatch default when event inputs are absent; preserve backups and report whether it applied or was already unnecessary.

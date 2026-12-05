@@ -1,0 +1,31 @@
+name: Framework DEX audit tests
+
+on:
+  push:
+    branches: [a31-erofs-forensic-audit]
+    paths:
+      - 'tools/framework_dex_audit.py'
+      - 'tools/tests/test_framework_dex_audit.py'
+      - '.github/workflows/framework-dex-audit.yml'
+  pull_request:
+    paths:
+      - 'tools/framework_dex_audit.py'
+      - 'tools/tests/test_framework_dex_audit.py'
+      - '.github/workflows/framework-dex-audit.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  framework-dex-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run Framework / DEX / ART audit regression tests
+        run: python3 -m unittest discover -s tools/tests -p 'test_framework_dex_audit.py' -v
+      - name: Check CLI help
+        run: python3 tools/framework_dex_audit.py --help

@@ -1,0 +1,25 @@
+name: Property contexts audit tests
+
+on:
+  push:
+    branches: [a31-erofs-forensic-audit]
+    paths:
+      - "gsi/property_contexts_audit.py"
+      - "gsi/tests/test_property_contexts_audit.py"
+      - ".github/workflows/property-context-audit-tests.yml"
+  pull_request:
+    paths:
+      - "gsi/property_contexts_audit.py"
+      - "gsi/tests/test_property_contexts_audit.py"
+      - ".github/workflows/property-context-audit-tests.yml"
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run property-context audit tests
+        run: python -m unittest discover -s gsi/tests -p "test_property_contexts_audit.py" -v

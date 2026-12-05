@@ -312,3 +312,24 @@ strongest argument for the 5.10 move. The only 4.14 stopgap is to remove `reboot
 `bpfloader` `.rc`, which lets the device boot with broken tethering/clat instead of bricking. The
 [boot-log triage](boot-log-signatures.md) tool encodes this as the `bpfloader-reboot` /
 `netbpf-load-fail` / `clat-coordinator-abort` signatures plus a same-boot correlation rule.
+
+## 6. Legacy-kernel bpfloader reboot loop — boot-only stopgap
+
+When the log contains both `netbpf-load-fail` and `bpfloader-reboot`, init is rebooting
+because the tethering BPF programs failed to load and the `bpfloader` service declares
+`reboot_on_failure`. On an older A31 kernel this can make an otherwise progressing Android
+userspace boot loop. This is **not** a BPF implementation fix: disabling the reboot policy can
+allow Android to continue while tethering/CLAT and other eBPF-backed networking remain broken.
+
+The GSI workflow now has an explicit `boot_compat_mode` input. Its default,
+`legacy-bpf-stopgap`, applies `tools/bpfloader_boot_patch.py` to the extracted System tree:
+- It locates exactly one init RC file declaring `service bpfloader`.
+- It comments out only the `reboot_on_failure` directive inside that service stanza.
+- It refuses missing/duplicate service declarations or duplicate directives.
+- It writes a byte-for-byte backup and verifies before/after SHA-256; the report and backup
+  are included in the workflow artifacts.
+- Select `none` to retain the original reboot policy.
+
+This patch is justified only when the paired kernel is known to lack the BPF features required
+by that userspace and the boot log confirms the bpfloader reboot path. Do not treat a successful
+image build as proof that networking works; verify tethering, IPv4/IPv6, and CLAT separately.
