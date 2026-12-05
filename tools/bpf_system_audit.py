@@ -393,8 +393,8 @@ def parse_bpf_map_defs(raw: bytes | None, symbols: list[str],
         off=i*record_size
         map_type,key_size,value_size,max_entries,map_flags,zero,gid,mode=struct.unpack_from("<IIIIIIII",raw,off)
         loader_min,loader_max,min_kver,max_kver=struct.unpack_from("<IIII",raw,off+32)
-        selinux=raw[off+48:off+80].split(b"\\0",1)[0].decode("utf-8",errors="replace")
-        pin=raw[off+80:off+112].split(b"\\0",1)[0].decode("utf-8",errors="replace")
+        selinux=raw[off+48:off+80].split(b"\0",1)[0].decode("utf-8",errors="replace")
+        pin=raw[off+80:off+112].split(b"\0",1)[0].decode("utf-8",errors="replace")
         shared=bool(raw[off+112])
         flags=raw[off+113]
         uid=struct.unpack_from("<I",raw,off+116)[0]
@@ -481,7 +481,7 @@ def parse_section_symbols(readelf_text: str, section_index: int | None, suffix: 
         return []
     rows=[]
     for line in readelf_text.splitlines():
-        m=re.match(r"^\\s*\\d+:\\s+([0-9a-fA-F]+)\\s+\\d+\\s+\\S+\\s+\\S+\\s+\\S+\\s+(\\d+)\\s+(\\S+)\\s*$",line)
+        m=re.match(r"^\s*\d+:\s+([0-9a-fA-F]+)\s+\d+\s+\S+\s+\S+\s+\S+\s+(\d+)\s+(\S+)\s*$",line)
         if m and int(m.group(2))==section_index and (suffix is None or m.group(3).endswith(suffix)):
             rows.append((int(m.group(1),16),m.group(3)))
     return [name for _value,name in sorted(set(rows))]
@@ -612,7 +612,7 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
     maps_index=None
     if maps_section_name:
         for line in hdr.splitlines():
-            m=re.match(r"^\\s*\\[\\s*(\\d+)\\]\\s+"+re.escape(maps_section_name)+r"\\s+",line)
+            m=re.match(r"^\s*\[\s*(\d+)\]\s+"+re.escape(maps_section_name)+r"\s+",line)
             if m:
                 maps_index=int(m.group(1)); break
     maps_raw=extract_elf_section(path,maps_section_name,objcopy) if maps_section_name else None
