@@ -1,6 +1,7 @@
 import pathlib, tempfile, unittest, sys, zipfile
+from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'tools'))
-from a31_system_repair import ensure_inet_mapping, round1_linker, round2_hal, round3_apex_bpf
+from a31_system_repair import ensure_inet_mapping, round1_linker, round2_hal, round3_apex_bpf, scan_apex_payloads
 class RepairTests(unittest.TestCase):
  def test_inet_mapping_added_once_and_backup_created(self):
   with tempfile.TemporaryDirectory() as td:
@@ -165,4 +166,32 @@ class RepairTests(unittest.TestCase):
    self.assertEqual('etc/ld.config.txt',result['linker_config_files'][0]['path'])
    self.assertEqual(1,len(result['runtime_linker_sections']))
    self.assertEqual(original,apex.read_bytes())
+ def test_apex_payload_scan_streams_mounts_and_skips_missing_linker_config_safely(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td)
+   for name,payload in [('plain.apex',b'plain-payload'),('runtime.apex',b'linker-payload')]:
+    with zipfile.ZipFile(root/name,'w') as z: z.writestr('apex_payload.img',payload)
+   calls=[]
+   def fake_run(cmd,**kwargs):
+    calls.append(list(cmd))
+    if cmd[0]=='mount':
+     image=pathlib.Path(cmd[-2]); mountpoint=pathlib.Path(cmd[-1])
+     self.assertIn('ro',cmd[4]); self.assertIn('noexec',cmd[4])
+     (mountpoint/'lib64').mkdir(parents=True,exist_ok=True)
+     (mountpoint/'lib64/libexample.so').write_bytes(b'\x7fELF')
+     if b'linker' in image.read_bytes():
+      (mountpoint/'etc').mkdir(exist_ok=True)
+      (mountpoint/'etc/ld.config.txt').write_text('namespace.default.isolated = false\n')
+     return subprocess.CompletedProcess(cmd,0,'','')
+    if cmd[0]=='umount': return subprocess.CompletedProcess(cmd,0,'','')
+    raise AssertionError(cmd)
+   with patch('a31_system_repair.subprocess.run',side_effect=fake_run), patch('linker_namespace_audit.scan',return_value={'sections':[{'section':'namespace.default'}]}):
+    result=scan_apex_payloads(root)
+   self.assertEqual(2,result['candidate_payloads'])
+   self.assertEqual(2,result['mounted_payloads'])
+   self.assertEqual(['libexample.so'],result['providers_by_abi']['64-bit'])
+   self.assertEqual(1,len(result['linker_config_files']))
+   self.assertEqual(1,len(result['runtime_linker_sections']))
+   self.assertEqual(2,sum(1 for x in calls if x[0]=='umount'))
+   self.assertEqual([],result['errors'])
 if __name__=='__main__': unittest.main()
