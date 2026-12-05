@@ -42,11 +42,12 @@ def scan_apex_payloads(root):
       rel=p.relative_to(mountpoint).as_posix()
       if name.endswith('.so') and p.is_file():
        parts=set(p.relative_to(mountpoint).parts)
-       abi='64' if 'lib64' in parts else '32' if 'lib' in parts else 'unknown'
+       abi='64-bit' if 'lib64' in parts else '32-bit' if 'lib' in parts else 'unknown'
        providers.setdefault(abi,set()).add(name)
       if name.startswith('ld.config') or name in ('linker.config','linker.config.json'):
+       has_linker_config=True
        configs.append({'apex':apex_name,'path':rel,'filesystem':mounted_fs})
-    if 'com.android.runtime' in apex_name:
+    if has_linker_config:
      try:
       from linker_namespace_audit import scan
       parsed=scan(mountpoint)
