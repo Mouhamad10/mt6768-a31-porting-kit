@@ -70,7 +70,7 @@ def parse_enum(header: str, enum_name: str) -> dict[str, int]:
 
 
 def parse_helper_ids(header: str) -> dict[int, str]:
-    marker = re.search(r"#define\s+__BPF_FUNC_MAPPER\(FN\)(.*?)(?=\n\s*\n|\n\s*#define)", header, re.S)
+    marker = re.search(r"#define\s+__BPF_FUNC_MAPPER\(FN\)(.*?)(?=\n\s*\n|\n\s*#define|$)", header, re.S)
     if not marker:
         return {}
     names = re.findall(r"FN\((\w+)\)", marker.group(1))
@@ -133,13 +133,13 @@ def parse_btf_maps(raw: str, map_type_enum: dict[str, int]) -> list[dict]:
     types: dict[int, dict] = {}
     current = None
     for line in raw.splitlines():
-        m = re.match(r"\[(\d+)\]\s+(\w+)\s+'([^']*)'(.*)", line)
+        m = re.match(r"^\s*\[(\d+)\]\s+(\w+)\s+'([^']*)'(.*)", line)
         if m:
             current = int(m.group(1))
             types[current] = {"kind": m.group(2), "name": m.group(3), "raw": m.group(4), "members": []}
             continue
         if current is not None:
-            mm = re.match(r"\s+\[\d+\]\s+'([^']+)'\s+type_id=(\d+)", line)
+            mm = re.match(r"^\s+\[\d+\]\s+'([^']+)'\s+type_id=(\d+)", line)
             if mm:
                 types[current]["members"].append({"name": mm.group(1), "type_id": int(mm.group(2))})
     reverse = {v: k for k, v in map_type_enum.items()}
