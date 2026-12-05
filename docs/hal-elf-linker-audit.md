@@ -36,16 +36,16 @@ The tool is designed to prevent unsafe “copy missing .so” guesses. Every fut
 
 ## Integrated A31 reference vendor
 
-The GSI workflow additionally downloads the published A31 Lumi vendor reference and verifies both transfer and decompressed-image SHA-256 before mounting it read-only with `ro,noload`:
+The GSI workflow additionally downloads the published SM-A315G Lumi comparison vendor and verifies both transfer and decompressed-image SHA-256 before mounting it read-only with `ro,noload`:
 
 - Release: `Mouhamad10/oneos-a31`, `vendor-lumi-ext4-v1`
-- Model/SoC: SM-A315F / MT6768
+- Model/SoC: SM-A315G / MT6768
 - Compressed SHA-256: `a4c0fa5756b62c7e4d55940aed2bdf33cd4077dd89c8fbc93b1365b73d0c76df`
 - Raw image SHA-256: `5b04a1d931a461ed946fa07e6f7aef771f127253b629ce499dfe92883b267ef0`
 
 When verification and mount succeed, the workflow passes `--vendor-tree vendor-root` and records cross-partition dependency candidates. If download, hash verification, decompression or read-only mount fails, it records the reason and runs the system-only audit; vendor dependencies remain explicitly unassessed. The mounted image is never modified.
 
-This is the published Lumi vendor reference, not a claim that every user's currently flashed vendor partition is byte-identical. If the device uses a different vendor build, compare against that exact extracted vendor tree before making a final device-specific compatibility decision.
+This is an SM-A315G comparison donor, not the exact SM-A315F target vendor. The workflow must pass `--vendor-role comparison-only` and record `SM-A315G/A315GXXU5DXJ1`; it cannot certify SM-A315F compatibility or authorize an A315F vendor patch. Obtain the exact A315FXXS5DXB1 vendor/ODM artifacts and hashes before making a final target-specific compatibility decision.
 
 
 ## APEX provider coverage
