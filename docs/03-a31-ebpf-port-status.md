@@ -92,3 +92,47 @@ A successful image build, a host-side BPF object compilation, or a successful ke
 - Do not replace the entire A31 BPF or networking directories with Lucreticus files.
 - Do not enable every donor Kconfig option without tracing dependencies and runtime demand.
 - Do not claim 100% completion from static comparison or GitHub Actions compilation alone.
+
+
+## Follow-up: immutable 5.4-era donor audit (2026-12-05)
+
+The donor branch was rechecked against GitHub, including its actual Makefile and path history.
+The name **`bpf-5.4-phoenix` describes the BPF backport generation, not a Linux 5.4 kernel**:
+its Makefile is Linux **4.14.356-openela**. The A31 target remains Linux **4.14.186**.
+
+Pinned refs for this audit:
+- A31 target: `Mouhamad10/SM-A315F`, `A315FXXS5DXB1` at `66a5095b691ea5df4c416eedc6fa11890e6ce622`.
+- MT6768 donor: `Mouhamad10/kernel_samsung_mt6768-lucreticus`, `bpf-5.4-phoenix` at `d90c09ebf7d4793ebf728ede91ce3994c75f5799`.
+- The donor's BPF Makefile blob is `b0d78bc0b1979b2fb4ce70bb57e8b518575f0c68`; target BPF Makefile blob is `c06336e079e4ddeeb1ea7fa5e06198de1e43a0d3`.
+- Target ARM64 JIT blob: `a5301c5d26066306fbc62eb4785c3d12552ddfed`; donor ARM64 JIT blob: `2c4476f86e70afd078995c1d8424ce6fdc3983e5`.
+
+### What the 5.4-era donor actually contributes
+
+The donor BPF Makefile adds or conditionally wires:
+- `queue_stack_maps.o` (queue and stack maps);
+- `reuseport_array.o` under `CONFIG_INET`;
+- `xskmap.o` under `CONFIG_XDP_SOCKETS`;
+- `sysfs_btf.o` under `CONFIG_SYSFS && CONFIG_DEBUG_INFO_BTF`.
+
+The donor UAPI also carries JMP32 and a substantially expanded helper/context ABI. Its history identifies candidate upstream/backport units, including:
+- `15b159158b730f3076350c2d7511c913deaf4540` — JMP32 instruction class;
+- `eed675427e5ab49ee5d994cf46e4a259868c07e2` — queue/stack maps;
+- `e5cdb38a5696d345d85284dda77dd85932b2d16e` — XSKMAP;
+- `e897c18cc28b5f779251a946e07bbcf9c4867c88` — cgroup storage;
+- `51ebd4342f36b95f1138c757b8de5a0e7d0b0a61` — BTF;
+- `d1b4f88bed0c49d6eee1f89134e644745479478f` — BPF socket local storage;
+- `f1609e0918efd32de05c9c04d6ca2f32c7e1b6fb` — reuseport sockarray.
+
+These are **donor-history candidates, not a pre-approved cherry-pick list**. The commits are interdependent and may already be represented in the donor snapshot; each must be checked against the A31 parent tree and its prerequisite commits before applying.
+
+### Important negative finding
+
+The 5.4-era donor does **not** provide the later ring buffer, BPF iterators, trampoline, dispatcher, struct_ops, or BPF LSM stack present in the 5.10-phoenix donor. Therefore it cannot satisfy a requirement for those facilities merely by selecting this branch. Do not claim ringbuf support from this donor.
+
+The A31 target has a BPF_JIT_ALWAYS_ON configuration. Any imported instruction or verifier capability must have a matching, correct ARM64 JIT implementation. A UAPI constant or verifier acceptance alone is not sufficient. In particular, JMP32 must be traced through verifier decoding, ALU/JMP handling, branch-offset calculation, JIT emission, and JIT tests before being enabled.
+
+### Porting decision
+
+Use the 5.4-era branch as the **first compatibility donor** for the narrow Android tethering/netd feature set, not as a wholesale BPF subsystem replacement. Keep 5.10-only features out of scope unless the actual Android 17 BPF objects prove they are required. The exact non-optional failing program remains `schedcls_tether_downstream6_ether`; obtain its object, map declarations, helper calls, instruction set and verifier log before deciding which donor features are mandatory.
+
+**Implementation status remains INCOMPLETE:** this follow-up is source provenance and dependency triage only. No kernel source file was modified, no A31 kernel was built, and no on-device BPF program was loaded by this documentation change.
