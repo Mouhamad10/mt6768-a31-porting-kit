@@ -28,19 +28,6 @@ on:
       - 'tools/vintf_compare.py'
       - 'tools/a31_pair_assessment.py'
       - 'tools/system_capacity_audit.py'
-  pull_request:
-    paths:
-      - '.github/workflows/gsi-port.yml'
-      - 'run-requests/oneui95-boot-patch-run.txt'
-      - 'gsi/compat_engine.py'
-      - 'gsi/target_profiles.json'
-      - 'tools/default_permissions_xml_repair.py'
-      - 'tools/property_context_collision_repair.py'
-      - 'tools/patch_transaction.py'
-      - 'tools/sepolicy_compile_audit.py'
-      - 'tools/vintf_compare.py'
-      - 'tools/a31_pair_assessment.py'
-      - 'tools/system_capacity_audit.py'
   workflow_dispatch:
     inputs:
       gsi_url:

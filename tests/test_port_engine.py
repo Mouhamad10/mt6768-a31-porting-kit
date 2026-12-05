@@ -32,8 +32,8 @@ class EngineTests(unittest.TestCase):
    p=pathlib.Path(td);d=self.run_engine(p,self.log(p))
    self.assertEqual("SM-A315F",d["target_profile"]["model"])
    self.assertEqual("MT6768",d["target_profile"]["soc"])
-   self.assertFalse(d["target_profile"]["capacity_verified"])
-   self.assertIsNone(d["target_profile"]["system_partition_limit_bytes"])
+   self.assertTrue(d["target_profile"]["capacity_verified"])
+   self.assertEqual(4282175488,d["target_profile"]["system_partition_limit_bytes"])
 
  def test_unrelated_log_has_no_patch_knowledge_candidates(self):
   with tempfile.TemporaryDirectory() as td:
