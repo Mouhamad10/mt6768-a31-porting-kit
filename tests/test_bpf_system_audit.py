@@ -106,16 +106,25 @@ class BpfSystemAuditTests(unittest.TestCase):
                 self.assertEqual(MOD.classify_program_section(section), expected)
 
     def test_parse_current_netbpfload_program_definitions(self):
-        raw=struct.pack("<IIII",0,0,0x50400,0x60000)+bytes([1,0x10,0,0])
+        raw=struct.pack("<IIII",0,0,0x50400,0x60000)+bytes([1,0x00,0,0])
         raw+=struct.pack("<II",42,0x10000)+b"fs_bpf_tethering\0".ljust(32,b"\0")
         raw+=b"tethering/\0".ljust(32,b"\0")
         status,defs=MOD.parse_bpf_prog_defs(raw,["foo_def"],[{"section":"connect4/foo","program_type":"BPF_PROG_TYPE_CGROUP_SOCK_ADDR","attach_type":"BPF_CGROUP_INET4_CONNECT"}])
         self.assertEqual(status,"parsed")
         self.assertTrue(defs[0]["active_for_5_4_186_loader_47"])
         self.assertTrue(defs[0]["optional"])
-        self.assertTrue(defs[0]["ignore_on_aarch64"])
+        self.assertFalse(defs[0]["ignore_on_aarch64"])
         self.assertEqual(defs[0]["section"],"connect4/foo")
         self.assertEqual(defs[0]["min_kver_text"],"5.4.0")
+
+    def test_parse_netbpfload_program_definitions_respects_arch_ignore_flag(self):
+        raw=struct.pack("<IIII",0,0,0x50400,0x60000)+bytes([0,0x10,0,0])
+        raw+=struct.pack("<II",42,0x10000)+b"".ljust(32,b"\0")+b"".ljust(32,b"\0")
+        status,defs=MOD.parse_bpf_prog_defs(raw,["foo_def"],[{"section":"connect4/foo","program_type":"BPF_PROG_TYPE_CGROUP_SOCK_ADDR","attach_type":"BPF_CGROUP_INET4_CONNECT"}])
+        self.assertEqual(status,"parsed")
+        self.assertTrue(defs[0]["ignore_on_aarch64"])
+        self.assertFalse(defs[0]["active_for_5_4_186_loader_47"])
+        self.assertIn("ignored_on_aarch64",defs[0]["skip_reasons"])
 
     def test_parse_netbpfload_program_definitions_rejects_wrong_record_size(self):
         self.assertEqual(MOD.parse_bpf_prog_defs(b"short",[],[])[0],"invalid_progs_record_size")
