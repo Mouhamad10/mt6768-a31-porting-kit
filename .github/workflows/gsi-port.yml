@@ -314,11 +314,18 @@ jobs:
           mkdir -p dist
           mv "$OUT.img" dist/
           echo "$OUT" > outname.txt
-          echo "## A31 image-only result" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Output: **$OUT.img**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Filesystem: **$(cat fs.txt)**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Format: **$FMT**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Compression: **EROFS lz4hc (high compression)** when EROFS output is selected and a tree is available." >> "$GITHUB_STEP_SUMMARY"
+          if grep -q "SRC=passthrough$" src.txt; then
+            echo "## GSI passthrough image" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Output: **$OUT.img**" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Input filesystem: **$(cat fs.txt)**" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Original normalized payload preserved byte-for-byte; no filesystem edits or boot claim." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## A31 rebuilt system image" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Output: **$OUT.img**" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Source filesystem: **$(cat fs.txt)**" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Output format: **$FMT**" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Compression: **EROFS lz4hc** when EROFS output is selected." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload image only
         uses: actions/upload-artifact@v4
