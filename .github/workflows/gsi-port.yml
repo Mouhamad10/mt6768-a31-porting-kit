@@ -28,6 +28,9 @@ on:
       - 'tools/vintf_compare.py'
       - 'tools/a31_pair_assessment.py'
       - 'tools/system_capacity_audit.py'
+      - 'tools/bpf_system_audit.py'
+      - 'tools/bpf_boot_chain_audit.py'
+      - 'tools/bpfloader_boot_patch.py'
   workflow_dispatch:
     inputs:
       gsi_url:
