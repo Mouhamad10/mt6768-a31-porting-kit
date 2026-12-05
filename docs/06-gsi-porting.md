@@ -15,9 +15,10 @@ The workflow currently performs these operations:
 3. **Filesystem classification** — ext4 and EROFS are currently editable/rebuildable. An unrecognized or unsupported payload is retained with an intake diagnostic artifact; it is not mislabeled as a successful port.
 4. **Tree preparation** — ext4 is mounted read/write. EROFS is mounted read-only and copied with metadata preservation; the source mount and copied tree are compared before editing.
 5. **A31 compatibility pass** — the current workflow applies the configured display-density value (default 420) and any supplied A31 overlay APKs. The 20-stage compatibility engine produces mostly static inventory and review findings; it does not automatically repair all reported subsystems.
-6. **Rebuild** — EROFS or ext4 output. EROFS supports standard LZ4 and LZ4HC with a configurable LZ4HC level (default 12).
-7. **Post-build verification** — filesystem check, read-only remount, requested density check, and a full tree comparison covering file hashes, types, modes, numeric uid/gid, timestamps, symlink targets, hard-link relationships and readable xattrs.
-8. **Artifacts** — the system image and forensic verification reports. A GoFile mirror is optional.
+6. **Read-only target/donor evidence audits** — when the published SM-A315G Lumi comparison image passes compressed and raw SHA-256 checks and mounts `ro,noload`, the workflow records its identity and runs split-SELinux CIL compilation, property-context comparison, system-tree inventory, system↔vendor ELF/SONAME/linker/APEX analysis, vendor HAL/init analysis, VINTF comparison, and the evidence-gated vendor↔GSI bridge audit. These results are comparative only: the donor is SM-A315G/A315GXXU5DXJ1, not the exact SM-A315F/A315FXXS5DXB1 target vendor. A separate writable copy may receive only a narrowly guarded bridge mutation; the original donor remains read-only and untouched. No donor finding certifies A315F compatibility.
+7. **Rebuild** — `tools/erofs_rebuild.py` creates EROFS-only `system.img`; selectable encoders are LZ4 and LZ4HC (default level 12). EXT4 is an input/editable source format, not a final output format.
+8. **Post-build verification** — verify EROFS magic, read-only mount, requested density, and compare the rebuilt tree against the source manifest, including available file hashes, types, modes, numeric uid/gid, timestamps, symlink targets, hard-link relationships and readable xattrs.
+9. **Artifacts** — the system image, forensic verification reports, and optional GoFile mirror. If input normalization is blocked, upload intake diagnostics instead of pretending a port was produced.
 
 A passing image-build workflow proves that the selected image could be normalized, edited, rebuilt and checked against the recorded tree metadata. It does **not** prove that Android boots or that hardware works.
 
@@ -45,6 +46,14 @@ OTA payload extraction uses the upstream payload-dumper-go project at a pinned r
 - gsi/patch_knowledge.json contains 59 historical patch records distilled from All_Systems_Patches_List.txt, ColorOS17_PYB110_Patches_Log.txt and RESUMEN_PROYECTO_A31.md. The Port Engine may surface entries when matching boot signatures occur. Knowledge matches are advisory only; none is auto-applied.
 
 Binary offsets in the historical records do not include complete donor/target SHA-256 and ELF build-id identities. They are therefore manual-only references. Before any future binary patch can be proposed, the tool must verify the exact file hash, ELF build-id, architecture, file size, expected instruction bytes and surrounding control flow.
+
+## Current cross-partition forensic audits and donor boundary
+
+The current workflow downloads the published Lumi vendor reference `vendor-lumi-ext4-v1`, whose actual identity is **SM-A315G / A315GXXU5DXJ1**. It is a comparison-only donor for the SM-A315F target. The workflow verifies the compressed and decompressed SHA-256 values before a read-only `ro,noload` mount. Reports must preserve that identity; a shared MT6768 SoC does not make the donor an exact target match.
+
+When the donor is available, the workflow compiles split SELinux CIL against the configured A31 policy ceiling and records whether the target kernel policy version is measured or assumed. It also runs property-context, system-tree, HAL/ELF/linker/APEX, vendor↔GSI bridge, vendor HAL/init and VINTF comparisons. These are static audits. A successful host CIL compile does not prove Android runtime policy load; a matching SONAME does not prove linker namespace visibility or ABI compatibility; a VINTF XML comparison does not prove HAL startup. `vendor-target-readiness.json` deliberately remains `BLOCKED_EXACT_SM-A315F_VENDOR_REQUIRED` while only the A315G donor is present.
+
+The workflow's bridge apply step operates only on an isolated writable copy of the comparison donor, and only for exact evidence-gated mutations. It never converts that artifact into an A315F vendor image. The original donor is unmounted read-only and preserved. A315F vendor, ODM and optional vendor_dlkm/odm_dlkm provenance is still required before any target vendor repair can be proposed.
 
 ## A31 EROFS kernel evidence
 
