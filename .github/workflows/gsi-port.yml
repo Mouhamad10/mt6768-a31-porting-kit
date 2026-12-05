@@ -311,9 +311,9 @@ jobs:
           fi
           rm -f system.raw
           sudo chown "$USER" "$OUT.img" 2>/dev/null || true
-          if [ "$FMT" = "erofs" ]; then sudo chown "$USER" "$OUT-lz4.img" 2>/dev/null || true; fi
+          if [ -s "$OUT-lz4.img" ]; then sudo chown "$USER" "$OUT-lz4.img" 2>/dev/null || true; fi
           test -s "$OUT.img" || { echo "::error::output image is empty"; exit 1; }
-          if [ "$FMT" = "erofs" ]; then test -s "$OUT-lz4.img" || { echo "::error::LZ4 output image is empty"; exit 1; }; fi
+          if grep -qE "SRC=(mount|tree)$" src.txt && [ "$FMT" = "erofs" ]; then test -s "$OUT-lz4.img" || { echo "::error::LZ4 output image is empty"; exit 1; }; fi
           OUTTYPE="$(file -b "$OUT.img")"
           echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $OUTTYPE"
           if grep -q "SRC=passthrough$" src.txt; then
@@ -387,7 +387,7 @@ jobs:
           fi
           mkdir -p dist
           mv "$OUT.img" dist/
-          if [ "$FMT" = "erofs" ]; then mv "$OUT-lz4.img" dist/; fi
+          if [ -s "$OUT-lz4.img" ]; then mv "$OUT-lz4.img" dist/; fi
           echo "$OUT" > outname.txt
           if grep -q "SRC=passthrough$" src.txt; then
             echo "## GSI passthrough image" >> "$GITHUB_STEP_SUMMARY"
