@@ -109,11 +109,12 @@ class RepairTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as td:
    root=pathlib.Path(td); system=root/'system'; vendor=root/'vendor'
    (system/'etc/vintf').mkdir(parents=True); (vendor/'etc/vintf').mkdir(parents=True)
-   (system/'etc/vintf/manifest.xml').write_text('<manifest><hal name="android.hardware.foo"><version>1.0</version><interface name="IFoo"><instance>default</instance></interface></hal></manifest>')
-   (vendor/'etc/vintf/manifest.xml').write_text('<manifest><hal name="android.hardware.foo"><version>1.0</version><interface name="IFoo"><instance>camera</instance></interface></hal></manifest>')
+   (system/'etc/vintf/manifest.xml').write_text('<manifest><hal><name>android.hardware.foo</name><version>1.0</version><interface><name>IFoo</name><instance>default</instance></interface></hal></manifest>')
+   (vendor/'etc/vintf/manifest.xml').write_text('<manifest><hal><name>android.hardware.foo</name><version>1.0</version><interface><name>IFoo</name><instance>camera</instance></interface></hal></manifest>')
    r=round2_hal(system,vendor); comp=r['vendor_comparison']
    self.assertEqual(1,len(comp['system_only_manifest_hal']))
    self.assertEqual(1,len(comp['vendor_only_manifest_hal']))
+   self.assertEqual('IFoo',comp['system_only_manifest_hal'][0]['interfaces'][0]['name'])
    self.assertEqual(['default'],comp['system_only_manifest_hal'][0]['interfaces'][0]['instances'])
    self.assertEqual(['camera'],comp['vendor_only_manifest_hal'][0]['interfaces'][0]['instances'])
 if __name__=='__main__': unittest.main()
