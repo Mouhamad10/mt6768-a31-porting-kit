@@ -105,6 +105,19 @@ class BpfSystemAuditTests(unittest.TestCase):
             with self.subTest(section=section):
                 self.assertEqual(MOD.classify_program_section(section), expected)
 
+    def test_modern_android_map_metadata_is_not_parsed_as_legacy_maps(self):
+        status, defs = MOD.classify_object_map_metadata(True, b"legacy-sized", [], {"BPF_MAP_TYPE_HASH": 1})
+        self.assertEqual(status, "modern_android_maps_unparsed")
+        self.assertEqual(defs, [])
+        legacy = struct.pack("<IIIIIIII", 1, 4, 8, 256, 0, 0, 0, 0)
+        legacy += struct.pack("<IIII", 42, 0x10000, 0x50400, 0x60000)
+        legacy += b"fs_bpf_tethering\\0".ljust(32, b"\\0")
+        legacy += b"tethering/\\0".ljust(32, b"\\0")
+        legacy += bytes([1, 0, 0, 0]) + struct.pack("<I", 0)
+        status, defs = MOD.classify_object_map_metadata(False, legacy, ["map_one"], {"BPF_MAP_TYPE_HASH": 1})
+        self.assertEqual(status, "parsed")
+        self.assertEqual(defs[0]["map_type"], "BPF_MAP_TYPE_HASH")
+
     def test_modern_android_metadata_is_not_misreported_as_missing(self):
         self.assertEqual(MOD.classify_object_loader_metadata(None, None, True, True),
                          "modern_android_metadata_unparsed")
