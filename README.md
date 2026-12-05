@@ -352,7 +352,7 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 
 - GSI acceptance is no longer gated on ext4/EROFS recognition. ext4 and EROFS remain editable; F2FS and unknown/future filesystems are accepted and published unchanged with a verified SHA-256 passthrough path.
 - Retained 7z archive extraction. Added archive-member fallback for noncanonical vendor names: canonical system image names first, then image-like members, then the largest non-metadata member. Ambiguous duplicate members remain rejected.
-- Added tests for noncanonical archive names, F2FS and unknown-format preservation, and retained mocked 7z streaming extraction.
+- Added tests for noncanonical ZIP/TAR member names, nested `.tar.gz`, bzip2, F2FS and unknown-format preservation, and retained mocked 7z streaming extraction. Added Zstandard decompression support through the installed `zstd` utility.
 - Completed compatibility stage 3 with `tools/apex_audit.py`: structural APEX/CAPEX inspection (manifest, payload, public key, CAPEX original_apex), container hashes, member metadata, and explicit signature/runtime limitations. No signed APEX payload is rewritten or replaced.
 - Added APEX audit results to the GSI artifact and added both GSI intake and APEX audit suites to Port Evidence CI.
 - Rewrote `docs/06-gsi-porting.md` to remove the former ext4/EROFS-only acceptance claim and document passthrough semantics, 7z retention, provenance, and stage 3.
