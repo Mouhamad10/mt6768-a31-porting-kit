@@ -375,6 +375,50 @@ def extract_elf_section(path: Path, section: str, objcopy: str) -> bytes | None:
             return None
 
 
+def parse_bpf_map_defs(raw: bytes | None, symbols: list[str],
+                        map_type_enum: dict[str, int], target_kver: int = 0x504BA,
+                        loader_version: int = 47) -> tuple[str, list[dict]]:
+    """Parse the AOSP NetBpfLoad v47 bpf_map_def ABI (120 bytes)."""
+    if raw is None:
+        return "missing_maps_section", []
+    record_size=120
+    if len(raw) % record_size:
+        return "invalid_maps_record_size", []
+    count=len(raw)//record_size
+    if count != len(symbols):
+        return "maps_symbol_count_mismatch", []
+    reverse={value:name for name,value in map_type_enum.items()}
+    defs=[]
+    for i in range(count):
+        off=i*record_size
+        map_type,key_size,value_size,max_entries,map_flags,zero,gid,mode=struct.unpack_from("<IIIIIIII",raw,off)
+        loader_min,loader_max,min_kver,max_kver=struct.unpack_from("<IIII",raw,off+32)
+        selinux=raw[off+48:off+80].split(b"\\0",1)[0].decode("utf-8",errors="replace")
+        pin=raw[off+80:off+112].split(b"\\0",1)[0].decode("utf-8",errors="replace")
+        shared=bool(raw[off+112])
+        flags=raw[off+113]
+        uid=struct.unpack_from("<I",raw,off+116)[0]
+        active=(min_kver<=target_kver<max_kver and loader_min<=loader_version<loader_max and not(flags&0x10))
+        reason=[]
+        if target_kver<min_kver: reason.append("kernel_below_min")
+        if target_kver>=max_kver: reason.append("kernel_at_or_above_max")
+        if loader_version<loader_min: reason.append("loader_below_min")
+        if loader_version>=loader_max: reason.append("loader_at_or_above_max")
+        if flags&0x10: reason.append("ignored_on_aarch64")
+        defs.append({
+            "symbol":symbols[i],"map_type_id":map_type,"map_type":reverse.get(map_type,"UNKNOWN"),
+            "key_size":key_size,"value_size":value_size,"max_entries":max_entries,
+            "map_flags":map_flags,"zero":zero,"gid":gid,"mode":mode,"uid":uid,
+            "bpfloader_min_ver":loader_min,"bpfloader_max_ver":loader_max,
+            "min_kver":min_kver,"max_kver":max_kver,
+            "min_kver_text":format_kver(min_kver),"max_kver_text":format_kver(max_kver),
+            "selinux_context":selinux,"pin_subdir":pin,"shared":shared,
+            "ignore_flags":flags,"ignore_on_aarch64":bool(flags&0x10),
+            "active_for_5_4_186_loader_47":active,"skip_reasons":reason,
+        })
+    return "parsed",defs
+
+
 def parse_bpf_prog_defs(raw: bytes | None, symbols: list[str],
                         program_sections: list[dict], target_kver: int = 0x504BA,
                         loader_version: int = 47) -> tuple[str, list[dict]]:
@@ -432,7 +476,21 @@ def format_kver(value: int) -> str:
     return f"{(value>>16)&0xFFFF}.{(value>>8)&0xFF}.{value&0xFF}"
 
 
+def parse_section_symbols(readelf_text: str, section_index: int | None, suffix: str | None = None) -> list[str]:
+    if section_index is None:
+        return []
+    rows=[]
+    for line in readelf_text.splitlines():
+        m=re.match(r"^\\s*\\d+:\\s+([0-9a-fA-F]+)\\s+\\d+\\s+\\S+\\s+\\S+\\s+\\S+\\s+(\\d+)\\s+(\\S+)\\s*$",line)
+        if m and int(m.group(2))==section_index and (suffix is None or m.group(3).endswith(suffix)):
+            rows.append((int(m.group(1),16),m.group(3)))
+    return [name for _value,name in sorted(set(rows))]
+
+
 def parse_progs_symbols(readelf_text: str, section_index: int | None) -> list[str]:
+    return parse_section_symbols(readelf_text, section_index, "_def")
+
+
     if section_index is None:
         return []
     rows=[]
@@ -550,6 +608,16 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
     build_id = re.search(r"Build ID:\s*([0-9a-fA-F]+)", hdr)
     btf_maps = []
     btf_status = "absent"
+    maps_section_name="maps" if "maps" in sections else ".maps" if ".maps" in sections else None
+    maps_index=None
+    if maps_section_name:
+        for line in hdr.splitlines():
+            m=re.match(r"^\\s*\\[\\s*(\\d+)\\]\\s+"+re.escape(maps_section_name)+r"\\s+",line)
+            if m:
+                maps_index=int(m.group(1)); break
+    maps_raw=extract_elf_section(path,maps_section_name,objcopy) if maps_section_name else None
+    map_symbols=parse_section_symbols(sym_text,maps_index) if sym_rc==0 else []
+    maps_status,map_definitions=parse_bpf_map_defs(maps_raw,map_symbols,map_enum)
     progs_index=None
     for line in hdr.splitlines():
         m=re.match(r"^\s*\[\s*(\d+)\]\s+\.progs\s+",line)
@@ -750,6 +818,13 @@ def main() -> int:
         h["name"].startswith("ringbuf_") for o in apex_bpf_objects for h in o.get("helper_calls",[]))
     apex_unresolved_maps=[o["path"] for o in apex_bpf_objects if o.get("maps_section_present") and not o.get("maps")]
     apex_objects_missing_progs=[o["path"] for o in apex_bpf_objects if o.get("progs_status")!="parsed"]
+    apex_objects_invalid_maps=[o["path"] for o in apex_bpf_objects if o.get("maps_loader_section_present") and o.get("maps_status")!="parsed"]
+    apex_objects_missing_maps_section=[o["path"] for o in apex_bpf_objects if o.get("maps") and not o.get("maps_loader_section_present")]
+    apex_map_defs=[d for o in apex_bpf_objects for d in o.get("map_definitions",[])]
+    apex_active_map_defs=[d for d in apex_map_defs if d.get("active_for_5_4_186_loader_47")]
+    apex_skipped_map_defs=[d for d in apex_map_defs if not d.get("active_for_5_4_186_loader_47")]
+    apex_active_missing_map_types=[d for d in apex_active_map_defs if d.get("map_type")=="UNKNOWN"]
+    apex_active_bad_maps=[d for d in apex_active_map_defs if d.get("zero")!=0]
     apex_program_defs=[d for o in apex_bpf_objects for d in o.get("program_definitions",[])]
     apex_active_program_defs=[d for d in apex_program_defs if d.get("active_for_5_4_186_loader_47")]
     apex_version_skipped_program_defs=[d for d in apex_program_defs if not d.get("active_for_5_4_186_loader_47")]
@@ -765,8 +840,10 @@ def main() -> int:
             (d.get("attach_type") and d.get("attach_type") in apex_missing_attach) or
             (d.get("program_type") and any(x["program_type"]==d["program_type"] for x in apex_missing_program_configs)))
     ]
-    apex_static_missing=bool(apex_missing_helpers or apex_missing_helper_protos or apex_missing_programs or
-                             apex_missing_attach or apex_missing_maps or apex_missing_program_configs)
+    apex_static_missing=bool(apex_missing_helpers or apex_missing_helper_protos or
+                             apex_active_unsupported_mandatory or apex_active_missing_map_types or
+                             apex_active_bad_maps or apex_objects_invalid_maps or
+                             apex_objects_missing_maps_section or apex_objects_missing_progs)
     if not apex_bpf_objects:
         apex_status="REVIEW_REQUIRED_NO_NETWORK_APEX_BPF_OBJECTS"
     elif apex_objects_missing_progs:
@@ -809,6 +886,13 @@ def main() -> int:
         "programs_skipped_by_kernel_or_loader_range":apex_version_skipped_program_defs,
         "active_unsupported_mandatory_programs":apex_active_unsupported_mandatory,
         "active_unsupported_optional_programs":apex_active_unsupported_optional,
+        "objects_with_invalid_maps_metadata":apex_objects_invalid_maps,
+        "objects_with_map_defs_but_no_loader_maps_section":apex_objects_missing_maps_section,
+        "map_definitions_count":len(apex_map_defs),
+        "active_maps_for_5_4_186_loader_47":apex_active_map_defs,
+        "maps_skipped_by_kernel_or_loader_range":apex_skipped_map_defs,
+        "active_map_types_missing_from_kernel_uapi":apex_active_missing_map_types,
+        "active_map_definitions_with_nonzero_zero_field":apex_active_bad_maps,
     }
     report = {
         "schema": "a31-android-bpf-system-audit-v1",
