@@ -12,13 +12,19 @@ def sha256(path: Path) -> str:
         for block in iter(lambda:f.read(1024*1024),b""): h.update(block)
     return h.hexdigest()
 
-def audit(root: Path) -> dict:
+def audit(root: Path, apex_root: Path | None = None) -> dict:
     root=root.resolve(strict=True)
+    apex_root=apex_root.resolve() if apex_root else None
     rc_files=[]
+    system_rc_files=[]
     for rel in ROOTS:
         base=root/rel
         if base.is_dir():
-            rc_files.extend(p for p in base.rglob("*.rc") if p.is_file() and not p.is_symlink())
+            system_rc_files.extend(p for p in base.rglob("*.rc") if p.is_file() and not p.is_symlink())
+    apex_rc_files=[]
+    if apex_root and apex_root.is_dir():
+        apex_rc_files.extend(p for p in apex_root.rglob("*.rc") if p.is_file() and not p.is_symlink())
+    rc_files=system_rc_files+apex_rc_files
     services=[]; actions=[]; imports=[]
     service_re=re.compile(r"^\s*service\s+(\S+)\s+(\S+)")
     action_re=re.compile(r"^\s*on\s+(.+)")
@@ -26,7 +32,10 @@ def audit(root: Path) -> dict:
     for path in sorted(set(rc_files)):
         try: lines=path.read_text(errors="replace").splitlines()
         except OSError: continue
-        rel=path.relative_to(root).as_posix()
+        if path.is_relative_to(root):
+            rel=path.relative_to(root).as_posix()
+        else:
+            rel="apex-extracted/"+path.relative_to(apex_root).as_posix()
         i=0
         while i<len(lines):
             line=lines[i]
@@ -40,9 +49,16 @@ def audit(root: Path) -> dict:
                     if stripped and not stripped.startswith("#"): opts.append(stripped)
                     j+=1
                 binary=None
+                candidate=None
                 if command.startswith("/system/"):
                     candidate=root/command.lstrip("/")
-                    binary={"path":command,"exists":candidate.exists(),"is_symlink":candidate.is_symlink(),
+                elif command.startswith("/apex/") and apex_root:
+                    parts=Path(command).parts
+                    if len(parts)>=4:
+                        candidate=apex_root/parts[1]/"root"/Path(*parts[2:])
+                binary=None
+                if candidate is not None:
+                    binary={"path":command,"extracted_path":str(candidate),"exists":candidate.exists(),"is_symlink":candidate.is_symlink(),
                             "sha256":sha256(candidate) if candidate.is_file() and not candidate.is_symlink() else None}
                 services.append({"name":name,"command":command,"file":rel,"line":start,
                                  "options":opts,"binary":binary,
@@ -82,7 +98,9 @@ def audit(root: Path) -> dict:
     return {
         "schema":"a31-bpf-init-chain-audit-v1",
         "system_root":str(root),
-        "init_rc_count":len(set(rc_files)),
+        "init_rc_count":len(set(system_rc_files)),
+        "apex_init_rc_count":len(set(apex_rc_files)),
+        "apex_root":str(apex_root) if apex_root else None,
         "bpf_services":bpf_services,
         "netd_services":netd_services,
         "bpf_or_netd_actions":actions,
@@ -101,9 +119,10 @@ def audit(root: Path) -> dict:
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("system_root",type=Path)
+    ap.add_argument("--apex-root",type=Path,help="Extracted APEX payload root containing <apex-name>/root/")
     ap.add_argument("--output",type=Path,default=Path("bpf-boot-chain-audit.json"))
     a=ap.parse_args()
-    report=audit(a.system_root)
+    report=audit(a.system_root,a.apex_root)
     a.output.write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps({"loader_state":report["interpretation"]["loader_state"],
                       "bpf_services":len(report["bpf_services"]),
