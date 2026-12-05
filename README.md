@@ -377,3 +377,8 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 - Round 3 inventories APEX/CAPEX and BPF ELF objects; exact kernel .config is optional and absence is reported as unknown. Signed APEX/CAPEX and kernel code are never modified from a system-image workflow.
 - The GSI workflow now emits three round reports and INET backups in the artifact. Six focused unit tests passed locally. GitHub Actions validation is pending; no A31 boot result is claimed.
 - Full scope and limitations: docs/a31-system-repair-rounds.md.
+### 2026-12-05 — read-only A31 Lumi donor comparison
+
+- The real-GSI workflow now fetches the published A31 SM-A315F Lumi vendor ext4 donor and verifies its compressed SHA-256 (`a4c0fa5756b62c7e4d55940aed2bdf33cd4077dd89c8fbc93b1365b73d0c76df`) before mounting read-only.
+- Round 2 compares system/vendor VINTF package/version/transport/FQName data, selected HAL ELF class/machine/SONAME/DT_NEEDED, basename-level provider availability, and linker namespace section inventories.
+- This remains evidence gathering, not a blind HAL port: no vendor HAL binary, linker directive, SELinux rule, APEX payload, or kernel code is copied or changed. Runtime namespace/symbol compatibility and BPF verifier compatibility remain unproven without device logs and exact booted kernel config.

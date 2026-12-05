@@ -29,3 +29,9 @@ python3 -m unittest discover -s tests -p 'test_a31_system_repair.py' -v
 ```
 
 The GSI workflow runs the safe INET operation after the existing 20-stage compatibility pass and includes all three JSON reports plus any INET backup in the output artifact. A successful run proves the automation and image rebuild completed; it does not prove HAL/BPF runtime compatibility or a physical A31 boot. Those require matching vendor/kernel evidence and a device boot with logs.
+
+## Verified A31 Lumi vendor donor comparison
+
+The GSI workflow downloads the published A31 SM-A315F Lumi vendor ext4 donor, verifies its compressed SHA-256 before decompression, mounts it read-only, and passes it to round 2. The report compares VINTF package/version/transport/FQName declarations, selected HAL-related ELF headers/SONAME/DT_NEEDED, basename-level dependency presence, and system/vendor linker namespace section inventories. These are static evidence only; no HAL library is copied and unresolved DT_NEEDED basenames do not prove runtime failure because Android linker namespaces and symbol versions still matter.
+
+Donor asset: `vendor_a31_lumi.img.gz`; expected compressed SHA-256: `a4c0fa5756b62c7e4d55940aed2bdf33cd4077dd89c8fbc93b1365b73d0c76df`.

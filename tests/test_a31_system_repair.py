@@ -36,4 +36,17 @@ class RepairTests(unittest.TestCase):
     for n in ('apex_manifest.pb','apex_payload.img','apex_pubkey'): z.writestr(n,b'x')
    before=apex.read_bytes(); r=round3_apex_bpf(root)
    self.assertEqual('structurally-complete',r['apex_capex'][0]['status']); self.assertFalse(r['kernel_config_supplied']); self.assertEqual(before,apex.read_bytes())
+ def test_vendor_vintf_versions_are_parsed_and_compared(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td); system=root/'system'; vendor=root/'vendor'
+   (system/'etc/vintf').mkdir(parents=True); (vendor/'etc/vintf').mkdir(parents=True)
+   xml='<manifest><hal format="hidl" name="android.hardware.foo"><transport>hwbinder</transport><version>1.0</version><interface name="IFoo"><instance>default</instance></interface></hal></manifest>'
+   (system/'etc/vintf/manifest.xml').write_text(xml)
+   (vendor/'etc/vintf/manifest.xml').write_text(xml.replace('1.0','2.0'))
+   r=round2_hal(system,vendor)
+   self.assertEqual('a31-hal-compat-evidence-v2',r['schema'])
+   self.assertEqual(['1.0'],r['target_vintf'][0]['versions'])
+   self.assertEqual('hwbinder',r['target_vintf'][0]['transport'])
+   self.assertEqual(1,len(r['vendor_comparison']['system_only_vintf']))
+   self.assertEqual(1,len(r['vendor_comparison']['vendor_only_vintf']))
 if __name__=='__main__': unittest.main()

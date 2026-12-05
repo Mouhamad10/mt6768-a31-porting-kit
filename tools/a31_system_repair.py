@@ -63,47 +63,85 @@ def round1_linker(root):
  result['assessment']='review-only; no namespace search paths or links were rewritten'
  return result
 def round2_hal(root,vendor_root=None):
- target_vintf=[]; target_rc=[]; target_hal=[]
- for p in root.rglob('*'):
-  if not p.is_file(): continue
-  rel=p.relative_to(root).as_posix()
-  if p.suffix.lower()=='.xml' and ('vintf' in rel.lower() or p.name.lower().startswith(('manifest','compatibility_matrix'))):
+ def read_vintf(base):
+  entries=[]; errors=[]
+  for p in sorted(base.rglob('*.xml')):
+   rel=p.relative_to(base).as_posix()
+   if 'vintf' not in rel.lower() and not p.name.lower().startswith(('manifest','compatibility_matrix')): continue
    try:
     doc=ET.parse(p).getroot()
     for h in doc.iter():
-     if h.tag.split('}')[-1]=='hal' and h.attrib.get('name'):
-      target_vintf.append({'file':rel,'package':h.attrib['name'],'transport':h.attrib.get('transport'),'version':h.attrib.get('version')})
-   except (ET.ParseError,OSError): pass
-  if p.suffix=='.rc':
+     if h.tag.split('}')[-1]!='hal' or not h.attrib.get('name'): continue
+     versions=[(x.text or '').strip() for x in h if x.tag.split('}')[-1]=='version' and (x.text or '').strip()]
+     fqnames=[(x.text or '').strip() for x in h if x.tag.split('}')[-1]=='fqname' and (x.text or '').strip()]
+     tr=h.attrib.get('transport') or next(((x.text or '').strip() for x in h if x.tag.split('}')[-1]=='transport'),None)
+     interfaces=[]
+     for it in h:
+      if it.tag.split('}')[-1]=='interface':
+       interfaces.append({'name':it.attrib.get('name'),'instances':[(q.text or '').strip() for q in it if q.tag.split('}')[-1]=='instance']})
+     entries.append({'file':rel,'package':h.attrib['name'],'format':h.attrib.get('format'),'transport':tr,'versions':versions,'fqnames':fqnames,'interfaces':interfaces})
+   except (ET.ParseError,OSError) as exc: errors.append({'file':rel,'error':str(exc)})
+  return entries,errors
+ def relevant_so(base):
+  rx=re.compile(r'(?i)(hal|vendor|audio|camera|radio|bluetooth|composer|sensor|power|light|gatekeeper|keymaster|gralloc|allocator|mapper|thermal|health|biometrics|fingerprint|gnss|vibrator|usb|wifi|wlan|drm|media|codec|graphics|egl|vulkan|hardware|@\d)')
+  found=[]
+  for p in sorted(base.rglob('*.so')):
+   if not rx.search(p.name): continue
+   item={'path':str(p.relative_to(base)),'basename':p.name,'sha256':sha256(p),'size':p.stat().st_size,'elf_class':None,'machine':None,'soname':None,'needed':[],'readelf_status':'not-run'}
    try:
-    for n,line in enumerate(p.read_text(errors='replace').splitlines(),1):
-     m=re.match(r'\s*service\s+(\S+)\s+(.*)',line)
-     if m and re.search(r'(?i)(hal|vendor|audio|camera|radio|bluetooth|composer|sensor|power|light|gatekeeper|keymaster)',m.group(1)+' '+m.group(2)):
-      target_rc.append({'file':rel,'line':n,'service':m.group(1),'command':m.group(2)})
-   except OSError: pass
-  if p.suffix=='.so' and re.search(r'(?i)(hal|vendor|audio|camera|radio|bluetooth|composer|sensor|power|light|keymaster)',p.name):
-   target_hal.append({'path':rel,'sha256':sha256(p),'size':p.stat().st_size})
- result={'schema':'a31-hal-compat-evidence-v1','target_vintf':target_vintf,'target_hal_libraries':target_hal,'target_init_services':target_rc,'vendor_comparison':None,'actions_taken':[],'assessment':'target inventory only; HAL implementation was not changed'}
+    r=subprocess.run(['readelf','-h','-d',str(p)],capture_output=True,text=True,timeout=20)
+    if r.returncode==0:
+     m=re.search(r'^\s*Class:\s*(.+)$',r.stdout,re.M); item['elf_class']=m.group(1).strip() if m else None
+     m=re.search(r'^\s*Machine:\s*(.+)$',r.stdout,re.M); item['machine']=m.group(1).strip() if m else None
+     m=re.search(r'\(SONAME\).*\[(.*?)\]',r.stdout); item['soname']=m.group(1) if m else None
+     item['needed']=re.findall(r'\(NEEDED\).*\[(.*?)\]',r.stdout); item['readelf_status']='ok'
+    else: item['readelf_status']='not-elf-or-readelf-error'; item['readelf_error']=r.stderr[-500:]
+   except (OSError,subprocess.SubprocessError) as exc: item['readelf_status']='error'; item['readelf_error']=str(exc)
+   found.append(item)
+  return found
+ root=pathlib.Path(root)
+ target_vintf,target_vintf_errors=read_vintf(root)
+ target_rc=[]
+ for p in root.rglob('*.rc'):
+  try:
+   for n,line in enumerate(p.read_text(errors='replace').splitlines(),1):
+    m=re.match(r'\s*service\s+(\S+)\s+(.*)',line)
+    if m and re.search(r'(?i)(hal|vendor|audio|camera|radio|bluetooth|composer|sensor|power|light|gatekeeper|keymaster|thermal|health|fingerprint|gnss|vibrator|wifi)',m.group(1)+' '+m.group(2)):
+     target_rc.append({'file':str(p.relative_to(root)),'line':n,'service':m.group(1),'command':m.group(2)})
+  except OSError: pass
+ target_so=relevant_so(root)
+ result={'schema':'a31-hal-compat-evidence-v2','target_vintf':target_vintf,'target_vintf_errors':target_vintf_errors,'target_hal_elf':target_so,'target_init_services':target_rc,'vendor_comparison':None,'linker_comparison':None,'actions_taken':[],'assessment':'read-only system/vendor evidence; no HAL binary was copied or replaced'}
  if vendor_root:
   vendor_root=pathlib.Path(vendor_root).resolve()
   if not vendor_root.is_dir(): raise ValueError('--vendor-tree must be an extracted directory')
-  vendor_vintf=[]; vendor_sos=[]
-  for p in vendor_root.rglob('*.xml'):
-   if 'vintf' not in str(p).lower() and not p.name.lower().startswith(('manifest','compatibility_matrix')): continue
-   try:
-    doc=ET.parse(p).getroot()
-    for h in doc.iter():
-     if h.tag.split('}')[-1]=='hal' and h.attrib.get('name'):
-      vendor_vintf.append({'file':str(p.relative_to(vendor_root)),'package':h.attrib['name'],'transport':h.attrib.get('transport'),'version':h.attrib.get('version')})
-   except (ET.ParseError,OSError): pass
-  for p in vendor_root.rglob('*.so'):
-   vendor_sos.append({'path':str(p.relative_to(vendor_root)),'basename':p.name,'sha256':sha256(p)})
-  tk={(x['package'],x.get('version'),x.get('transport')) for x in target_vintf}; vk={(x['package'],x.get('version'),x.get('transport')) for x in vendor_vintf}
-  tlibs={x['path'].split('/')[-1]:x for x in target_hal}; vlibs={x['basename']:x for x in vendor_sos}
-  result['vendor_comparison']={'vendor_vintf':vendor_vintf,'vendor_hal_libraries':vendor_sos,'vendor_only_vintf':sorted(map(str,vk-tk)),'target_only_vintf':sorted(map(str,tk-vk)),
-   'same_basename_different_hash':[{'basename':n,'system':tlibs[n]['sha256'],'vendor':vlibs[n]['sha256']} for n in sorted(tlibs.keys()&vlibs.keys()) if tlibs[n]['sha256']!=vlibs[n]['sha256']]}
- result['limitations']=['Static XML and filename/hash inventory only; not a VINTF matrix solver.','No HAL binary copied, replaced, relinked or registered.','HAL repair needs exact A31 vendor image, matching interface versions, ELF DT_NEEDED/symbol checks, SELinux and runtime logs.']
+  vendor_vintf,vendor_vintf_errors=read_vintf(vendor_root)
+  vendor_so=relevant_so(vendor_root)
+  target_keys={(x['package'],tuple(x['versions']),x.get('transport'),tuple(x['fqnames'])) for x in target_vintf}
+  vendor_keys={(x['package'],tuple(x['versions']),x.get('transport'),tuple(x['fqnames'])) for x in vendor_vintf}
+  target_names={x['basename'] for x in target_so}; vendor_names={x['basename'] for x in vendor_so}
+  target_sonames={x['soname'] for x in target_so if x['soname']}; vendor_sonames={x['soname'] for x in vendor_so if x['soname']}
+  providers={p.name for p in root.rglob('*.so')}|{p.name for p in vendor_root.rglob('*.so')}
+  unresolved=[]
+  for scope,libs in (('system',target_so),('vendor',vendor_so)):
+   for lib in libs:
+    for needed in lib['needed']:
+     if needed not in providers: unresolved.append({'object':lib['path'],'needed':needed,'scope':scope,'status':'basename-not-found-in-either-tree'})
+  result['vendor_comparison']={'vendor_vintf':vendor_vintf,'vendor_vintf_errors':vendor_vintf_errors,'vendor_hal_elf':vendor_so,
+   'system_only_vintf':[{'package':x[0],'versions':list(x[1]),'transport':x[2],'fqnames':list(x[3])} for x in sorted(target_keys-vendor_keys,key=repr)],
+   'vendor_only_vintf':[{'package':x[0],'versions':list(x[1]),'transport':x[2],'fqnames':list(x[3])} for x in sorted(vendor_keys-target_keys,key=repr)],
+   'system_hal_library_basenames_missing_from_vendor':sorted(target_names-vendor_names),
+   'vendor_hal_library_basenames_missing_from_system':sorted(vendor_names-target_names),
+   'system_sonames_missing_from_vendor':sorted(target_sonames-vendor_sonames),
+   'vendor_sonames_missing_from_system':sorted(vendor_sonames-target_sonames),
+   'needed_basename_unresolved':unresolved[:1000],'needed_basename_unresolved_count':len(unresolved)}
+  sys_link=round1_linker(root); ven_link=round1_linker(vendor_root)
+  result['linker_comparison']={'system_config_files':sys_link.get('config_files',[]),'vendor_config_files':ven_link.get('config_files',[]),
+   'system_namespace_sections':[x.get('section') for x in sys_link.get('sections',[]) if str(x.get('section','')).startswith('namespace.')],
+   'vendor_namespace_sections':[x.get('section') for x in ven_link.get('sections',[]) if str(x.get('section','')).startswith('namespace.')],
+   'limitations':['Static section comparison only; namespace selection, properties and runtime linker visibility are not resolved.']}
+ result['limitations']=['ELF DT_NEEDED matching is basename-only and does not prove namespace visibility, symbol-version compatibility or loadability.','VINTF is a static declaration comparison, not a full compatibility-matrix solver.','No HAL binary, init service, SELinux rule or linker directive was changed. A runtime fix requires exact boot logs and interface-specific evidence.']
  return result
+
 def round3_apex_bpf(root,kernel_config=None):
  apex=[]
  for p in sorted(root.rglob('*')):

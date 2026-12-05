@@ -222,8 +222,17 @@ jobs:
           # unless matching vendor and exact kernel-config evidence is supplied.
           if grep -qE "SRC=(mount|tree)$" src.txt; then
             sudo mkdir -p repair-backups
+            # Compare with the published A31 SM-A315F Lumi donor vendor image.
+            curl -fL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 900 \
+              -o vendor_a31_lumi.img.gz "https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz"
+            echo "a4c0fa5756b62c7e4d55940aed2bdf33cd4077dd89c8fbc93b1365b73d0c76df  vendor_a31_lumi.img.gz" | sha256sum -c -
+            gzip -dc vendor_a31_lumi.img.gz > vendor_a31_lumi.img
+            sudo mkdir -p vendor-root
+            sudo mount -t ext4 -o loop,ro,noload vendor_a31_lumi.img vendor-root
             sudo python3 ../kit/tools/a31_system_repair.py sysroot \
-              --apply-safe-inet --backup-dir repair-backups --report-dir repair-reports
+              --apply-safe-inet --backup-dir repair-backups --vendor-tree vendor-root --report-dir repair-reports
+            sudo umount vendor-root
+            rm -f vendor_a31_lumi.img vendor_a31_lumi.img.gz
             sudo chown -R "$USER":"$USER" repair-reports repair-backups
             mkdir -p dist/repair-reports dist/repair-backups
             cp -a repair-reports/. dist/repair-reports/
