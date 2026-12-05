@@ -422,7 +422,7 @@ jobs:
             echo ">> uploading $F ($SZ) to GoFile ..."
             SRV=$(curl -s https://api.gofile.io/servers | grep -oE '"name":"[a-z0-9-]+"' | head -1 | cut -d'"' -f4)
             [ -z "$SRV" ] && SRV=store1
-            R=$(curl -fsS --connect-timeout 30 --max-time 900 --retry 2 --retry-all-errors --retry-delay 10 -F "file=@$F" "https://\${SRV}.gofile.io/contents/uploadfile")
+            R=$(curl -fsS --connect-timeout 30 --max-time 900 --retry 2 --retry-all-errors --retry-delay 10 -F "file=@$F" "https://${SRV}.gofile.io/contents/uploadfile")
             GF=$(echo "$R" | grep -oE '"downloadPage":"[^"]+"' | head -1 | cut -d'"' -f4)
             {
               echo ""
