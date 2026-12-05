@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bounded GSI payload extraction/normalization. Never expands archive paths."""
-import argparse, gzip, hashlib, json, lzma, pathlib, shutil, subprocess, sys, tarfile, tempfile, zipfile
+import argparse, bz2, gzip, hashlib, json, lzma, pathlib, shutil, subprocess, sys, tarfile, tempfile, zipfile
 try:
  from .gsi_prepare import choose, fs_type
 except ImportError:
@@ -32,6 +32,8 @@ def is_tar_payload(src):
   return f.read(5)==b'ustar'
 def is_7z(src):
  if not shutil.which('7z'):return False
+ with open(src,'rb') as f:
+  if f.read(6)!=bytes.fromhex('377abcaf271c'):return False
  r=subprocess.run(['7z','l','-slt',str(src)],capture_output=True,text=True)
  return r.returncode==0 and 'Type = 7z' in r.stdout
 def choose_archive_member(entries):
@@ -131,12 +133,23 @@ def normalize(src,outdir,limit=MAX_BYTES):
   for idx in range(MAX_STEPS):
    with current.open('rb') as f:h=f.read(8)
    nxt=work/f'normalized_{idx}'
-   if h.startswith(b'\xfd7zXZ\x00'):
+   if zipfile.is_zipfile(current) or is_tar_payload(current) or is_7z(current):
+    selected=archive_member(current,nxt,limit)
+    member=(member+'!'+selected) if member else selected
+    label='nested_archive_member'
+   elif h.startswith(b'\xfd7zXZ\x00'):
     with lzma.open(current,'rb') as op:copy_stream_bounded(op,nxt,limit)
     label='xz'
    elif h.startswith(b'\x1f\x8b'):
     with gzip.open(current,'rb') as op:copy_stream_bounded(op,nxt,limit)
     label='gzip'
+   elif h.startswith(b'BZh'):
+    with bz2.open(current,'rb') as op:copy_stream_bounded(op,nxt,limit)
+    label='bzip2'
+   elif h[:4]==bytes.fromhex('28b52ffd'):
+    if not shutil.which('zstd'):raise RuntimeError('zstd unavailable')
+    run_bounded(['zstd','-d','-c',str(current)],nxt,limit)
+    label='zstd'
    elif h[:4]==bytes.fromhex('3aff26ed'):
     sparse_size(current,limit)
     if not shutil.which('simg2img'):raise RuntimeError('simg2img unavailable')
