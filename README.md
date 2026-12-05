@@ -35,6 +35,10 @@ behavior change, so it doesn't fit the Magisk-overlay model the rest of this kit
 | [`magisk/`](magisk/) | Touch watchdog and LTE-guard modules (no kernel change needed) |
 | [`roadmap/`](roadmap/) | Feature targets: KernelSU, fast charge, NetHunter, EROFS, Windows-on-ARM drivers, 5.10 GKI |
 
+## A31 eBPF port status
+
+The source-backed comparison of the A31 4.14.186 BPF implementation against the Lucreticus 5.4/5.10 donor branches, including dependency groups and mandatory build/device acceptance gates, is maintained in [`docs/03-a31-ebpf-port-status.md`](docs/03-a31-ebpf-port-status.md). **The eBPF kernel backport is not yet certified complete**; the bpfloader init-RC change is only a boot-continuation stopgap.
+
 ## Source trees (full kernel sources, hosted separately)
 
 This kit holds the **patches and documentation**, not gigabytes of upstream source. The full trees:
