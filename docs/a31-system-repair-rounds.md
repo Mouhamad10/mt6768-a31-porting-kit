@@ -122,3 +122,10 @@ The AIDL parser also reads interface names from child <name> elements (the VINTF
 
 
 The BPF audit now counts observed program section families and compares only features actually used by the discovered objects against the supplied exact .config or reference defconfig. It flags a disabled KPROBES option when a kprobe program is present, missing/disabled DEBUG_INFO_BTF when BTF/tp_btf/iterator evidence is present, and analogous FUSE, NET_CLS_BPF and BPF_EVENTS mismatches only when those section families occur. These remain configuration-level compatibility warnings; the exact generated .config and booted verifier behavior are still required for a final verdict.
+
+
+## VINTF FCM-level blocker found in the real GSI + Lumi donor
+
+The corrected report records the Lumi device manifest root attribute `target-level="4"`. The extracted system framework matrices declare levels `7`, `8`, `202404`, `202504`, and `202604`; no framework matrix with level `4` was found. AOSP's VINTF matching rule requires the device manifest `target-level` to exactly equal a framework compatibility-matrix `level`; otherwise there is no match (see https://source.android.com/docs/core/architecture/vintf/match-rules). This is a high-severity static compatibility blocker for this GSI/vendor pair. It must be resolved by using a framework that carries the matching FCM or by a fully validated vendor/FCM upgrade that implements every required HAL; do not simply edit target-level or copy a random old matrix.
+
+The same report's observed BPF program-type audit flags two concrete reference-config gaps: one `kprobe` program section while `CONFIG_KPROBES` is disabled, and 16 `tp_btf`/iterator-related section occurrences while `CONFIG_DEBUG_INFO_BTF` is absent from the selected A31 defconfig. All 37 BPF objects are ELF64 Linux BPF and contain `.BTF` plus `.BTF.ext`. BPF syscall, base BPF, JIT, cgroup BPF, NET_CLS_BPF and BPF_EVENTS are enabled in the defconfig reference. This is a kernel compatibility risk, not a proof of runtime load failure; the exact built `.config` and verifier/helper/map support are still required.
