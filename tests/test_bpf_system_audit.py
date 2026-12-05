@@ -186,7 +186,7 @@ class BpfSystemAuditTests(unittest.TestCase):
     def test_parse_kernel_version_from_a31_makefile(self):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
-            (root / "Makefile").write_text("VERSION = 4\\nPATCHLEVEL = 14\\nSUBLEVEL = 186\\n")
+            (root / "Makefile").write_text("VERSION = 4\nPATCHLEVEL = 14\nSUBLEVEL = 186\n")
             encoded = MOD.parse_kernel_version_from_makefile(root)
             self.assertEqual(encoded, 0x040E00BA)
             self.assertEqual(MOD.format_kver(encoded), "4.14.186")
