@@ -25,11 +25,15 @@ def copy_stream_bounded(src,dst,limit=MAX_BYTES):
 def bounded_copy(src,dst,limit=MAX_BYTES):
  with open(src,'rb') as i:return copy_stream_bounded(i,dst,limit)
 def is_tar_payload(src):
- p=pathlib.Path(src)
- if p.stat().st_size<262:return False
- with p.open('rb') as f:
-  f.seek(257)
-  return f.read(5)==b'ustar'
+ # Use Python's tar parser rather than the ustar magic alone: this also
+ # recognizes legacy V7 tar headers while deliberately leaving compressed
+ # tar streams to the normal gzip/bzip2/xz normalization stages.
+ try:
+  with tarfile.open(src,'r:') as archive:
+   archive.getmembers()
+  return True
+ except (tarfile.TarError,OSError,EOFError):
+  return False
 def is_7z(src):
  if not shutil.which('7z'):return False
  with open(src,'rb') as f:
@@ -37,11 +41,15 @@ def is_7z(src):
  r=subprocess.run(['7z','l','-slt',str(src)],capture_output=True,text=True)
  return r.returncode==0 and 'Type = 7z' in r.stdout
 def choose_archive_member(entries):
- # Prefer canonical Android system-image names, then any plausible image payload,
- # and finally the largest non-metadata file so vendor naming conventions are not rejected.
+ # Prefer one unambiguous canonical Android system-image member. Multiple
+ # canonical paths are ambiguous even when their basenames are identical.
  names=[name for name,size in entries]
- try:return choose(names)
- except ValueError:pass
+ canonical=[name for name in names if pathlib.PurePosixPath(name).name.lower() in
+            ('system.img','system.img.xz','system.img.gz','system.img.lz4','system.img.7z')]
+ if len(canonical)==1:return canonical[0]
+ if len(canonical)>1:raise ValueError('archive contains multiple canonical system image members')
+ # Otherwise use plausible image payloads, then the largest non-metadata file.
+
  excluded=('readme','changelog','checksum','sha256','md5','manifest','metadata','license','notice')
  candidates=[(name,size) for name,size in entries
              if not any(token in pathlib.PurePosixPath(name).name.lower() for token in excluded)
