@@ -33,3 +33,26 @@ deterministic half of "porting a GSI to the A31":
 2. Follow the kit's README: fastbootd, disable vbmeta, `fastboot flash system`, wipe data.
 3. If it bootloops or a subsystem is dead, try a different GSI variant (type/version/permissive) —
    that trial-and-error is the real "porting", and it is done on the device, not in CI.
+
+
+## Source integrity and artifact provenance
+
+The manual GSI workflow now uses the same bounded extractor covered by
+`tests/test_gsi_extract.py`; it no longer performs an unrestricted `unzip`/`7z` extraction
+inside the workflow shell.
+
+The artifact contains:
+
+- `source.sha256`: SHA-256 of the exact downloaded file (the complete archive/compressed
+  payload when the input is an archive or compressed image).
+- `source-provenance.txt`: source hash, normalized image hash, selected archive member, and
+  normalization transformations.
+- `extract-report.json`: machine-readable source/output hashes, selected member, transformations,
+  filesystem hint, size ceiling, and explicit non-claims about filesystem extraction/boot testing.
+
+The workflow recomputes the downloaded-file SHA-256 and compares it with the extractor report
+before continuing. This proves byte-level input provenance and normalization integrity; it does
+not prove that the image is compatible with the A31 or boots. Synthetic unit tests validate ZIP
+path traversal resistance, duplicate-member rejection, gzip/XZ normalization, extraction limits,
+and source-vs-output checksum semantics. The actual remote GSI workflow still requires an
+authorized URL and a real workflow run before it can be called end-to-end verified.
