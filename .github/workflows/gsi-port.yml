@@ -108,6 +108,14 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: kit }
 
+      # Read-only target-kernel evidence. This does not build or modify the kernel.
+      - uses: actions/checkout@v4
+        with:
+          repository: Mouhamad10/SM-A315F
+          ref: a31-bpf-5.4-port
+          path: work/kernel-evidence
+          fetch-depth: 1
+
       - name: Validate workflow inputs
         env:
           GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}
@@ -167,7 +175,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             android-sdk-libsparse-utils xz-utils zstd p7zip-full unzip wget \
-            erofs-utils e2fsprogs zip file lz4 xxd binutils secilc
+            erofs-utils e2fsprogs zip file lz4 xxd binutils bpftool llvm secilc
           # Ubuntu 24.04 secilc 3.5 cannot parse Android 17 nlmsg permissionx CIL.
           # Use the signed Ubuntu archive's matching SELinux 3.11 compiler/library pair.
           echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu stonking main universe" | sudo tee /etc/apt/sources.list.d/selinux-stonking.list
@@ -504,6 +512,68 @@ jobs:
               raise SystemExit("boot stopgap failed closed; inspect report")
           if r["status"]=="applied":
               print("WARNING: eBPF-backed tethering/CLAT may be unavailable; original init rc is backed up.")
+          PY
+
+      - name: Audit Android BPF objects against the A315F 5.4-backport source
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          OBJDUMP="$(command -v llvm-objdump || command -v llvm-objdump-18 || command -v llvm-objdump-19 || true)"
+          test -n "$OBJDUMP" || { echo "::error::LLVM objdump is required for BPF instruction decoding"; exit 1; }
+          sudo python3 ../kit/tools/bpf_system_audit.py sysroot \
+            --kernel-source kernel-evidence \
+            --workdir bpf-system-audit-work \
+            --output bpf-system-audit.json \
+            --objdump "$OBJDUMP" --readelf readelf --bpftool bpftool
+          sudo python3 ../kit/tools/bpf_boot_chain_audit.py sysroot \
+            --output bpf-boot-chain-audit.json
+          sudo chown "$USER":"$USER" bpf-system-audit.json bpf-boot-chain-audit.json
+          python3 - <<'PY'
+          import json
+          b=json.load(open("bpf-system-audit.json"))
+          boot=json.load(open("bpf-boot-chain-audit.json"))
+          print("BPF kernel-source comparison:",b["compatibility_status"])
+          print("BPF ELF objects:",b["bpf_object_count"])
+          print("Required program types:",b["compatibility"]["required_program_types"])
+          print("Missing program types:",b["compatibility"]["missing_program_types_from_a31_uapi"])
+          print("Missing attach types:",b["compatibility"]["missing_attach_types_from_a31_uapi"])
+          print("Missing helper prototypes:",len(b["compatibility"]["missing_helper_prototypes"] or []))
+          print("Init loader state:",boot["interpretation"]["loader_state"])
+          print("Netd BPF property waits:",len(boot["bpf_property_waits"]))
+          PY
+          python3 - <<'PY'
+          import pathlib, shutil, tarfile
+          root=pathlib.Path("sysroot")
+          out=pathlib.Path("bpf-system-evidence")
+          if out.exists(): shutil.rmtree(out)
+          out.mkdir()
+          wanted=[]
+          for base in (root/"system/etc/bpf", root/"system/etc/init",
+                       root/"system/system_ext/etc/init", root/"system/product/etc/init"):
+              if base.is_dir():
+                  for p in base.rglob("*"):
+                      if p.is_file() and not p.is_symlink():
+                          if base.name=="bpf" or p.suffix==".rc":
+                              wanted.append(p)
+          for rel in ("system/bin/bpfloader","system/bin/netbpfload","system/bin/mdnsd_netbpfload",
+                      "system/bin/netd","system/lib64/libandroid_bpfprogs_flags.dylib.so",
+                      "system/lib64/libbpf_android.so"):
+              p=root/rel
+              if p.is_file() and not p.is_symlink(): wanted.append(p)
+          apex_work=pathlib.Path("bpf-system-audit-work")
+          if apex_work.is_dir():
+              wanted.extend(p for p in apex_work.rglob("*") if p.is_file() and p.suffix in (".bpf",".o"))
+          for p in sorted(set(wanted)):
+              rel=p.relative_to(root) if p.is_relative_to(root) else pathlib.Path("apex-extracted")/p.relative_to(apex_work)
+              dest=out/rel
+              dest.parent.mkdir(parents=True,exist_ok=True)
+              shutil.copy2(p,dest)
+          for name in ("bpf-system-audit.json","bpf-boot-chain-audit.json"):
+              shutil.copy2(name,out/name)
+          with tarfile.open("bpf-system-evidence.tar.gz","w:gz") as tf:
+              tf.add(out,arcname="bpf-system-evidence")
+          print("Collected BPF evidence files:",len(list(out.rglob("*"))))
           PY
 
       - name: Download authentic A315F stock Vendor artifact from Samsung FUS
@@ -900,6 +970,9 @@ jobs:
             work/property-context-backups/**
             work/system-capacity-audit.json
             work/bpfloader-boot-patch.json
+            work/bpf-system-audit.json
+            work/bpf-boot-chain-audit.json
+            work/bpf-system-evidence.tar.gz
             work/boot-patch-backups/**
             work/erofs-source-metadata.json
             work/erofs-source-extract.log
