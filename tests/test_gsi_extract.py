@@ -111,16 +111,16 @@ class ExtractTests(unittest.TestCase):
    # Build a minimal pre-ustar V7 header (no magic/version fields).
    header=bytearray(512)
    header[0:16]=b'legacy-system.bin'
-   header[100:108]=b'0000644\\0'
-   header[108:116]=b'0000000\\0'
-   header[116:124]=b'0000000\\0'
-   header[124:136]=f'{len(payload):011o}\\0'.encode()
-   header[136:148]=b'00000000000\\0'
+   header[100:108]=b'0000644\0'
+   header[108:116]=b'0000000\0'
+   header[116:124]=b'0000000\0'
+   header[124:136]=f'{len(payload):011o}\0'.encode()
+   header[136:148]=b'00000000000\0'
    header[148:156]=b'        '
    header[156:157]=b'0'
    checksum=sum(header)
-   header[148:156]=f'{checksum:06o}\\0 '.encode()
-   s.write_bytes(bytes(header)+payload+b'\\0'*(512-len(payload)%512 if len(payload)%512 else 0)+b'\\0'*1024)
+   header[148:156]=f'{checksum:06o}\0 '.encode()
+   s.write_bytes(bytes(header)+payload+b'\0'*(512-len(payload)%512 if len(payload)%512 else 0)+b'\0'*1024)
    r=normalize(s,root/'out')
    self.assertEqual(r['selected_member'],'legacy-system.bin')
    self.assertEqual((root/'out/system.img').read_bytes(),payload)
