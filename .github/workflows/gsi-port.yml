@@ -249,7 +249,10 @@ jobs:
             if [ "$FMT" = "erofs" ]; then
               sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot
             else
-              sudo truncate -s 7G "$OUT.img"
+              TREE_BYTES="$(sudo du -sb sysroot | awk '{print $1}')"
+              IMAGE_BYTES=$((TREE_BYTES + TREE_BYTES / 5 + 268435456))
+              IMAGE_BYTES=$(( (IMAGE_BYTES + 1048575) / 1048576 * 1048576 ))
+              sudo truncate -s "$IMAGE_BYTES" "$OUT.img"
               sudo mkfs.ext4 -F "$OUT.img"
               mkdir -p extroot
               sudo mount -o loop,rw "$OUT.img" extroot
