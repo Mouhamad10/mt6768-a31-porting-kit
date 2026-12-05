@@ -674,7 +674,7 @@ jobs:
           p.write_text(json.dumps(r,indent=2)+"\n")
           print(json.dumps({"status":r["status"],"mutations":len(r.get("mutations",[])),"patched_image":r.get("patched_image")},indent=2))
           with open(__import__("os").environ["GITHUB_OUTPUT"],"a") as out:
-              out.write("patched="+str(bool(r.get("mutations"))).lower()+"\\n")
+              out.write("patched="+str(bool(r.get("mutations"))).lower()+"\n")
           PY
 
       - name: Unmount SM-A315G comparison-only vendor donor
