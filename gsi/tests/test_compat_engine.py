@@ -8,6 +8,22 @@ class EngineTests(unittest.TestCase):
         if proc.returncode: raise AssertionError(proc.stderr or proc.stdout)
         return json.loads((pathlib.Path(cwd)/"compat-report.json").read_text())
 
+    def test_stage3_integrates_apex_container_audit(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td); (root/"system").mkdir()
+            apex=root/"system"/"apex"/"com.example.apex"; apex.parent.mkdir()
+            with zipfile.ZipFile(apex,"w") as z:
+                z.writestr("apex_manifest.pb",b"manifest")
+                z.writestr("apex_payload.img",b"payload")
+                z.writestr("apex_pubkey",b"public-key")
+            before=apex.read_bytes()
+            data=self.run_engine(root,td)
+            stage=next(x for x in data["stages"] if x["stage"]=="3-apex")
+            self.assertEqual(stage["status"],"audit")
+            self.assertEqual(stage["details"]["count"],1)
+            self.assertEqual(stage["details"]["items"][0]["status"],"structurally-complete")
+            self.assertEqual(apex.read_bytes(),before)
     def test_density_idempotence_and_ten_stages(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td); (root/"system").mkdir()
