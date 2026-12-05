@@ -793,7 +793,7 @@ def main() -> int:
 
     # System platform BPF and networking APEX BPF are separate boot paths.
     # Keep their compatibility conclusions separate.
-    apex_bpf_objects=[o for o in bpf_objects if o.get("origin") != "system" and "etc/bpf/" in o.get("path","") and o.get("path","").endswith(".o")]
+    apex_bpf_objects=[o for o in bpf_objects if o.get("origin") == "com.android.tethering" and "etc/bpf/" in o.get("path","") and o.get("path","").endswith(".o")]
     apex_other_bpf_objects=[o for o in bpf_objects if o.get("origin") != "system" and o not in apex_bpf_objects]
     apex_objects_missing_global_loader_version=[o["path"] for o in apex_bpf_objects if o.get("object_loader_status")!="parsed"]
     apex_active_loader_objects=[o for o in apex_bpf_objects if o.get("active_for_netbpfload_v47")]
