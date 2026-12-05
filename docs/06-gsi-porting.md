@@ -16,6 +16,8 @@ Archive selection prefers canonical Android system-image names. If a vendor uses
 
 The default expanded payload ceiling is 8 GiB and is configurable in the extractor CLI. This is a resource-safety limit, not a filesystem compatibility filter.
 
+The intake does not reject a payload because of its ABI/architecture label (arm64, arm32, x86, or x86_64). Acceptance is only an intake/packaging decision: the Galaxy A31 is ARM64, so a non-ARM64 GSI is not expected to boot on it.
+
 ## Filesystem handling — no format-based rejection
 
 - **ext4:** mounted read/write, processed by the A31 system recipe, rebuilt as the selected output format.
