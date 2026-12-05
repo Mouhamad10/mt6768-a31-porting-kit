@@ -672,3 +672,55 @@ An authentic Samsung FUS SM-A315F A315FXXS5DXB1 stock Vendor artifact is availab
 The A315G comparison run also exposed three audit/tooling issues now corrected in the active branch: (1) Ubuntu 24.04 secilc 3.5 cannot parse Android 17 `nlmsg permissionx`; the workflow pins the matching signed secilc/libsepol 3.11-1 pair and scans active xperm rules against the verified A315F kernel capability; (2) the old VINTF inventory parsed unrelated Samsung XML files outside `etc/vintf`, falsely making VINTF incomplete; the matrix-aware parser is now VINTF-scoped; and (3) two exact-hash default-permissions XML syntax defects have semantics-preserving guarded repairs. Property-context repair is now evaluated against the exact A315F Vendor, not inferred from the A315G donor.
 
 The exact A315F Vendor is mounted read-only for HAL/ELF/linker/APEX, VINTF, property-context, split-SELinux and pair assessments. No Vendor mutation, LP resize, flash, or physical boot is authorized by these static results. Keep the PR draft and do not merge to `main`.
+
+## 2026-12-05 — exact A315F System repairs and Run 47521504743
+
+The exact-target rebuild completed successfully on branch `a31-erofs-forensic-audit` (GitHub Actions run [47521504743](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47521504743)). The workflow job and both artifact uploads completed successfully; the GoFile mirror is [IOqlcLxu](https://gofile.io/d/IOqlcLxu). This is a host-built System image, **not a boot-tested or flash-ready ROM**.
+
+### Reversible System-only repairs actually applied
+
+- `system/etc/default-permissions/default-permissions-com.samsung.android.simagent.xml`: repaired the missing closing angle bracket. Before/after SHA-256 values and the original file backup are in `default-permissions-xml-repair.json`.
+- `system/etc/default-permissions/default-permissions-com.samsung.petservice.xml`: removed two stray leading hyphens and normalized the standalone XML syntax. Before/after SHA-256 values and the original file backup are recorded.
+- `system/system_ext/etc/selinux/system_ext_property_contexts`: removed the duplicate/conflicting System_ext prefix for `init.svc.vendor.wvkprov_server_hal`. The exact A315F Vendor defines this property as `vendor_wvkprov_prop`; the System_ext definition used `wvkprov_prop`. The transaction has a verified before-image backup and rollback evidence.
+- No kernel, boot, DT, Vendor, ODM, firmware, VINTF, or signed APEX payload was modified. No files were deleted to reduce image size. The density stage reported `no-change`; density was not treated as a repair.
+
+The split System/System_ext/Product + exact A315F Vendor CIL compile returned `PASS_ASSUMED_POLICY_VERSION` with secilc exit code 0. This is a static compile under the assumed policy version 31, not a running-device SELinux validation.
+
+### Updated BPF gate — still BLOCKED
+
+The fresh exact-target audit collected **47 BPF ELF objects**: 37 under System and 10 under the signed `com.android.tethering` APEX. It reports `INCOMPATIBLE_STATIC_REQUIREMENTS` for the A31 5.4-backport source comparison:
+
+- Missing UAPI program types: `BPF_PROG_TYPE_FUSE`, `BPF_PROG_TYPE_SYSCALL`, `BPF_PROG_TYPE_TRACING`.
+- Missing attach types: `BPF_CGROUP_INET_SOCK_RELEASE`, `BPF_TRACE_ITER`, `BPF_TRACE_RAW_TP`.
+- Five helper IDs and seven helper prototypes are absent from the compared A31 source evidence. `CONFIG_KPROBES` and `CONFIG_NET_ACT_BPF` are disabled in the tracked defconfig; `CONFIG_FUSE_BPF` and `CONFIG_DEBUG_INFO_BTF` are not established.
+- The ten tethering APEX objects have no global loader-version metadata in the extracted payload, so the audit cannot certify them as active for loader v47. Their per-object BPF section/UAPI requirements are not a substitute for the missing loader metadata.
+- Init evidence shows the APEX `mdnsd_netbpfload` service, a platform `bpfloader` service whose command is `/system/bin/false`, and a `wait_for_prop bpf.progs_loaded 1` path with no property setter found in the scanned init actions. The boot-chain report explicitly does not prove runtime execution.
+- The guarded bpfloader stopgap made **no change** because the platform service is already stubbed; no loader was re-enabled and no BPF object was deleted.
+
+This gate is not safe to close with a System-only guess. System files cannot add missing kernel verifier/UAPI/helper/BTF support. Do not advance the ordered HAL phase or remove mixed BPF objects until the exact booted-kernel configuration/runtime evidence and a tested safe loader path exist. The signed tethering APEX remains untouched.
+
+### EROFS build and metadata verification
+
+- Output: `system.img`, EROFS, **LZ4HC level 12**.
+- Size: **4,556,623,872 bytes**.
+- SHA-256: `0f26ef09b78578ad283fe810d236039d9e38e84adda94ddeb2a155efe154384b`.
+- `fsck.erofs`: PASS; read-only EROFS mount: PASS.
+- Full content/filesystem metadata comparison: **8,147 expected / 8,147 actual; 0 missing, 0 extra, 0 changed; hard-link groups and external links match**.
+- The kernel-side EROFS evidence remains source/defconfig-only. No A31 runtime EROFS mount or Android boot test was performed. This run built LZ4HC only; the separate LZ4 output mode remains supported by the workflow and is not claimed as built in this run.
+
+### Exact A315F stock LP capacity result
+
+The authentic Samsung FUS A315FXXS5DXB1 LP metadata reference reports stock System size **4,282,175,488 bytes**. The built image exceeds it by **274,448,384 bytes**, so the image is **not flash-fit at the stock System size**.
+
+The same reference LP metadata reports a `main` group maximum of 6,790,578,176 bytes, 6,200,852,480 bytes allocated and 589,725,696 bytes remaining. An aligned System resize candidate of 4,557,111,296 bytes fits that *reference* group and would leave 314,789,888 bytes. This is only a resize candidate: the metadata slot is the supplied reference's slot 0, not proof of the active slot or current live-device geometry. No resize was performed and flash readiness remains **NOT ESTABLISHED**.
+
+Importantly, this reference layout does **not** prove a 5.9 GB System partition: the main-group headroom is only 589,725,696 bytes before any resize, and other logical partitions already consume most of the group. Do not shrink Vendor/Product/ODM or infer a 5.9 GB limit from backing-device size. A live `lpdump`/LP metadata capture is required before any capacity decision or resize.
+
+### Artifacts
+
+- `a31-system-image` — GitHub Actions artifact containing the rebuilt `system.img`.
+- `a31-filesystem-verification` — machine-readable repair, BPF, HAL/ELF, VINTF comparison, exact-target Vendor provenance, LP capacity and metadata verification reports.
+- GoFile mirror: https://gofile.io/d/IOqlcLxu
+
+**Run result: CI SUCCESS; System repairs applied; EROFS metadata verification PASS; BPF compatibility BLOCKED; capacity BLOCKED at stock System size; flash/boot readiness NOT ESTABLISHED.** Keep the PR draft and do not merge to `main`.
+
