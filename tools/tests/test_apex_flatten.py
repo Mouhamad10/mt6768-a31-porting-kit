@@ -40,4 +40,16 @@ class ApexFlattenTests(unittest.TestCase):
    src=root/"system/apex/com.example.test_compressed.apex"; src.write_bytes(b"bad"); before=src.read_bytes()
    p=self.run_tool(root,pathlib.Path(td)/"backup",pathlib.Path(td)/"report",True)
    self.assertEqual(2,p.returncode); self.assertEqual(before,src.read_bytes())
+
+ def test_compressed_suffix_but_regular_apex_is_preserved(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td)/"tree"; (root/"system/apex").mkdir(parents=True)
+   src=root/"system/apex/com.example.test_compressed.apex"; make_apex(src); before=src.read_bytes()
+   p=self.run_tool(root,pathlib.Path(td)/"backup",pathlib.Path(td)/"report",True)
+   self.assertEqual(0,p.returncode,p.stderr)
+   self.assertTrue(src.exists()); self.assertEqual(before,src.read_bytes())
+   self.assertFalse((root/"system/apex/com.example.test.apex").exists())
+   report=__import__("json").loads((pathlib.Path(td)/"report").read_text())
+   self.assertEqual("skipped_uncompressed_candidates",report["status"])
+   self.assertEqual(1,len(report["skipped"]))
 if __name__=="__main__": unittest.main()
