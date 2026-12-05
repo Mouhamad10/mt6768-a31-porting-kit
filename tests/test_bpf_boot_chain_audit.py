@@ -29,8 +29,8 @@ class BpfBootChainAuditTests(unittest.TestCase):
             bindir=apex/"bin"; bindir.mkdir(parents=True)
             binary=bindir/"netbpfload"; binary.write_bytes(b"test-binary")
             (init/"netbpfload.rc").write_text(
-                "service mdnsd_netbpfload /apex/com.android.tethering/bin/netbpfload\\n"
-                "    class core\\n    oneshot\\n")
+                "service mdnsd_netbpfload /apex/com.android.tethering/bin/netbpfload\n"
+                "    class core\n    oneshot\n")
             result=MOD.audit(root,root/"apex-work")
             self.assertEqual(result["apex_init_rc_count"],1)
             service=result["bpf_services"][0]
