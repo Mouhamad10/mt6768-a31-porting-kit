@@ -505,7 +505,7 @@ def parse_android_sdk(system_root: Path) -> int | None:
     for path in candidates:
         if not path.is_file():
             continue
-        match = re.search(r"(?m)^ro\\.build\\.version\\.sdk=(\\d+)",
+        match = re.search(r"(?m)^ro\.build\.version\.sdk=(\d+)",
                           path.read_text(errors="replace"))
         if match:
             return int(match.group(1))
