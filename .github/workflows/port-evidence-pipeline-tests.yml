@@ -15,6 +15,9 @@ on:
       - 'tests/test_vintf_compare.py'
       - 'tests/test_elf_symbol_compare.py'
       - 'tests/test_linker_namespace_audit.py'
+      - 'tools/gsi_extract.py'
+      - 'tools/gsi_prepare.py'
+      - 'tests/test_gsi_extract.py'
       - '.github/workflows/port-evidence-pipeline-tests.yml'
   pull_request:
     paths:
@@ -31,6 +34,9 @@ on:
       - 'tests/test_vintf_compare.py'
       - 'tests/test_elf_symbol_compare.py'
       - 'tests/test_linker_namespace_audit.py'
+      - 'tools/gsi_extract.py'
+      - 'tools/gsi_prepare.py'
+      - 'tests/test_gsi_extract.py'
       - '.github/workflows/port-evidence-pipeline-tests.yml'
 jobs:
   tests:
@@ -46,3 +52,4 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_vintf_compare.py' -v
       - run: python -m unittest discover -s tests -p 'test_elf_symbol_compare.py' -v
       - run: python -m unittest discover -s tests -p 'test_linker_namespace_audit.py' -v
+      - run: python -m unittest discover -s tests -p 'test_gsi_extract.py' -v
