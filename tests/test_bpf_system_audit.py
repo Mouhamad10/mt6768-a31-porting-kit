@@ -198,12 +198,19 @@ class BpfSystemAuditTests(unittest.TestCase):
         self.assertIn("Linux 5.4", policy["reason"])
 
     def test_android_vplus_bpf_policy_checks_lts_patch_floor(self):
+        self.assertEqual(MOD.android_bpf_kernel_policy(37, 0x050400B9)["status"],
+                         "UNSUPPORTED_KERNEL_VERSION")
         self.assertEqual(MOD.android_bpf_kernel_policy(37, 0x050400BA)["status"],
-                         "UNSUPPORTED_KERNEL_VERSION")
-        self.assertEqual(MOD.android_bpf_kernel_policy(37, 0x050400BA + (186-186))["status"],
-                         "UNSUPPORTED_KERNEL_VERSION")
+                         "AOSP_VPLUS_LTS_POLICY_PASS")
         self.assertEqual(MOD.android_bpf_kernel_policy(37, 0x050400BA)["target_kernel_version"],
                          "5.4.186")
+
+    def test_parse_android_sdk_from_system_build_prop(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "system").mkdir()
+            (root / "system/build.prop").write_text("ro.build.version.sdk=37\\n")
+            self.assertEqual(MOD.parse_android_sdk(root), 37)
 
     def test_parse_kernel_config_distinguishes_enabled_disabled_and_unknown(self):
         with tempfile.TemporaryDirectory() as td:
