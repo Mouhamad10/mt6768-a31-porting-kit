@@ -590,43 +590,46 @@ def extract_apex_payload(apex: Path, dest: Path) -> dict:
     return {"status": "extracted", "path": str(apex), "filesystem": fs, "tree": str(tree), "payload_sha256": sha256(image)}
 
 
-def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objcopy: str, map_enum: dict[str, int], helper_ids: dict[int, str]) -> dict:
+def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objcopy: str,
+                        map_enum: dict[str, int], helper_ids: dict[int, str]) -> dict:
     rc, hdr, err = run_cmd([readelf, "-W", "-h", "-S", "-n", str(path)], 30)
     if rc != 0:
         return {"path": path.relative_to(root).as_posix(), "status": "readelf_failed", "error": err[-1000:]}
-    machine = re.search(r"Machine:\s*(.+)", hdr)
+    machine = re.search(r"Machine:\\s*(.+)", hdr)
     if not machine or "BPF" not in machine.group(1).upper():
-        return {"path": path.relative_to(root).as_posix(), "status": "not_bpf_elf", "machine": machine.group(1).strip() if machine else None}
-    sections = re.findall(r"\[\s*\d+\]\s+([^\s]+)", hdr)
-    prog_sections = [s for s in sections if s not in NON_PROGRAM_SECTIONS and not s.startswith((".rel", ".rela", ".debug", ".llvm"))]
+        return {"path": path.relative_to(root).as_posix(), "status": "not_bpf_elf",
+                "machine": machine.group(1).strip() if machine else None}
+    sections = re.findall(r"\\[\\s*\\d+\\]\\s+([^\\s]+)", hdr)
+    prog_sections = [s for s in sections if s not in NON_PROGRAM_SECTIONS and
+                     not s.startswith((".rel", ".rela", ".debug", ".llvm"))]
     rc, dis, derr = run_cmd([objdump, "-d", "--no-show-raw-insn", str(path)], 60)
-    parsed = parse_objdump(dis) if rc == 0 else {"helper_ids": [], "uses_jmp32": None, "uses_alu32": None}
-    build_id = re.search(r"Build ID:\s*([0-9a-fA-F]+)", hdr)
-    btf_maps = []
-    btf_status = "absent"
-    sym_rc,sym_text,_sym_err=run_cmd([readelf,"-W","-s",str(path)],30)
-    loader_min=parse_loader_version_section(extract_elf_section(path,"bpfloader_min_ver",objcopy))
-    loader_max=parse_loader_version_section(extract_elf_section(path,"bpfloader_max_ver",objcopy))
-    object_loader_status="parsed" if loader_min is not None and loader_max is not None else "missing_global_loader_version"
-    object_active_for_loader_47=(loader_min is not None and loader_max is not None and loader_min<=47<loader_max)
-    maps_section_name="maps" if "maps" in sections else ".maps" if ".maps" in sections else None
-    maps_index=None
+    parsed = parse_objdump(dis) if rc == 0 else {
+        "helper_ids": [], "uses_jmp32": None, "uses_alu32": None
+    }
+    build_id = re.search(r"Build ID:\\s*([0-9a-fA-F]+)", hdr)
+    sym_rc, sym_text, _sym_err = run_cmd([readelf, "-W", "-s", str(path)], 30)
+
+    loader_min = parse_loader_version_section(extract_elf_section(path, "bpfloader_min_ver", objcopy))
+    loader_max = parse_loader_version_section(extract_elf_section(path, "bpfloader_max_ver", objcopy))
+    object_loader_status = "parsed" if loader_min is not None and loader_max is not None else "missing_global_loader_version"
+    object_active_for_loader_47 = (
+        loader_min is not None and loader_max is not None and loader_min <= 47 < loader_max
+    )
+
+    maps_section_name = "maps" if "maps" in sections else ".maps" if ".maps" in sections else None
+    maps_index = None
     if maps_section_name:
         for line in hdr.splitlines():
-            m=re.match(r"^\s*\[\s*(\d+)\]\s+"+re.escape(maps_section_name)+r"\s+",line)
+            m = re.match(r"^\\s*\\[\\s*(\\d+)\\]\\s+" + re.escape(maps_section_name) + r"\\s+", line)
             if m:
-                maps_index=int(m.group(1)); break
-    maps_raw=extract_elf_section(path,maps_section_name,objcopy) if maps_section_name else None
-    map_symbols=parse_section_symbols(sym_text,maps_index) if sym_rc==0 else []
-    maps_status,map_definitions=parse_bpf_map_defs(maps_raw,map_symbols,map_enum)
-    progs_index=None
-    for line in hdr.splitlines():
-        m=re.match(r"^\s*\[\s*(\d+)\]\s+\.progs\s+",line)
-        if m:
-            progs_index=int(m.group(1)); break
-    progs_raw=extract_elf_section(path,".progs",objcopy) if ".progs" in sections else None
-    prog_symbols=parse_progs_symbols(sym_text,progs_index) if sym_rc==0 else []
-    progs_status,program_definitions=parse_bpf_prog_defs(progs_raw,prog_symbols,programs)
+                maps_index = int(m.group(1))
+                break
+    maps_raw = extract_elf_section(path, maps_section_name, objcopy) if maps_section_name else None
+    map_symbols = parse_section_symbols(sym_text, maps_index) if sym_rc == 0 else []
+    maps_status, map_definitions = parse_bpf_map_defs(maps_raw, map_symbols, map_enum)
+
+    btf_maps = []
+    btf_status = "absent"
     if ".BTF" in sections:
         btf_raw = extract_btf_section(path, objcopy)
         if btf_raw is not None:
@@ -634,11 +637,23 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
             btf_maps = parse_btf_maps_binary(btf_raw, map_enum)
         else:
             btf_status = "present_but_unparsed"
+
     programs = []
     for section in prog_sections:
         prog, attach = classify_program_section(section)
         if prog:
             programs.append({"section": section, "program_type": prog, "attach_type": attach})
+
+    progs_index = None
+    for line in hdr.splitlines():
+        m = re.match(r"^\\s*\\[\\s*(\\d+)\\]\\s+\\.progs\\s+", line)
+        if m:
+            progs_index = int(m.group(1))
+            break
+    progs_raw = extract_elf_section(path, ".progs", objcopy) if ".progs" in sections else None
+    prog_symbols = parse_progs_symbols(sym_text, progs_index) if sym_rc == 0 else []
+    progs_status, program_definitions = parse_bpf_prog_defs(progs_raw, prog_symbols, programs)
+
     helpers = [{"id": x, "name": helper_ids.get(x, "UNKNOWN")} for x in parsed["helper_ids"]]
     return {
         "path": path.relative_to(root).as_posix(),
@@ -651,7 +666,14 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
         "progs_section_present": ".progs" in sections,
         "progs_status": progs_status,
         "program_definitions": program_definitions,
-        "maps_section_present": ".maps" in sections,
+        "global_bpfloader_min_ver": loader_min,
+        "global_bpfloader_max_ver": loader_max,
+        "object_loader_status": object_loader_status,
+        "active_for_netbpfload_v47": object_active_for_loader_47,
+        "maps_section_present": maps_section_name is not None,
+        "maps_loader_section_present": maps_section_name == "maps",
+        "maps_status": maps_status,
+        "map_definitions": map_definitions,
         "btf_status": btf_status,
         "maps": btf_maps,
         "helper_calls": helpers,
