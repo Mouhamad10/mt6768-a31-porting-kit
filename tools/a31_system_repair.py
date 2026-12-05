@@ -168,7 +168,8 @@ def round2_hal(root,vendor_root=None):
   vendor_vintf,vendor_vintf_errors=read_vintf(vendor_root)
   vendor_so=relevant_so(vendor_root)
   def vintf_key(x):
-   return (x.get('kind','manifest'),x['package'],tuple(x['versions']),x.get('transport'),tuple(x['fqnames']))
+   interfaces=tuple(sorted((i.get('name') or '',tuple(sorted(i.get('instances',[])))) for i in x.get('interfaces',[])))
+   return (x.get('kind','manifest'),x['package'],tuple(x['versions']),x.get('transport'),tuple(x['fqnames']),interfaces)
   target_keys={vintf_key(x) for x in target_vintf}
   vendor_keys={vintf_key(x) for x in vendor_vintf}
   target_names=by_abi(target_so,'basename'); vendor_names=by_abi(vendor_so,'basename')
@@ -188,7 +189,8 @@ def round2_hal(root,vendor_root=None):
      if needed not in providers.get(lib['abi'],set()):
       unresolved.append({'object':lib['path'],'needed':needed,'scope':scope,'abi':lib['abi'],'status':'basename-not-found-in-either-tree-for-same-abi'})
   def display_keys(keys,kind=None):
-   return [{'kind':x[0],'package':x[1],'versions':list(x[2]),'transport':x[3],'fqnames':list(x[4])} for x in sorted(keys,key=repr) if kind is None or x[0]==kind]
+   return [{'kind':x[0],'package':x[1],'versions':list(x[2]),'transport':x[3],'fqnames':list(x[4]),
+    'interfaces':[{'name':i[0],'instances':list(i[1])} for i in x[5]]} for x in sorted(keys,key=repr) if kind is None or x[0]==kind]
   manifest_system_only=target_keys-vendor_keys
   manifest_vendor_only=vendor_keys-target_keys
   result['vendor_comparison']={'vendor_vintf':vendor_vintf,'vendor_vintf_errors':vendor_vintf_errors,'vendor_hal_elf':vendor_so,
