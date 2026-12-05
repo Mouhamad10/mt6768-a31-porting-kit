@@ -4,6 +4,7 @@ name: Port GSI for A31 (SM-A315F)
 # This prepares a GSI for the A31: download + normalize raw/compressed/ZIP/TAR/7z input ->
 # edit ext4/EROFS trees and rebuild, or preserve other filesystem types byte-for-byte as passthrough.
 # Provenance and compatibility reports accompany the image artifact.
+# HAL ELF inventory explicitly records dangling .so symlinks instead of aborting the GSI run.
 #
 # Honest scope: a GSI is the SYSTEM partition only, so this edits /system (density, props,
 # RRO overlays, size). Vendor-side problems (audio/RIL/sensor HALs) are NOT fixable from a GSI
