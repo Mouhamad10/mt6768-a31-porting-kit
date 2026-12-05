@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""Inventory Android BPF ELF objects and compare their requirements with kernel UAPI/JIT sources.
+
+Read-only with respect to the system tree. APEX payloads are extracted into a separate
+work directory solely for inspection. Unknown metadata is reported as unknown, never as
+proof of compatibility.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import zipfile
+from pathlib import Path
+
+MAX_APEX_PAYLOAD = 2 * 1024 * 1024 * 1024
+APEX_RE = re.compile(r"(tethering|networkstack|resolv|connectivity|ipsec|wifi)", re.I)
+NON_PROGRAM_SECTIONS = {
+    ".text", ".maps", ".BTF", ".BTF.ext", ".rodata", ".data", ".bss",
+    ".strtab", ".symtab", ".shstrtab", ".debug_info", ".debug_abbrev",
+    ".debug_line", ".debug_str", ".note.GNU-stack",
+}
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def run_cmd(args: list[str], timeout: int = 90) -> tuple[int, str, str]:
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, p.stdout, p.stderr
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 127, "", str(exc)
+
+
+def parse_enum(header: str, enum_name: str) -> dict[str, int]:
+    m = re.search(r"enum\\s+" + re.escape(enum_name) + r"\\s*\\{(.*?)\\};", header, re.S)
+    if not m:
+        return {}
+    body = re.sub(r"/\\*.*?\\*/|//[^\\n]*", "", m.group(1), flags=re.S)
+    result: dict[str, int] = {}
+    value = -1
+    for item in body.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        item = re.sub(r"\\s+", " ", item)
+        name, sep, expr = item.partition("=")
+        name = name.strip()
+        if not re.fullmatch(r"[A-Za-z_]\\w*", name):
+            continue
+        if sep:
+            expr = expr.strip()
+            try:
+                value = int(expr, 0)
+            except ValueError:
+                continue
+        else:
+            value += 1
+        result[name] = value
+    return result
+
+
+def parse_helper_ids(header: str) -> dict[int, str]:
+    marker = re.search(r"#define\\s+__BPF_FUNC_MAPPER\\(FN\\)(.*?)(?=\\n\\s*\\n|\\n\\s*#define)", header, re.S)
+    if not marker:
+        return {}
+    names = re.findall(r"FN\\((\\w+)\\)", marker.group(1))
+    return {idx: name for idx, name in enumerate(names)}
+
+
+def classify_program_section(section: str) -> tuple[str | None, str | None]:
+    s = section.lower().lstrip(".")
+    rules = [
+        (r"^(sched_cls|classifier|tc/)", "BPF_PROG_TYPE_SCHED_CLS", None),
+        (r"^(sched_act|action)", "BPF_PROG_TYPE_SCHED_ACT", None),
+        (r"^xdp", "BPF_PROG_TYPE_XDP", "BPF_XDP"),
+        (r"^socket", "BPF_PROG_TYPE_SOCKET_FILTER", None),
+        (r"^cgroup_skb/(ingress|egress)", "BPF_PROG_TYPE_CGROUP_SKB", None),
+        (r"^cgroup/connect4", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET4_CONNECT"),
+        (r"^cgroup/connect6", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET6_CONNECT"),
+        (r"^cgroup/sendmsg4", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_UDP4_SENDMSG"),
+        (r"^cgroup/sendmsg6", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_UDP6_SENDMSG"),
+        (r"^cgroup/recvmsg4", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_UDP4_RECVMSG"),
+        (r"^cgroup/recvmsg6", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_UDP6_RECVMSG"),
+        (r"^cgroup/bind4", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET4_BIND"),
+        (r"^cgroup/bind6", "BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET6_BIND"),
+        (r"^cgroup/sock_create", "BPF_PROG_TYPE_CGROUP_SOCK", "BPF_CGROUP_INET_SOCK_CREATE"),
+        (r"^cgroup/sock_ops", "BPF_PROG_TYPE_SOCK_OPS", "BPF_CGROUP_SOCK_OPS"),
+        (r"^sockops", "BPF_PROG_TYPE_SOCK_OPS", "BPF_CGROUP_SOCK_OPS"),
+        (r"^sk_skb/stream_parser", "BPF_PROG_TYPE_SK_SKB", "BPF_SK_SKB_STREAM_PARSER"),
+        (r"^sk_skb/stream_verdict", "BPF_PROG_TYPE_SK_SKB", "BPF_SK_SKB_STREAM_VERDICT"),
+        (r"^sk_msg", "BPF_PROG_TYPE_SK_MSG", "BPF_SK_MSG_VERDICT"),
+        (r"^tracepoint", "BPF_PROG_TYPE_TRACEPOINT", None),
+        (r"^raw_tracepoint", "BPF_PROG_TYPE_RAW_TRACEPOINT", None),
+        (r"^kprobe", "BPF_PROG_TYPE_KPROBE", None),
+        (r"^perf_event", "BPF_PROG_TYPE_PERF_EVENT", None),
+        (r"^flow_dissector", "BPF_PROG_TYPE_FLOW_DISSECTOR", "BPF_FLOW_DISSECTOR"),
+        (r"^lwt_in", "BPF_PROG_TYPE_LWT_IN", "BPF_LWT_IN"),
+        (r"^lwt_out", "BPF_PROG_TYPE_LWT_OUT", "BPF_LWT_OUT"),
+        (r"^lwt_xmit", "BPF_PROG_TYPE_LWT_XMIT", "BPF_LWT_XMIT"),
+    ]
+    for pattern, prog, attach in rules:
+        if re.search(pattern, s):
+            return prog, attach
+    return None, None
+
+
+def parse_objdump(text: str) -> dict:
+    calls = set()
+    for m in re.finditer(r"\\bcall\\s+(?:0x)?(-?(?:0x[0-9a-fA-F]+|[0-9]+))", text):
+        raw = m.group(1)
+        try:
+            value = int(raw, 0)
+        except ValueError:
+            continue
+        if value >= 0:
+            calls.add(value)
+    jmp32 = bool(re.search(r"\\bif\\s+w[0-9]+\\b", text))
+    alu32 = bool(re.search(r"(?m)^.*\\bw[0-9]+\\s*(?:=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|<<=|>>=)", text))
+    return {"helper_ids": sorted(calls), "uses_jmp32": jmp32, "uses_alu32": alu32}
+
+
+def parse_btf_maps(raw: str, map_type_enum: dict[str, int]) -> list[dict]:
+    types: dict[int, dict] = {}
+    current = None
+    for line in raw.splitlines():
+        m = re.match(r"\\[(\\d+)\\]\\s+(\\w+)\\s+'([^']*)'(.*)", line)
+        if m:
+            current = int(m.group(1))
+            types[current] = {"kind": m.group(2), "name": m.group(3), "raw": m.group(4), "members": []}
+            continue
+        if current is not None:
+            mm = re.match(r"\\s+\\[\\d+\\]\\s+'([^']+)'\\s+type_id=(\\d+)", line)
+            if mm:
+                types[current]["members"].append({"name": mm.group(1), "type_id": int(mm.group(2))})
+    reverse = {v: k for k, v in map_type_enum.items()}
+    results = []
+    for var in types.values():
+        if var["kind"] != "VAR":
+            continue
+        mt = re.search(r"type_id=(\\d+)", var["raw"])
+        if not mt:
+            continue
+        struct = types.get(int(mt.group(1)))
+        if not struct or struct["kind"] != "STRUCT":
+            continue
+        type_member = next((x for x in struct["members"] if x["name"] == "type"), None)
+        if not type_member:
+            continue
+        ptr = types.get(type_member["type_id"])
+        if not ptr or ptr["kind"] != "PTR":
+            continue
+        arr_id = re.search(r"type_id=(\\d+)", ptr["raw"])
+        arr = types.get(int(arr_id.group(1))) if arr_id else None
+        if not arr or arr["kind"] != "ARRAY":
+            continue
+        nr = re.search(r"nr_elems=(\\d+)", arr["raw"])
+        if not nr:
+            continue
+        value = int(nr.group(1))
+        results.append({"name": var["name"], "map_type_id": value, "map_type": reverse.get(value, "UNKNOWN")})
+    return results
+
+
+def kernel_features(source: Path | None) -> dict:
+    if source is None:
+        return {}
+    header = source / "include/uapi/linux/bpf.h"
+    if not header.is_file():
+        return {"error": "include/uapi/linux/bpf.h not found"}
+    text = header.read_text(errors="replace")
+    helpers = parse_helper_ids(text)
+    map_types = parse_enum(text, "bpf_map_type")
+    prog_types = parse_enum(text, "bpf_prog_type")
+    attach_types = parse_enum(text, "bpf_attach_type")
+    def has(path: str, token: str) -> bool:
+        p = source / path
+        return p.is_file() and token in p.read_text(errors="replace")
+    return {
+        "kernel_release": (source / "Makefile").read_text(errors="replace").split("SUBLEVEL = ")[-1].splitlines()[0].strip()
+            if (source / "Makefile").is_file() and "SUBLEVEL = " in (source / "Makefile").read_text(errors="replace") else None,
+        "helper_ids": {str(k): v for k, v in helpers.items()},
+        "map_types": {str(k): v for k, v in map_types.items()},
+        "program_types": {str(k): v for k, v in prog_types.items()},
+        "attach_types": {str(k): v for k, v in attach_types.items()},
+        "supports_jmp32_uapi": "#define BPF_JMP32" in text,
+        "supports_jmp32_verifier": has("kernel/bpf/verifier.c", "BPF_JMP32"),
+        "supports_jmp32_interpreter": has("kernel/bpf/core.c", "BPF_JMP32"),
+        "supports_jmp32_arm64_jit": has("arch/arm64/net/bpf_jit_comp.c", "BPF_JMP32"),
+        "supports_ringbuf": "BPF_MAP_TYPE_RINGBUF" in text and (source / "kernel/bpf/ringbuf.c").is_file(),
+        "supports_trampoline": (source / "kernel/bpf/trampoline.c").is_file(),
+        "supports_iterators": (source / "kernel/bpf/bpf_iter.c").is_file(),
+        "supports_struct_ops": "BPF_MAP_TYPE_STRUCT_OPS" in text,
+        "supports_btf": (source / "kernel/bpf/btf.c").is_file(),
+    }
+
+
+def extract_apex_payload(apex: Path, dest: Path) -> dict:
+    if not zipfile.is_zipfile(apex):
+        return {"status": "not_zip", "path": str(apex)}
+    with zipfile.ZipFile(apex) as z:
+        names = {x.filename for x in z.infolist() if not x.is_dir()}
+        if "apex_payload.img" not in names:
+            return {"status": "no_payload", "path": str(apex)}
+        info = z.getinfo("apex_payload.img")
+        if not 0 < info.file_size <= MAX_APEX_PAYLOAD:
+            return {"status": "payload_size_rejected", "path": str(apex), "bytes": info.file_size}
+        dest.mkdir(parents=True, exist_ok=True)
+        image = dest / "apex_payload.img"
+        with z.open("apex_payload.img") as src, image.open("wb") as out:
+            shutil.copyfileobj(src, out, 1024 * 1024)
+    rc, out, err = run_cmd(["blkid", "-p", "-o", "value", "-s", "TYPE", str(image)], 20)
+    fs = out.strip() if rc == 0 else "unknown"
+    tree = dest / "root"
+    tree.mkdir(exist_ok=True)
+    if fs == "ext4":
+        rc, out, err = run_cmd(["debugfs", "-R", f"rdump / {tree}", str(image)], 120)
+    elif fs == "erofs":
+        rc, out, err = run_cmd(["fsck.erofs", f"--extract={tree}", str(image)], 120)
+    else:
+        return {"status": "unsupported_payload_fs", "path": str(apex), "filesystem": fs, "image": str(image)}
+    if rc != 0:
+        return {"status": "extract_failed", "path": str(apex), "filesystem": fs, "error": (err or out)[-2000:]}
+    return {"status": "extracted", "path": str(apex), "filesystem": fs, "tree": str(tree), "payload_sha256": sha256(image)}
+
+
+def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, bpftool: str, map_enum: dict[str, int], helper_ids: dict[int, str]) -> dict:
+    rc, hdr, err = run_cmd([readelf, "-h", "-S", "-n", str(path)], 30)
+    if rc != 0:
+        return {"path": path.relative_to(root).as_posix(), "status": "readelf_failed", "error": err[-1000:]}
+    machine = re.search(r"Machine:\s*(.+)", hdr)
+    if not machine or "BPF" not in machine.group(1).upper():
+        return {"path": path.relative_to(root).as_posix(), "status": "not_bpf_elf", "machine": machine.group(1).strip() if machine else None}
+    sections = re.findall(r"\[\s*\d+\]\s+([^\s]+)", hdr)
+    prog_sections = [s for s in sections if s not in NON_PROGRAM_SECTIONS and not s.startswith((".rel", ".rela", ".debug", ".llvm"))]
+    rc, dis, derr = run_cmd([objdump, "-d", "--no-show-raw-insn", str(path)], 60)
+    parsed = parse_objdump(dis) if rc == 0 else {"helper_ids": [], "uses_jmp32": None, "uses_alu32": None}
+    build_id = re.search(r"Build ID:\s*([0-9a-fA-F]+)", hdr)
+    btf_maps = []
+    btf_status = "absent"
+    if ".BTF" in sections:
+        rc, btf, berr = run_cmd([bpftool, "btf", "dump", "file", str(path), "format", "raw"], 30)
+        if rc == 0:
+            btf_status = "parsed"
+            btf_maps = parse_btf_maps(btf, map_enum)
+        else:
+            btf_status = "present_but_unparsed"
+    programs = []
+    for section in prog_sections:
+        prog, attach = classify_program_section(section)
+        if prog:
+            programs.append({"section": section, "program_type": prog, "attach_type": attach})
+    helpers = [{"id": x, "name": helper_ids.get(x, "UNKNOWN")} for x in parsed["helper_ids"]]
+    return {
+        "path": path.relative_to(root).as_posix(),
+        "status": "bpf_elf",
+        "sha256": sha256(path),
+        "size": path.stat().st_size,
+        "build_id": build_id.group(1) if build_id else None,
+        "sections": sections,
+        "program_sections": programs,
+        "maps_section_present": ".maps" in sections,
+        "btf_status": btf_status,
+        "maps": btf_maps,
+        "helper_calls": helpers,
+        "uses_jmp32": parsed["uses_jmp32"],
+        "uses_alu32": parsed["uses_alu32"],
+        "disassembly_error": derr[-1000:] if rc != 0 else None,
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("system_root", type=Path)
+    ap.add_argument("--kernel-source", type=Path)
+    ap.add_argument("--donor-source", type=Path)
+    ap.add_argument("--workdir", type=Path, default=Path("bpf-system-audit-work"))
+    ap.add_argument("--output", type=Path, default=Path("bpf-system-audit.json"))
+    ap.add_argument("--objdump", default="llvm-objdump")
+    ap.add_argument("--readelf", default="readelf")
+    ap.add_argument("--bpftool", default="bpftool")
+    a = ap.parse_args()
+    root = a.system_root.resolve(strict=True)
+    work = a.workdir.resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    apex_results = []
+    scan_roots = [root]
+    apex_dir = root / "apex"
+    if not apex_dir.is_dir():
+        apex_dir = root / "system/apex"
+    if apex_dir.is_dir():
+        for apex in sorted(apex_dir.iterdir()):
+            if not apex.is_file() or apex.suffix != ".apex" or not APEX_RE.search(apex.name):
+                continue
+            result = extract_apex_payload(apex, work / apex.stem)
+            apex_results.append(result)
+            if result.get("status") == "extracted":
+                scan_roots.append(Path(result["tree"]))
+    kfeatures = kernel_features(a.kernel_source.resolve() if a.kernel_source else None)
+    dfeatures = kernel_features(a.donor_source.resolve() if a.donor_source else None)
+    objects = []
+    seen = set()
+    for scan in scan_roots:
+        for p in sorted(scan.rglob("*")):
+            if p.is_symlink() or not p.is_file() or p.suffix.lower() not in (".o", ".bpf"):
+                continue
+            key = (p.stat().st_dev, p.stat().st_ino)
+            if key in seen:
+                continue
+            seen.add(key)
+            objects.append(inspect_bpf_object(p, scan, a.objdump, a.readelf, a.bpftool,
+                                              parse_enum((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace"), "bpf_map_type") if a.kernel_source else {},
+                                              parse_helper_ids((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace")) if a.kernel_source else {}))
+    bpf_objects = [x for x in objects if x.get("status") == "bpf_elf"]
+    required_helpers = sorted({h["id"] for o in bpf_objects for h in o.get("helper_calls", [])})
+    required_programs = sorted({p["program_type"] for o in bpf_objects for p in o.get("program_sections", [])})
+    required_attach = sorted({p["attach_type"] for o in bpf_objects for p in o.get("program_sections", []) if p.get("attach_type")})
+    required_maps = sorted({m["map_type"] for o in bpf_objects for m in o.get("maps", []) if m.get("map_type") != "UNKNOWN"})
+    helper_names = parse_helper_ids((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace")) if a.kernel_source else {}
+    missing_helpers = [x for x in required_helpers if x not in helper_names]
+    prog_enum = parse_enum((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace"), "bpf_prog_type") if a.kernel_source else {}
+    map_enum = parse_enum((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace"), "bpf_map_type") if a.kernel_source else {}
+    attach_enum = parse_enum((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace"), "bpf_attach_type") if a.kernel_source else {}
+    missing_programs = [x for x in required_programs if x not in prog_enum]
+    missing_attach = [x for x in required_attach if x not in attach_enum]
+    missing_maps = [x for x in required_maps if x not in map_enum]
+    uses_jmp32 = any(x.get("uses_jmp32") for x in bpf_objects)
+    uses_ringbuf = "BPF_MAP_TYPE_RINGBUF" in required_maps or any(
+        h["name"].startswith("ringbuf_") for o in bpf_objects for h in o.get("helper_calls", []))
+    compatibility = {
+        "required_helper_ids": required_helpers,
+        "missing_helper_ids_from_a31_uapi": missing_helpers if a.kernel_source else None,
+        "required_program_types": required_programs,
+        "missing_program_types_from_a31_uapi": missing_programs if a.kernel_source else None,
+        "required_attach_types": required_attach,
+        "missing_attach_types_from_a31_uapi": missing_attach if a.kernel_source else None,
+        "required_map_types": required_maps,
+        "missing_map_types_from_a31_uapi": missing_maps if a.kernel_source else None,
+        "uses_jmp32": uses_jmp32,
+        "a31_jmp32_support": {k: kfeatures.get(k) for k in (
+            "supports_jmp32_uapi", "supports_jmp32_verifier", "supports_jmp32_interpreter", "supports_jmp32_arm64_jit"
+        )} if kfeatures else None,
+        "uses_ringbuf": uses_ringbuf,
+        "a31_ringbuf_support": kfeatures.get("supports_ringbuf") if kfeatures else None,
+        "donor_feature_matrix": dfeatures or None,
+    }
+    report = {
+        "schema": "a31-android-bpf-system-audit-v1",
+        "status": "PASS" if bpf_objects else "REVIEW_REQUIRED",
+        "system_root": str(root),
+        "kernel_source": str(a.kernel_source.resolve()) if a.kernel_source else None,
+        "donor_source": str(a.donor_source.resolve()) if a.donor_source else None,
+        "apex_payloads": apex_results,
+        "bpf_object_count": len(bpf_objects),
+        "objects": objects,
+        "compatibility": compatibility,
+        "limitations": [
+            "Only ELF objects found in the system tree and selected networking APEX payloads are inventoried.",
+            "Unrecognized ELF sections or BTF map definitions remain unknown; unknown is not treated as supported.",
+            "Static object analysis does not replace BPF_PROG_LOAD, verifier-log, attach, tethering, IPv4/IPv6, or CLAT runtime tests.",
+        ],
+    }
+    a.output.write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps({"status": report["status"], "bpf_object_count": len(bpf_objects),
+                      "required_helpers": required_helpers, "required_program_types": required_programs,
+                      "required_map_types": required_maps, "uses_jmp32": uses_jmp32, "uses_ringbuf": uses_ringbuf}, indent=2))
+    return 0 if bpf_objects else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
