@@ -288,6 +288,8 @@ jobs:
           PY
             if [ "$FMT" = "erofs" ]; then
               sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot
+              # Build both requested codecs from the same immutable sysroot.
+              sudo mkfs.erofs -zlz4 "$OUT-lz4.img" sysroot
             else
               TREE_BYTES="$(sudo du -sb sysroot | awk '{print $1}')"
               IMAGE_BYTES=$((TREE_BYTES + TREE_BYTES / 5 + 268435456))
@@ -309,7 +311,9 @@ jobs:
           fi
           rm -f system.raw
           sudo chown "$USER" "$OUT.img" 2>/dev/null || true
+          if [ "$FMT" = "erofs" ]; then sudo chown "$USER" "$OUT-lz4.img" 2>/dev/null || true; fi
           test -s "$OUT.img" || { echo "::error::output image is empty"; exit 1; }
+          if [ "$FMT" = "erofs" ]; then test -s "$OUT-lz4.img" || { echo "::error::LZ4 output image is empty"; exit 1; }; fi
           OUTTYPE="$(file -b "$OUT.img")"
           echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $OUTTYPE"
           if grep -q "SRC=passthrough$" src.txt; then
@@ -349,10 +353,41 @@ jobs:
               print("Mismatch samples:",missing[:10],extra[:10],changed[:10]); sys.exit(1)
           PY
             sudo umount verify-root
-            echo "Verified read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS)."
+            echo "Verified LZ4HC read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS)."
+            if [ "$FMT" = "erofs" ]; then
+              sudo mkdir -p verify-root-lz4
+              sudo mount -t erofs -o loop,ro "$OUT-lz4.img" verify-root-lz4 || { echo "::error::output LZ4 EROFS mount verification failed"; exit 1; }
+              if ! sudo grep -Rqs --include=build.prop "^ro.sf.lcd_density=$LCD_DENSITY$" verify-root-lz4; then
+                sudo umount verify-root-lz4 || true
+                echo "::error::density property missing from LZ4 rebuilt image"; exit 1
+              fi
+              VERIFIED_PROPS_LZ4="$(sudo find verify-root-lz4 -type f -name build.prop | wc -l)"
+              [ "$VERIFIED_PROPS_LZ4" -gt 0 ] || { sudo umount verify-root-lz4; echo "::error::no build.prop found in LZ4 image"; exit 1; }
+              sudo python3 - source-manifest.json verify-root-lz4 <<'PY'
+            import hashlib,json,os,sys
+            expected_file,root=sys.argv[1:]
+            expected=json.load(open(expected_file)); actual={}
+            for base,dirs,files in os.walk(root,followlinks=False):
+                for name in dirs+files:
+                    p=os.path.join(base,name); rel=os.path.relpath(p,root)
+                    if os.path.islink(p): actual[rel]={"type":"link","target":os.readlink(p)}
+                    elif os.path.isfile(p):
+                        h=hashlib.sha256()
+                        with open(p,"rb") as f:
+                            for b in iter(lambda:f.read(1024*1024),b""): h.update(b)
+                        actual[rel]={"type":"file","sha256":h.hexdigest()}
+            missing=sorted(set(expected)-set(actual)); extra=sorted(set(actual)-set(expected)); changed=sorted(k for k in expected.keys()&actual.keys() if expected[k]!=actual[k])
+            print(f"LZ4 manifest: expected={len(expected)} actual={len(actual)} missing={len(missing)} extra={len(extra)} changed={len(changed)}")
+            if missing or extra or changed:
+                print("LZ4 mismatch samples:",missing[:10],extra[:10],changed[:10]); sys.exit(1)
+            PY
+              sudo umount verify-root-lz4
+              echo "Verified LZ4 read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS_LZ4)."
+            fi
           fi
           mkdir -p dist
           mv "$OUT.img" dist/
+          if [ "$FMT" = "erofs" ]; then mv "$OUT-lz4.img" dist/; fi
           echo "$OUT" > outname.txt
           if grep -q "SRC=passthrough$" src.txt; then
             echo "## GSI passthrough image" >> "$GITHUB_STEP_SUMMARY"
@@ -361,10 +396,10 @@ jobs:
             echo "- Original normalized payload preserved byte-for-byte; no filesystem edits or boot claim." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "## A31 rebuilt system image" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Output: **$OUT.img**" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Outputs: **$OUT.img** (LZ4HC) and **$OUT-lz4.img** (LZ4) when EROFS is selected." >> "$GITHUB_STEP_SUMMARY"
             echo "- Source filesystem: **$(cat fs.txt)**" >> "$GITHUB_STEP_SUMMARY"
             echo "- Output format: **$FMT**" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Compression: **EROFS lz4hc** when EROFS output is selected." >> "$GITHUB_STEP_SUMMARY"
+            echo "- Both EROFS variants are mounted read-only and checked against the same complete content/link manifest." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload image only
@@ -380,22 +415,22 @@ jobs:
           set +e
           cd work
           OUT="$(cat outname.txt)"
-          F="dist/$OUT.img"
-          [ -s "$F" ] || { echo "No image in dist to mirror"; exit 0; }
-          SZ=$(ls -lh "$F" | awk '{print $5}')
-          SHA=$(sha256sum "$F" | cut -d' ' -f1)
-          echo ">> uploading $F ($SZ) to GoFile ..."
-          SRV=$(curl -s https://api.gofile.io/servers | grep -oE '"name":"[a-z0-9-]+"' | head -1 | cut -d'"' -f4)
-          [ -z "$SRV" ] && SRV=store1
-          R=$(curl -fsS --connect-timeout 30 --max-time 900 --retry 2 --retry-all-errors --retry-delay 10 -F "file=@$F" "https://${SRV}.gofile.io/contents/uploadfile")
-          GF=$(echo "$R" | grep -oE '"downloadPage":"[^"]+"' | head -1 | cut -d'"' -f4)
-          {
-            echo ""
-            echo "### Direct download"
-            if [ -n "$GF" ]; then echo "- **GoFile:** $GF ($SZ)"; else echo "- GoFile upload failed; GitHub artifact remains available."; fi
-            echo ""
-            echo "SHA256: $SHA"
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "GF=$GF"
+          for F in "dist/$OUT.img" "dist/$OUT-lz4.img"; do
+            [ -s "$F" ] || continue
+            SZ=$(ls -lh "$F" | awk '{print $5}')
+            SHA=$(sha256sum "$F" | cut -d' ' -f1)
+            echo ">> uploading $F ($SZ) to GoFile ..."
+            SRV=$(curl -s https://api.gofile.io/servers | grep -oE '"name":"[a-z0-9-]+"' | head -1 | cut -d'"' -f4)
+            [ -z "$SRV" ] && SRV=store1
+            R=$(curl -fsS --connect-timeout 30 --max-time 900 --retry 2 --retry-all-errors --retry-delay 10 -F "file=@$F" "https://\${SRV}.gofile.io/contents/uploadfile")
+            GF=$(echo "$R" | grep -oE '"downloadPage":"[^"]+"' | head -1 | cut -d'"' -f4)
+            {
+              echo ""
+              echo "### Direct download — $(basename "$F")"
+              if [ -n "$GF" ]; then echo "- **GoFile:** $GF ($SZ)"; else echo "- GoFile upload failed; GitHub artifact remains available."; fi
+              printf 'SHA256: %s\n' "$SHA"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "$(basename "$F") GF=$GF SHA256=$SHA"
+          done
 
 # Fresh donor-aware regression run after HAL ABI scope fix and symlink-aware BPF inventory.
