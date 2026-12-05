@@ -107,8 +107,8 @@ class BpfSystemAuditTests(unittest.TestCase):
 
     def test_parse_current_netbpfload_program_definitions(self):
         raw=struct.pack("<IIII",0,0,0x50400,0x60000)+bytes([1,0x10,0,0])
-        raw+=struct.pack("<II",42,0x10000)+b"fs_bpf_tethering\\0".ljust(32,b"\\0")
-        raw+=b"tethering/\\0".ljust(32,b"\\0")
+        raw+=struct.pack("<II",42,0x10000)+b"fs_bpf_tethering\0".ljust(32,b"\0")
+        raw+=b"tethering/\0".ljust(32,b"\0")
         status,defs=MOD.parse_bpf_prog_defs(raw,["foo_def"],[{"section":"connect4/foo","program_type":"BPF_PROG_TYPE_CGROUP_SOCK_ADDR","attach_type":"BPF_CGROUP_INET4_CONNECT"}])
         self.assertEqual(status,"parsed")
         self.assertTrue(defs[0]["active_for_5_4_186_loader_47"])
