@@ -369,3 +369,11 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
   - Compatibility Engine: [47502937225](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502937225) — success.
   - ELF audit comparison: [47502937095](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47502937095) — success.
 - These are synthetic/unit/CI validations. The manual `gsi-port.yml` has still not been run against a real GSI input in this change set, and no physical A31 flash/boot is claimed.
+
+### 2026-12-05 — three-round system repair engine (INET / linker / HAL / APEX / BPF)
+
+- Added tools/a31_system_repair.py and regression tests. Round 1 applies only the narrowly safe, idempotent android.permission.INTERNET -> inet platform.xml mapping with XML validation, atomic write, SHA-256 provenance and a rollback backup; linker namespaces are parsed but not guessed or rewritten.
+- Round 2 inventories HAL/VINTF/init/ELF evidence and can compare an explicitly supplied extracted vendor tree. It never copies guessed HAL binaries.
+- Round 3 inventories APEX/CAPEX and BPF ELF objects; exact kernel .config is optional and absence is reported as unknown. Signed APEX/CAPEX and kernel code are never modified from a system-image workflow.
+- The GSI workflow now emits three round reports and INET backups in the artifact. Six focused unit tests passed locally. GitHub Actions validation is pending; no A31 boot result is claimed.
+- Full scope and limitations: docs/a31-system-repair-rounds.md.

@@ -217,6 +217,21 @@ jobs:
           fi
           cp dist-compat-report.json dist/compat-report.json
           cp dist-apex-audit.json dist/apex-audit.json
+          # Three evidence-gated repair rounds. Only the missing INTERNET -> inet
+          # permission mapping is modified; HAL/linker/APEX/BPF findings stay review-only
+          # unless matching vendor and exact kernel-config evidence is supplied.
+          if grep -qE "SRC=(mount|tree)$" src.txt; then
+            sudo mkdir -p repair-backups
+            sudo python3 ../kit/tools/a31_system_repair.py sysroot \
+              --apply-safe-inet --backup-dir repair-backups --report-dir repair-reports
+            sudo chown -R "$USER":"$USER" repair-reports repair-backups
+            mkdir -p dist/repair-reports dist/repair-backups
+            cp -a repair-reports/. dist/repair-reports/
+            if find repair-backups -type f -print -quit | grep -q .; then cp -a repair-backups/. dist/repair-backups/; fi
+          else
+            mkdir -p dist/repair-reports
+            echo '{"status":"skipped","reason":"filesystem passthrough; no tree edits or audits"}' > dist/repair-reports/summary.json
+          fi
 
       - name: Repack image-only output
         env:

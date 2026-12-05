@@ -2,6 +2,9 @@ name: Port Evidence Pipeline Tests
 on:
   push:
     paths:
+      - 'tools/a31_system_repair.py'
+      - 'tests/test_a31_system_repair.py'
+      - 'docs/a31-system-repair-rounds.md'
       - 'tools/port_pipeline.py'
       - 'tools/port_log_analyzer.py'
       - 'tools/evidence_correlator.py'
@@ -27,6 +30,9 @@ on:
       - '.github/workflows/port-evidence-pipeline-tests.yml'
   pull_request:
     paths:
+      - 'tools/a31_system_repair.py'
+      - 'tests/test_a31_system_repair.py'
+      - 'docs/a31-system-repair-rounds.md'
       - 'tools/port_pipeline.py'
       - 'tools/port_log_analyzer.py'
       - 'tools/evidence_correlator.py'
@@ -64,6 +70,7 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_vintf_compare.py' -v
       - run: python -m unittest discover -s tests -p 'test_elf_symbol_compare.py' -v
       - run: python -m unittest discover -s tests -p 'test_linker_namespace_audit.py' -v
+      - run: python -m unittest discover -s tests -p 'test_a31_system_repair.py' -v
       - run: python -m unittest discover -s tests -p 'test_gsi_extract.py' -v
       - run: python -m unittest discover -s tests -p 'test_apex_audit.py' -v
       - run: python -m unittest discover -s tests -p 'test_gsi_workflow.py' -v

@@ -1,0 +1,39 @@
+import pathlib, tempfile, unittest, sys, zipfile
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'tools'))
+from a31_system_repair import ensure_inet_mapping, round1_linker, round2_hal, round3_apex_bpf
+class RepairTests(unittest.TestCase):
+ def test_inet_mapping_added_once_and_backup_created(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td); p=root/'etc/permissions/platform.xml'; p.parent.mkdir(parents=True)
+   p.write_text('<?xml version="1.0"?>\n<permissions>\n</permissions>\n')
+   backup=root/'backup'; a=ensure_inet_mapping(p,backup)
+   self.assertEqual('patched',a['status']); self.assertTrue(pathlib.Path(a['backup']).is_file())
+   self.assertIn('<group gid="inet"/>',p.read_text())
+   b=ensure_inet_mapping(p,backup); self.assertEqual('already-correct',b['status'])
+   self.assertEqual(1,p.read_text().count('gid="inet"'))
+ def test_existing_internet_permission_preserved(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=pathlib.Path(td)/'platform.xml'; p.write_text('<permissions>\n  <permission name="android.permission.INTERNET">\n  </permission>\n</permissions>\n')
+   a=ensure_inet_mapping(p,None); self.assertEqual('patched',a['status'])
+   self.assertIn('android.permission.INTERNET',p.read_text()); self.assertIn('gid="inet"',p.read_text())
+ def test_invalid_xml_blocked_without_mutation(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=pathlib.Path(td)/'platform.xml'; p.write_text('<permissions>')
+   before=p.read_bytes(); a=ensure_inet_mapping(p,None)
+   self.assertEqual('blocked-invalid-xml',a['status']); self.assertEqual(before,p.read_bytes())
+ def test_linker_audit_read_only(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td); p=root/'etc/ld.config.txt'; p.parent.mkdir(parents=True); p.write_text('[namespace.default]\nnamespace.default.search.paths = /system/lib64\n')
+   before=p.read_bytes(); r=round1_linker(root); self.assertEqual(1,len(r['config_files'])); self.assertEqual(before,p.read_bytes())
+ def test_hal_audit_no_mutation(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td); p=root/'etc/vintf/manifest.xml'; p.parent.mkdir(parents=True); p.write_text('<manifest><hal name="android.hardware.foo"><version>1.0</version></hal></manifest>')
+   before=p.read_bytes(); r=round2_hal(root); self.assertEqual(1,len(r['target_vintf'])); self.assertEqual([],r['actions_taken']); self.assertEqual(before,p.read_bytes())
+ def test_apex_and_bpf_inventory_never_mutates(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td); apex=root/'apex/com.demo.apex'; apex.parent.mkdir()
+   with zipfile.ZipFile(apex,'w') as z:
+    for n in ('apex_manifest.pb','apex_payload.img','apex_pubkey'): z.writestr(n,b'x')
+   before=apex.read_bytes(); r=round3_apex_bpf(root)
+   self.assertEqual('structurally-complete',r['apex_capex'][0]['status']); self.assertFalse(r['kernel_config_supplied']); self.assertEqual(before,apex.read_bytes())
+if __name__=='__main__': unittest.main()
