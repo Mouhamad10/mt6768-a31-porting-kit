@@ -162,6 +162,6 @@ class RepairTests(unittest.TestCase):
     result=a31_system_repair.scan_apex_payloads(root)
    self.assertEqual(1,result['mounted_payloads'])
    self.assertIn('libapexfixture.so',result['providers_by_abi']['64'])
-   self.assertEqual('ld.config.txt',result['linker_config_files'][0]['path'])
+   self.assertEqual('etc/ld.config.txt',result['linker_config_files'][0]['path'])
    self.assertEqual(original,apex.read_bytes())
 if __name__=='__main__': unittest.main()
