@@ -28,10 +28,10 @@ class BpfSystemAuditTests(unittest.TestCase):
 
     def test_parse_helper_ids_from_mapper(self):
         header = """
-        #define __BPF_FUNC_MAPPER(FN) \\
-            FN(unspec), \\
-            FN(map_lookup_elem), \\
-            FN(map_update_elem), \\
+        #define __BPF_FUNC_MAPPER(FN) \
+            FN(unspec), \
+            FN(map_lookup_elem), \
+            FN(map_update_elem), \
             FN(ktime_get_ns)
         """
         self.assertEqual(MOD.parse_helper_ids(header), {
@@ -71,7 +71,7 @@ class BpfSystemAuditTests(unittest.TestCase):
     def test_parse_kernel_config_distinguishes_enabled_disabled_and_unknown(self):
         with tempfile.TemporaryDirectory() as td:
             cfg=pathlib.Path(td)/".config"
-            cfg.write_text("CONFIG_BPF_SYSCALL=y\\n# CONFIG_KPROBES is not set\\n")
+            cfg.write_text("CONFIG_BPF_SYSCALL=y\n# CONFIG_KPROBES is not set\n")
             parsed=MOD.parse_kernel_config(cfg)
             self.assertEqual(parsed["CONFIG_BPF_SYSCALL"],"y")
             self.assertEqual(parsed["CONFIG_KPROBES"],"n")
