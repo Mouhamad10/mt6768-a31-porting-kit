@@ -640,6 +640,7 @@ jobs:
           if ! sudo mount -o loop,rw vendor_a31_lumi-comparison-patched.img vendor-write-root; then
             rm -f vendor_a31_lumi-comparison-patched.img
             echo '{"status":"PATCH_COPY_MOUNT_FAILED","mutations":[]}' > vendor-gsi-bridge-apply.json
+            echo "patched=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           set +e
@@ -672,6 +673,8 @@ jobs:
               r["status"]="NO_ELIGIBLE_VENDOR_MUTATION"
           p.write_text(json.dumps(r,indent=2)+"\n")
           print(json.dumps({"status":r["status"],"mutations":len(r.get("mutations",[])),"patched_image":r.get("patched_image")},indent=2))
+          with open(__import__("os").environ["GITHUB_OUTPUT"],"a") as out:
+              out.write("patched="+str(bool(r.get("mutations"))).lower()+"\\n")
           PY
 
       - name: Unmount SM-A315G comparison-only vendor donor
