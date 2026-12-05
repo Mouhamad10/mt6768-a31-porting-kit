@@ -59,6 +59,18 @@ class RepairTests(unittest.TestCase):
    self.assertEqual('y',r['kernel_defconfig']['values']['CONFIG_BPF'])
    self.assertEqual('not-set',r['kernel_defconfig']['values']['CONFIG_NET_ACT_BPF'])
    self.assertIn('CONFIG_NET_ACT_BPF is disabled in the selected A31 defconfig',r['reference_defconfig_gaps'])
+ def test_fcm_target_level_requires_exact_framework_matrix_level(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td); system=root/'system'; vendor=root/'vendor'
+   (system/'etc/vintf').mkdir(parents=True); (vendor/'etc/vintf').mkdir(parents=True)
+   (system/'etc/vintf/compatibility_matrix.7.xml').write_text('<compatibility-matrix version="1.0" type="framework" level="7"><hal><name>android.hardware.foo</name></hal></compatibility-matrix>')
+   (vendor/'etc/vintf/manifest.xml').write_text('<manifest version="4.0" type="device" target-level="4"><hal><name>vendor.example.foo</name></hal></manifest>')
+   r=round2_hal(system,vendor)
+   f=r['vendor_comparison']['vintf_fcm_match']
+   self.assertEqual('4',f['device_target_level'])
+   self.assertEqual(['7'],list(f['available_framework_matrix_levels'].values()))
+   self.assertEqual('no-exact-framework-matrix',f['status'])
+   self.assertEqual('high',f['severity'])
  def test_vintf_root_attributes_preserve_target_fcm_level(self):
   with tempfile.TemporaryDirectory() as td:
    root=pathlib.Path(td); p=root/'etc/vintf/manifest.xml'; p.parent.mkdir(parents=True)
