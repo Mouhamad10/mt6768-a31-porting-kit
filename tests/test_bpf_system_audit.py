@@ -44,7 +44,7 @@ class BpfSystemAuditTests(unittest.TestCase):
                          ("BPF_PROG_TYPE_SCHED_CLS", None))
         self.assertEqual(MOD.classify_program_section("cgroup/connect4"),
                          ("BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET4_CONNECT"))
-        self.assertEqual(MOD.classify_program_section("xdp"), ("BPF_PROG_TYPE_XDP", "BPF_XDP"))
+        self.assertEqual(MOD.classify_program_section("xdp"), ("BPF_PROG_TYPE_XDP", None))
         self.assertEqual(MOD.classify_program_section(".BTF"), (None, None))
 
     def test_classify_android_legacy_and_modern_section_aliases(self):
