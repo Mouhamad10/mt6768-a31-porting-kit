@@ -59,4 +59,13 @@ class RepairTests(unittest.TestCase):
    self.assertEqual('y',r['kernel_defconfig']['values']['CONFIG_BPF'])
    self.assertEqual('not-set',r['kernel_defconfig']['values']['CONFIG_NET_ACT_BPF'])
    self.assertIn('CONFIG_NET_ACT_BPF is disabled in the selected A31 defconfig',r['reference_defconfig_gaps'])
+ def test_hal_audit_records_broken_library_symlink_without_crashing(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td); libdir=root/'system/lib64'; libdir.mkdir(parents=True)
+   link=libdir/'libvendor_hal.so'; link.symlink_to('missing-target.so')
+   r=round2_hal(root)
+   broken=[x for x in r['target_hal_elf'] if x['basename']=='libvendor_hal.so']
+   self.assertEqual(1,len(broken))
+   self.assertEqual('broken-symlink',broken[0]['readelf_status'])
+   self.assertEqual('missing-target.so',broken[0]['symlink_target'])
 if __name__=='__main__': unittest.main()
