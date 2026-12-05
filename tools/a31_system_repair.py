@@ -14,13 +14,14 @@ def scan_apex_payloads(root):
  root=pathlib.Path(root).resolve(); key=str(root)
  if key in _APEX_PAYLOAD_CACHE: return _APEX_PAYLOAD_CACHE[key]
  providers={}; configs=[]; linker_sections=[]; errors=[]; scanned=0; candidates=0
- def add_mounted_payload(apex_name,payload_bytes):
+ def add_mounted_payload(apex_name,payload_stream):
   nonlocal scanned
   with tempfile.TemporaryDirectory(prefix='a31-apex-payload-') as td:
    td=pathlib.Path(td); payload=td/'apex_payload.img'; mountpoint=td/'mnt'; mountpoint.mkdir()
-   payload.write_bytes(payload_bytes)
+   with payload.open('wb') as out:
+    shutil.copyfileobj(payload_stream,out)
    mounted=False; mount_errors=[]; mounted_fs=None
-   for fs,opts in (('ext4','loop,ro,noload'),('erofs','loop,ro')):
+   for fs,opts in (('ext4','loop,ro,noload,nosuid,nodev,noexec'),('erofs','loop,ro,nosuid,nodev,noexec')):
     q=subprocess.run(['mount','-t',fs,'-o',opts,str(payload),str(mountpoint)],capture_output=True,text=True,timeout=60)
     if q.returncode==0:
      mounted=True; mounted_fs=fs; break
@@ -30,7 +31,7 @@ def scan_apex_payloads(root):
     return
    scanned+=1
    try:
-    seen_mount=set()
+    seen_mount=set(); has_linker_config=False
     for current,dirs,files in os.walk(mountpoint,followlinks=True):
      real=os.path.realpath(current)
      if real in seen_mount:
@@ -56,9 +57,14 @@ def scan_apex_payloads(root):
      except Exception as exc:
       if len(errors)<100: errors.append({'apex':apex_name,'status':'linker-parser-failed','error':str(exc)})
    finally:
-    um=subprocess.run(['umount',str(mountpoint)],capture_output=True,text=True,timeout=30)
-    if um.returncode!=0 and len(errors)<100:
-     errors.append({'apex':apex_name,'status':'payload-unmount-failed','stderr':um.stderr[-300:]})
+    try:
+     um=subprocess.run(['umount',str(mountpoint)],capture_output=True,text=True,timeout=30)
+     if um.returncode!=0:
+      lazy=subprocess.run(['umount','-l',str(mountpoint)],capture_output=True,text=True,timeout=30)
+      if lazy.returncode!=0 and len(errors)<100:
+       errors.append({'apex':apex_name,'status':'payload-unmount-failed','stderr':(um.stderr+' '+lazy.stderr)[-500:]})
+    except (OSError,subprocess.SubprocessError) as exc:
+     if len(errors)<100: errors.append({'apex':apex_name,'status':'payload-unmount-failed','error':str(exc)})
  seen_root=set()
  for current,dirs,files in os.walk(root,followlinks=True):
   real=os.path.realpath(current)
@@ -75,16 +81,16 @@ def scan_apex_payloads(root):
      if 'apex_payload.img' in names:
       candidates+=1
       with outer.open('apex_payload.img') as src:
-       with tempfile.SpooledTemporaryFile(max_size=32*1024*1024) as payload:
-        shutil.copyfileobj(src,payload); payload.seek(0); add_mounted_payload(name,payload.read())
+       add_mounted_payload(name,src)
      elif 'original_apex' in names:
-      inner_data=outer.read('original_apex')
-      with zipfile.ZipFile(io.BytesIO(inner_data)) as inner:
-       if 'apex_payload.img' in inner.namelist():
-        candidates+=1
-        with inner.open('apex_payload.img') as src:
-         with tempfile.SpooledTemporaryFile(max_size=32*1024*1024) as payload:
-          shutil.copyfileobj(src,payload); payload.seek(0); add_mounted_payload(name,payload.read())
+      with outer.open('original_apex') as original:
+       with tempfile.SpooledTemporaryFile(max_size=32*1024*1024) as inner_data:
+        shutil.copyfileobj(original,inner_data); inner_data.seek(0)
+        with zipfile.ZipFile(inner_data) as inner:
+         if 'apex_payload.img' in inner.namelist():
+          candidates+=1
+          with inner.open('apex_payload.img') as src:
+           add_mounted_payload(name,src)
    except (OSError,zipfile.BadZipFile,RuntimeError,subprocess.SubprocessError) as exc:
     if len(errors)<100: errors.append({'apex':name,'status':'payload-read-failed','error':str(exc)})
  result={'candidate_payloads':candidates,'mounted_payloads':scanned,
@@ -310,7 +316,7 @@ def round2_hal(root,vendor_root=None):
    'system_namespace_sections':[x.get('section') for x in sys_link.get('sections',[]) if str(x.get('section','')).startswith('namespace.')],
    'vendor_namespace_sections':[x.get('section') for x in ven_link.get('sections',[]) if str(x.get('section','')).startswith('namespace.')],
    'limitations':['Static section comparison only; namespace selection, properties and runtime linker visibility are not resolved.']}
- result['limitations']=['ELF dependency presence is basename/ABI-level only and does not prove namespace visibility, symbol-version compatibility or loadability; APEX payload images were not expanded, so not-found dependencies are only absent from extracted trees.','Library basename/SONAME set differences are inventory-only, not compatibility failures; system and vendor legitimately expose different APIs. VINTF is a static declaration comparison, not a full compatibility-matrix solver.','No HAL binary, init service, SELinux rule or linker directive was changed. A runtime fix requires exact boot logs and interface-specific evidence.']
+ result['limitations']=['ELF dependency presence is basename/ABI-level only and does not prove namespace visibility, symbol-version compatibility or loadability; APEX payloads are mounted read-only when supported, and mount failures are listed rather than treated as scanned.','Library basename/SONAME set differences are inventory-only, not compatibility failures; system and vendor legitimately expose different APIs. VINTF is a static declaration comparison, not a full compatibility-matrix solver.','No HAL binary, init service, SELinux rule or linker directive was changed. A runtime fix requires exact boot logs and interface-specific evidence.']
  return result
 
 def assess_bpf_config(bpf_objects,config_values):
