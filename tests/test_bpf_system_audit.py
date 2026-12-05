@@ -65,6 +65,27 @@ class BpfSystemAuditTests(unittest.TestCase):
             with self.subTest(section=section):
                 self.assertEqual(MOD.classify_program_section(section), expected)
 
+    def test_parse_btf_maps_binary_without_bpftool(self):
+        strings=b"\\0map_one\\0bpf_map_def\\0type\\0"
+        name_map=strings.index(b"map_one")
+        name_struct=strings.index(b"bpf_map_def")
+        name_member=strings.index(b"type")
+        def rec(name,kind,vlen,size_type,extra=b""):
+            return struct.pack("<III",name,(kind<<24)|vlen,size_type)+extra
+        types=b""
+        types+=rec(0,1,0,4,struct.pack("<I",32))
+        types+=rec(0,3,0,0,struct.pack("<III",1,1,1))
+        types+=rec(0,2,0,2)
+        types+=rec(name_struct,4,1,8,struct.pack("<III",name_member,3,0))
+        types+=rec(name_map,14,0,4,struct.pack("<I",1))
+        header=struct.pack("<HBBIIIII",0xEB9F,1,0,24,0,len(types),len(types),len(strings))
+        raw=header+types+strings
+        parsed=MOD.parse_btf_maps_binary(raw,{"BPF_MAP_TYPE_HASH":1})
+        self.assertEqual(parsed,[{"name":"map_one","map_type_id":1,"map_type":"BPF_MAP_TYPE_HASH"}])
+
+    def test_parse_btf_maps_binary_rejects_truncated_input(self):
+        self.assertEqual(MOD.parse_btf_maps_binary(b"short",{"BPF_MAP_TYPE_HASH":1}),[])
+
     def test_unknown_program_section_is_not_misclassified(self):
         self.assertEqual(MOD.classify_program_section("vendor_custom/unknown"), (None, None))
 
