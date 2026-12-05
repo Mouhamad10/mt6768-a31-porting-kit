@@ -45,3 +45,7 @@ The workflow uploads `a31-system-audit-reports` separately from the multi-gigaby
 The linked A31 kernel source branch `A315FXXS5DXB1` is at commit `66a5095b691ea5df4c416eedc6fa11890e6ce622`. Its `build_kernel.sh` explicitly selects `a31_defconfig`, and the source Makefile identifies kernel `4.14.186`. The selected defconfig enables `CONFIG_BPF`, `CONFIG_BPF_SYSCALL`, `CONFIG_BPF_JIT`, `CONFIG_BPF_JIT_ALWAYS_ON`, `CONFIG_CGROUP_BPF`, `CONFIG_NET_CLS_BPF`, `CONFIG_BPF_EVENTS`, and `CONFIG_HAVE_EBPF_JIT`; it disables `CONFIG_NET_ACT_BPF`. `CONFIG_DEBUG_INFO_BTF` is not present in the defconfig.
 
 This is a verified build-input baseline, not the generated `out/.config` and not proof of the config in the kernel currently booted on the phone. The workflow reports it as a reference only. Do not claim full BPF support until the final `.config`, kernel version/build fingerprint, BPF object requirements, helper/map/verifier features and runtime bpfloader logs are matched.
+
+## Dangling ELF symlink handling
+
+The Lumi-vendor comparison encountered a dangling `*.so` symlink in the GSI system tree (`DrmBigdata/lib/arm64/libsec_wvkprov_serverHal.so`). The previous scanner attempted to hash the symlink target and terminated the entire compatibility run. The scanner now records `broken-symlink` plus the literal link target, skips ELF parsing for that entry, and continues collecting the remaining system/vendor evidence. This preserves the original image link and does not delete or repair it. A regression test covers the case.
