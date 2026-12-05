@@ -16,3 +16,5 @@ Vendor scope:
 - Mark vendor readiness blocked if exact SM-A315F vendor image is unavailable.
 
 Do not merge to main.
+
+Execution continuation: CAPEX handling now distinguishes real Android compressed APEX containers (must contain original_apex) from ordinary APEX ZIPs carrying a _compressed.apex filename; ordinary APEX payloads are preserved byte-for-byte. Run the APEX regression suite, then resume the complete One UI 9.5 system pipeline. Apply the vendor bridge's exact-reference media_profiles copy only to a writable isolated copy of the SM-A315G Lumi donor; preserve the original donor, fsck the patched copy, and publish it only if a real mutation occurred. Do not relabel the A315G image as A315F.
