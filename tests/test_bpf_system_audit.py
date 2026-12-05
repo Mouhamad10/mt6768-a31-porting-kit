@@ -110,7 +110,7 @@ class BpfSystemAuditTests(unittest.TestCase):
         self.assertEqual(status, "modern_android_maps_unparsed")
         self.assertEqual(defs, [])
         legacy = struct.pack("<IIIIIIII", 1, 4, 8, 256, 0, 0, 0, 0)
-        legacy += struct.pack("<IIII", 42, 0x10000, 0x50400, 0x60000)
+        legacy += struct.pack("<IIII", 42, 0x10000, 0x05040000, 0x06000000)
         legacy += b"fs_bpf_tethering\0".ljust(32, b"\0")
         legacy += b"tethering/\0".ljust(32, b"\0")
         legacy += bytes([1, 0, 0, 0]) + struct.pack("<I", 0)
@@ -134,11 +134,11 @@ class BpfSystemAuditTests(unittest.TestCase):
 
     def test_parse_current_netbpfload_map_definitions(self):
         raw=struct.pack("<IIIIIIII",1,4,8,256,0,0,0,0)
-        raw+=struct.pack("<IIII",42,0x10000,0x50400,0x60000)
+        raw+=struct.pack("<IIII",42,0x10000,0x05040000,0x06000000)
         raw+=b"fs_bpf_tethering\0".ljust(32,b"\0")
         raw+=b"tethering/\0".ljust(32,b"\0")
         raw+=bytes([1,0,0,0])+struct.pack("<I",0)
-        status,defs=MOD.parse_bpf_map_defs(raw,["map_one"],{"BPF_MAP_TYPE_HASH":1},target_kver=0x504BA)
+        status,defs=MOD.parse_bpf_map_defs(raw,["map_one"],{"BPF_MAP_TYPE_HASH":1},target_kver=0x050400BA)
         self.assertEqual(status,"parsed")
         self.assertEqual(defs[0]["map_type"],"BPF_MAP_TYPE_HASH")
         self.assertTrue(defs[0]["active_for_target_kernel_loader"])
@@ -147,20 +147,20 @@ class BpfSystemAuditTests(unittest.TestCase):
 
     def test_parse_netbpfload_map_definitions_respects_kernel_range(self):
         raw=struct.pack("<IIIIIIII",999,4,8,256,0,0,0,0)
-        raw+=struct.pack("<IIII",42,0x10000,0x50600,0x60000)
+        raw+=struct.pack("<IIII",42,0x10000,0x05060000,0x06000000)
         raw+=b"".ljust(32,b"\0")+b"".ljust(32,b"\0")
         raw+=bytes([0,0,0,0])+struct.pack("<I",0)
-        status,defs=MOD.parse_bpf_map_defs(raw,["future_map"],{"BPF_MAP_TYPE_HASH":1},target_kver=0x504BA)
+        status,defs=MOD.parse_bpf_map_defs(raw,["future_map"],{"BPF_MAP_TYPE_HASH":1},target_kver=0x050400BA)
         self.assertEqual(status,"parsed")
         self.assertFalse(defs[0]["active_for_target_kernel_loader"])
         self.assertEqual(defs[0]["map_type"],"UNKNOWN")
         self.assertIn("kernel_below_min",defs[0]["skip_reasons"])
 
     def test_parse_current_netbpfload_program_definitions(self):
-        raw=struct.pack("<IIII",0,0,0x50400,0x60000)+bytes([1,0x00,0,0])
+        raw=struct.pack("<IIII",0,0,0x05040000,0x06000000)+bytes([1,0x00,0,0])
         raw+=struct.pack("<II",42,0x10000)+b"fs_bpf_tethering\0".ljust(32,b"\0")
         raw+=b"tethering/\0".ljust(32,b"\0")
-        status,defs=MOD.parse_bpf_prog_defs(raw,["foo_def"],[{"section":"connect4/foo","program_type":"BPF_PROG_TYPE_CGROUP_SOCK_ADDR","attach_type":"BPF_CGROUP_INET4_CONNECT"}],target_kver=0x504BA)
+        status,defs=MOD.parse_bpf_prog_defs(raw,["foo_def"],[{"section":"connect4/foo","program_type":"BPF_PROG_TYPE_CGROUP_SOCK_ADDR","attach_type":"BPF_CGROUP_INET4_CONNECT"}],target_kver=0x050400BA)
         self.assertEqual(status,"parsed")
         self.assertTrue(defs[0]["active_for_target_kernel_loader"])
         self.assertTrue(defs[0]["optional"])
@@ -169,7 +169,7 @@ class BpfSystemAuditTests(unittest.TestCase):
         self.assertEqual(defs[0]["min_kver_text"],"5.4.0")
 
     def test_parse_netbpfload_program_definitions_respects_arch_ignore_flag(self):
-        raw=struct.pack("<IIII",0,0,0x50400,0x60000)+bytes([0,0x10,0,0])
+        raw=struct.pack("<IIII",0,0,0x05040000,0x06000000)+bytes([0,0x10,0,0])
         raw+=struct.pack("<II",42,0x10000)+b"".ljust(32,b"\0")+b"".ljust(32,b"\0")
         status,defs=MOD.parse_bpf_prog_defs(raw,["foo_def"],[{"section":"connect4/foo","program_type":"BPF_PROG_TYPE_CGROUP_SOCK_ADDR","attach_type":"BPF_CGROUP_INET4_CONNECT"}])
         self.assertEqual(status,"parsed")
