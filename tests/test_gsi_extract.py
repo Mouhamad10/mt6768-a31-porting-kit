@@ -1,4 +1,4 @@
-import gzip, pathlib, tempfile, zipfile, unittest, lzma, io
+import gzip, pathlib, tempfile, zipfile, unittest, lzma, io, hashlib
 from unittest.mock import patch
 from tools.gsi_extract import normalize, sparse_size
 class ExtractTests(unittest.TestCase):
@@ -11,7 +11,7 @@ class ExtractTests(unittest.TestCase):
     a.writestr('../../escape.txt','unsafe');a.writestr('nested/system.img',self.payload());a.writestr('boot.img',b'boot')
    r=normalize(z,out);self.assertEqual(r['selected_member'],'nested/system.img');self.assertEqual(r['filesystem_hint'],'ext4')
    self.assertFalse((root/'escape.txt').exists());self.assertEqual((out/'system.img').read_bytes(),self.payload())
-   self.assertFalse(r['filesystem_contents_extracted']);self.assertTrue((out/'extract-report.json').is_file())
+   self.assertFalse(r['filesystem_contents_extracted']);self.assertTrue((out/'extract-report.json').is_file())\n   self.assertEqual(hashlib.sha256(z.read_bytes()).hexdigest(),r['source_sha256'])\n   self.assertEqual(hashlib.sha256(self.payload()).hexdigest(),r['output_sha256'])
  def test_unknown_raw_preserved(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'input';s.write_bytes(b'opaque');r=normalize(s,root/'out')
@@ -19,8 +19,8 @@ class ExtractTests(unittest.TestCase):
  def test_gzip_normalized(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'payload.gz';s.write_bytes(gzip.compress(self.payload()));r=normalize(s,root/'out')
-   self.assertEqual(r['transformations'],['gzip']);self.assertEqual((root/'out/system.img').read_bytes(),self.payload())
- def test_xz_normalized(self):
+   self.assertEqual(r['transformations'],['gzip']);self.assertEqual((root/'out/system.img').read_bytes(),self.payload())\n   self.assertEqual(hashlib.sha256(s.read_bytes()).hexdigest(),r['source_sha256'])\n   self.assertEqual(hashlib.sha256(self.payload()).hexdigest(),r['output_sha256'])
+ def test_source_checksum_is_over_original_archive_not_selected_member(self):\n  with tempfile.TemporaryDirectory() as d:\n   root=pathlib.Path(d);s=root/'gsi.zip';payload=self.payload()\n   with zipfile.ZipFile(s,'w') as z:z.writestr('system.img',payload);z.writestr('metadata.txt','release metadata')\n   r=normalize(s,root/'out')\n   self.assertEqual(hashlib.sha256(s.read_bytes()).hexdigest(),r['source_sha256'])\n   self.assertNotEqual(r['source_sha256'],hashlib.sha256(payload).hexdigest())\n\n def test_xz_normalized(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'payload.xz';s.write_bytes(lzma.compress(self.payload()));r=normalize(s,root/'out')
    self.assertEqual(r['transformations'],['xz']);self.assertEqual((root/'out/system.img').read_bytes(),self.payload())
