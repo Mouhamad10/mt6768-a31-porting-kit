@@ -253,25 +253,22 @@ jobs:
             fi
             if grep -q "SRC=mount$" src.txt; then sudo umount sysroot || true; fi
           elif grep -q "SRC=passthrough$" src.txt; then
-            mkdir -p dist
-            cp system.raw "dist/$OUT.img"
-            echo "$OUT" > outname.txt
+            cp system.raw "$OUT.img"
             echo "Passthrough image retained byte-for-byte; filesystem-specific edits/repacking were skipped."
-            echo "## A31 GSI accepted (passthrough)" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Input filesystem: **$(cat fs.txt)**" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Image preserved without filesystem edits; no compatibility or boot claim." >> "$GITHUB_STEP_SUMMARY"
-            test "$(sha256sum system.raw | cut -d' ' -f1)" = "$(sha256sum "dist/$OUT.img" | cut -d' ' -f1)"
           else
             echo "::error::No extracted source tree or passthrough payload"; exit 1
           fi
-          if [ -f "$OUT.img" ]; then :; fi
           rm -f system.raw
           sudo chown "$USER" "$OUT.img" 2>/dev/null || true
           test -s "$OUT.img" || { echo "::error::output image is empty"; exit 1; }
           OUTTYPE="$(file -b "$OUT.img")"
           echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $OUTTYPE"
-          # Content-level verification: mount the rebuilt image read-only and confirm the requested density survived.
-          sudo mkdir -p verify-root
+          if grep -q "SRC=passthrough$" src.txt; then
+            test "$(sha256sum "$OUT.img" | cut -d' ' -f1)" = "$(python3 -c 'import json;print(json.load(open("normalized/extract-report.json"))["output_sha256"])')"
+            echo "Passthrough SHA256 verified; no mount, edit, or format conversion attempted."
+          else
+            # Content-level verification: mount the rebuilt image read-only and confirm density + full manifest.
+            sudo mkdir -p verify-root
           if [ "$FMT" = "erofs" ]; then
             echo "$OUTTYPE" | grep -qi erofs || { echo "::error::expected EROFS output"; exit 1; }
             sudo mount -t erofs -o loop,ro "$OUT.img" verify-root || { echo "::error::output EROFS mount verification failed"; exit 1; }
@@ -302,8 +299,9 @@ jobs:
           if missing or extra or changed:
               print("Mismatch samples:",missing[:10],extra[:10],changed[:10]); sys.exit(1)
           PY
-          sudo umount verify-root
-          echo "Verified read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS)."
+            sudo umount verify-root
+            echo "Verified read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS)."
+          fi
           mkdir -p dist
           mv "$OUT.img" dist/
           echo "$OUT" > outname.txt
