@@ -725,7 +725,8 @@ def main() -> int:
 
     # System platform BPF and networking APEX BPF are separate boot paths.
     # Keep their compatibility conclusions separate.
-    apex_bpf_objects=[o for o in bpf_objects if o.get("origin") != "system"]
+    apex_bpf_objects=[o for o in bpf_objects if o.get("origin") != "system" and "etc/bpf/" in o.get("path","") and o.get("path","").endswith(".o")]
+    apex_other_bpf_objects=[o for o in bpf_objects if o.get("origin") != "system" and o not in apex_bpf_objects]
     apex_helpers=sorted({h["id"] for o in apex_bpf_objects for h in o.get("helper_calls",[])})
     apex_programs=sorted({p["program_type"] for o in apex_bpf_objects for p in o.get("program_sections",[])})
     apex_attach=sorted({p["attach_type"] for o in apex_bpf_objects for p in o.get("program_sections",[]) if p.get("attach_type")})
@@ -787,6 +788,7 @@ def main() -> int:
         "status":apex_status,
         "apex_origins":sorted({o.get("origin") for o in apex_bpf_objects}),
         "bpf_object_count":len(apex_bpf_objects),
+        "other_apex_bpf_object_count":len(apex_other_bpf_objects),
         "required_helper_ids":apex_helpers,
         "missing_helper_ids_from_a31_uapi":apex_missing_helpers if a.kernel_source else None,
         "required_helper_prototypes":apex_helper_proto_records if a.kernel_source else None,
