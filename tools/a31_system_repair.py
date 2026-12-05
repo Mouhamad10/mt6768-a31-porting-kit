@@ -54,27 +54,48 @@ def ensure_inet_mapping(path,backup_dir=None):
   if os.path.exists(tmp): os.unlink(tmp)
  return {"path":str(path),"status":"patched","action":action,"before_sha256":before,"after_sha256":after,"backup":str(backup) if backup else None}
 def round1_linker(root):
+ root=pathlib.Path(root)
  try:
   from linker_namespace_audit import scan
   result=scan(root)
- except Exception:
-  configs=[str(p.relative_to(root)) for p in sorted(root.rglob('*')) if p.is_file() and (p.name.startswith('ld.config') or p.name=='linker.config.json')]
-  result={"schema":"a31-linker-namespace-audit-v1","config_files":configs,"sections":[],"namespaces":[],"limitations":["Parser unavailable; inventory only."]}
- result['assessment']='review-only; no namespace search paths or links were rewritten'
+ except Exception as exc:
+  result={"schema":"a31-linker-namespace-audit-v1","config_files":[],"sections":[],"namespaces":[],"limitations":[f"Parser unavailable: {exc}"]}
+ # The system/vendor roots can contain symlinked etc/ directories. Discover configs
+ # through a symlink-aware walk even when the parser's pathlib traversal misses them.
+ discovered=[]; seen=set()
+ for current,dirs,files in os.walk(root,followlinks=True):
+  real=os.path.realpath(current)
+  if real in seen:
+   dirs[:]=[]
+   continue
+  seen.add(real)
+  for name in files:
+   if name.startswith("ld.config") or name=="linker.config.json":
+    p=pathlib.Path(current)/name
+    if p.is_file(): discovered.append(str(p.relative_to(root)))
+ result["config_files"]=sorted(set(result.get("config_files",[]))|set(discovered))
+ result["assessment"]="review-only; no namespace search paths or links were rewritten"
  return result
+
 def round2_hal(root,vendor_root=None):
+ def walk_files(base):
+  seen=set()
+  for current,dirs,files in os.walk(base,followlinks=True):
+   real=os.path.realpath(current)
+   if real in seen:
+    dirs[:]=[]
+    continue
+   seen.add(real)
+   for name in files:
+    yield pathlib.Path(current)/name
  def read_vintf(base):
   entries=[]; errors=[]
-  for p in sorted(base.rglob('*.xml')):
-   rel=p.relative_to(base).as_posix()
-   if 'vintf' not in rel.lower() and not p.name.lower().startswith(('manifest','compatibility_matrix')): continue
-   kind='manifest' if 'manifest' in p.name.lower() else 'matrix' if 'compatibility_matrix' in p.name.lower() else 'unknown'
+  for p in sorted((p for p in walk_files(base) if p.suffix.lower()=='.xml'),key=lambda x:str(x)):
    try:
     doc=ET.parse(p).getroot()
     for h in doc.iter():
-     if h.tag.split('}')[-1]!='hal': continue
-     name=h.attrib.get('name') or next(((x.text or '').strip() for x in h if x.tag.split('}')[-1]=='name' and (x.text or '').strip()),None)
-     if not name: continue
+     if h.tag.split('}')[-1]!='hal' or not h.attrib.get('name'): continue
+     rel=p.relative_to(base).as_posix()
      versions=[(x.text or '').strip() for x in h if x.tag.split('}')[-1]=='version' and (x.text or '').strip()]
      fqnames=[(x.text or '').strip() for x in h if x.tag.split('}')[-1]=='fqname' and (x.text or '').strip()]
      tr=h.attrib.get('transport') or next(((x.text or '').strip() for x in h if x.tag.split('}')[-1]=='transport'),None)
@@ -82,35 +103,38 @@ def round2_hal(root,vendor_root=None):
      for it in h:
       if it.tag.split('}')[-1]=='interface':
        interfaces.append({'name':it.attrib.get('name'),'instances':[(q.text or '').strip() for q in it if q.tag.split('}')[-1]=='instance']})
-     entries.append({'kind':kind,'file':rel,'package':name,'format':h.attrib.get('format'),'transport':tr,'versions':versions,'fqnames':fqnames,'interfaces':interfaces,'optional':h.attrib.get('optional')})
-   except (ET.ParseError,OSError) as exc: errors.append({'file':rel,'error':str(exc)})
+     entries.append({'file':rel,'package':h.attrib['name'],'format':h.attrib.get('format'),'transport':tr,'versions':versions,'fqnames':fqnames,'interfaces':interfaces})
+   except (ET.ParseError,OSError) as exc:
+    if p.name.lower().startswith(('manifest','compatibility_matrix')) or 'vintf' in str(p).lower():
+     errors.append({'file':str(p),'error':str(exc)})
   return entries,errors
+ def abi_of(p):
+  parts=p.parts
+  if 'lib64' in parts: return '64-bit'
+  if 'lib' in parts: return '32-bit'
+  return 'unknown'
  def relevant_so(base):
   rx=re.compile(r'(?i)(hal|vendor|audio|camera|radio|bluetooth|composer|sensor|power|light|gatekeeper|keymaster|gralloc|allocator|mapper|thermal|health|biometrics|fingerprint|gnss|vibrator|usb|wifi|wlan|drm|media|codec|graphics|egl|vulkan|hardware|@\d)')
   found=[]
-  for p in sorted(base.rglob('*.so')):
+  for p in sorted((p for p in walk_files(base) if p.name.endswith('.so')),key=lambda x:str(x)):
    if not rx.search(p.name): continue
-   item={'path':str(p.relative_to(base)),'basename':p.name,'sha256':None,'size':None,'elf_class':None,'machine':None,'soname':None,'needed':[],'readelf_status':'not-run'}
+   item={'path':str(p.relative_to(base)),'basename':p.name,'abi':abi_of(p.relative_to(base)),'sha256':None,'size':None,'elf_class':None,'machine':None,'soname':None,'needed':[],'readelf_status':'not-run'}
    if p.is_symlink():
-    try: item['symlink_target']=os.readlink(p)
-    except OSError: item['symlink_target']=None
+    item['symlink_target']=os.readlink(p)
+    if not p.exists():
+     item['readelf_status']='broken-symlink'; found.append(item); continue
    try:
-    st=p.stat()
-    if not stat.S_ISREG(st.st_mode):
-     item['readelf_status']='not-a-regular-file'
-     found.append(item); continue
-    item['size']=st.st_size
-    item['sha256']=sha256(p)
-    q=subprocess.run(['readelf','-h','-d',str(p)],capture_output=True,text=True,timeout=20)
-    if q.returncode==0:
-     m=re.search(r'^\s*Class:\s*(.+)$',q.stdout,re.M); item['elf_class']=m.group(1).strip() if m else None
-     m=re.search(r'^\s*Machine:\s*(.+)$',q.stdout,re.M); item['machine']=m.group(1).strip() if m else None
-     m=re.search(r'\(SONAME\).*\[(.*?)\]',q.stdout); item['soname']=m.group(1) if m else None
-     item['needed']=re.findall(r'\(NEEDED\).*\[(.*?)\]',q.stdout); item['readelf_status']='ok'
+    if not p.is_file():
+     item['readelf_status']='not-a-regular-file'; found.append(item); continue
+    item['sha256']=sha256(p); item['size']=p.stat().st_size
+    r=subprocess.run(['readelf','-h','-d',str(p)],capture_output=True,text=True,timeout=20)
+    if r.returncode==0:
+     m=re.search(r'^\s*Class:\s*(.+)$',r.stdout,re.M); item['elf_class']=m.group(1).strip() if m else None
+     m=re.search(r'^\s*Machine:\s*(.+)$',r.stdout,re.M); item['machine']=m.group(1).strip() if m else None
+     m=re.search(r'\(SONAME\).*\[(.*?)\]',r.stdout); item['soname']=m.group(1) if m else None
+     item['needed']=re.findall(r'\(NEEDED\).*\[(.*?)\]',r.stdout); item['readelf_status']='ok'
     else:
-     item['readelf_status']='not-elf-or-readelf-error'; item['readelf_error']=q.stderr[-500:]
-   except FileNotFoundError as exc:
-    item['readelf_status']='broken-symlink' if p.is_symlink() else 'file-not-found'; item['readelf_error']=str(exc)
+     item['readelf_status']='not-elf-or-readelf-error'; item['readelf_error']=r.stderr[-500:]
    except (OSError,subprocess.SubprocessError) as exc:
     item['readelf_status']='file-read-error'; item['readelf_error']=str(exc)
    found.append(item)
@@ -118,7 +142,8 @@ def round2_hal(root,vendor_root=None):
  root=pathlib.Path(root)
  target_vintf,target_vintf_errors=read_vintf(root)
  target_rc=[]
- for p in root.rglob('*.rc'):
+ for p in walk_files(root):
+  if p.suffix.lower()!='.rc': continue
   try:
    for n,line in enumerate(p.read_text(errors='replace').splitlines(),1):
     m=re.match(r'\s*service\s+(\S+)\s+(.*)',line)
@@ -126,40 +151,52 @@ def round2_hal(root,vendor_root=None):
      target_rc.append({'file':str(p.relative_to(root)),'line':n,'service':m.group(1),'command':m.group(2)})
   except OSError: pass
  target_so=relevant_so(root)
- result={'schema':'a31-hal-compat-evidence-v2','target_vintf':target_vintf,'target_vintf_errors':target_vintf_errors,'target_hal_elf':target_so,'target_init_services':target_rc,'vendor_comparison':None,'linker_comparison':None,'actions_taken':[],'assessment':'read-only system/vendor evidence; no HAL binary was copied or replaced'}
+ result={'schema':'a31-hal-compat-evidence-v3','target_vintf':target_vintf,'target_vintf_errors':target_vintf_errors,'target_hal_elf':target_so,'target_init_services':target_rc,'vendor_comparison':None,'linker_comparison':None,'actions_taken':[],'assessment':'read-only system/vendor evidence; no HAL binary was copied or replaced'}
  if vendor_root:
   vendor_root=pathlib.Path(vendor_root).resolve()
   if not vendor_root.is_dir(): raise ValueError('--vendor-tree must be an extracted directory')
   vendor_vintf,vendor_vintf_errors=read_vintf(vendor_root)
   vendor_so=relevant_so(vendor_root)
-  target_manifest=[x for x in target_vintf if x['kind']=='manifest']
-  vendor_manifest=[x for x in vendor_vintf if x['kind']=='manifest']
-  def vintf_key(x): return (x['package'],tuple(x['versions']),x.get('transport'),tuple(x['fqnames']),x.get('format'))
-  target_keys={vintf_key(x) for x in target_manifest}; vendor_keys={vintf_key(x) for x in vendor_manifest}
-  target_names={x['basename'] for x in target_so}; vendor_names={x['basename'] for x in vendor_so}
-  target_sonames={x['soname'] for x in target_so if x['soname']}; vendor_sonames={x['soname'] for x in vendor_so if x['soname']}
-  providers={p.name for p in root.rglob('*.so')}|{p.name for p in vendor_root.rglob('*.so')}
+  target_keys={(x['package'],tuple(x['versions']),x.get('transport'),tuple(x['fqnames'])) for x in target_vintf}
+  vendor_keys={(x['package'],tuple(x['versions']),x.get('transport'),tuple(x['fqnames'])) for x in vendor_vintf}
+  def by_abi(items,key):
+   out={}
+   for item in items:
+    if item.get('readelf_status')=='ok' and item.get(key): out.setdefault(item['abi'],set()).add(item[key])
+   return out
+  target_names=by_abi(target_so,'basename'); vendor_names=by_abi(vendor_so,'basename')
+  target_sonames=by_abi(target_so,'soname'); vendor_sonames=by_abi(vendor_so,'soname')
+  def diff_by_abi(left,right):
+   return {abi:sorted(left.get(abi,set())-right.get(abi,set())) for abi in sorted(set(left)|set(right))}
+  # Dependency presence must use every shared object, not only the HAL-filtered subset.
+  providers={}
+  for base in (root,vendor_root):
+   for p in walk_files(base):
+    if p.name.endswith('.so') and p.exists():
+     providers.setdefault(abi_of(p.relative_to(base)),set()).add(p.name)
   unresolved=[]
   for scope,libs in (('system',target_so),('vendor',vendor_so)):
    for lib in libs:
+    if lib['readelf_status']!='ok': continue
     for needed in lib['needed']:
-     if needed not in providers: unresolved.append({'object':lib['path'],'needed':needed,'scope':scope,'status':'basename-not-found-in-either-tree'})
+     if needed not in providers.get(lib['abi'],set()):
+      unresolved.append({'object':lib['path'],'needed':needed,'scope':scope,'abi':lib['abi'],'status':'basename-not-found-in-either-tree-for-same-abi'})
   result['vendor_comparison']={'vendor_vintf':vendor_vintf,'vendor_vintf_errors':vendor_vintf_errors,'vendor_hal_elf':vendor_so,
-   'system_manifest_hal_count':len(target_manifest),'vendor_manifest_hal_count':len(vendor_manifest),
-   'system_only_manifest_hal':[{'package':x[0],'versions':list(x[1]),'transport':x[2],'fqnames':list(x[3]),'format':x[4]} for x in sorted(target_keys-vendor_keys,key=repr)],
-   'vendor_only_manifest_hal':[{'package':x[0],'versions':list(x[1]),'transport':x[2],'fqnames':list(x[3]),'format':x[4]} for x in sorted(vendor_keys-target_keys,key=repr)],
-   'system_hal_library_basenames_missing_from_vendor':sorted(target_names-vendor_names),
-   'vendor_hal_library_basenames_missing_from_system':sorted(vendor_names-target_names),
-   'system_sonames_missing_from_vendor':sorted(target_sonames-vendor_sonames),
-   'vendor_sonames_missing_from_system':sorted(vendor_sonames-target_sonames),
+   'system_only_vintf':[{'package':x[0],'versions':list(x[1]),'transport':x[2],'fqnames':list(x[3])} for x in sorted(target_keys-vendor_keys,key=repr)],
+   'vendor_only_vintf':[{'package':x[0],'versions':list(x[1]),'transport':x[2],'fqnames':list(x[3])} for x in sorted(vendor_keys-target_keys,key=repr)],
+   'system_hal_library_basenames_missing_from_vendor_by_abi':diff_by_abi(target_names,vendor_names),
+   'vendor_hal_library_basenames_missing_from_system_by_abi':diff_by_abi(vendor_names,target_names),
+   'system_sonames_missing_from_vendor_by_abi':diff_by_abi(target_sonames,vendor_sonames),
+   'vendor_sonames_missing_from_system_by_abi':diff_by_abi(vendor_sonames,target_sonames),
    'needed_basename_unresolved':unresolved[:1000],'needed_basename_unresolved_count':len(unresolved)}
   sys_link=round1_linker(root); ven_link=round1_linker(vendor_root)
   result['linker_comparison']={'system_config_files':sys_link.get('config_files',[]),'vendor_config_files':ven_link.get('config_files',[]),
    'system_namespace_sections':[x.get('section') for x in sys_link.get('sections',[]) if str(x.get('section','')).startswith('namespace.')],
    'vendor_namespace_sections':[x.get('section') for x in ven_link.get('sections',[]) if str(x.get('section','')).startswith('namespace.')],
    'limitations':['Static section comparison only; namespace selection, properties and runtime linker visibility are not resolved.']}
- result['limitations']=['Manifest HAL declarations are compared separately from compatibility-matrix requirements.','ELF DT_NEEDED matching is basename-only and does not prove namespace visibility, symbol-version compatibility or loadability.','VINTF is a static declaration comparison, not a full compatibility-matrix solver.','No HAL binary, init service, SELinux rule or linker directive was changed. A runtime fix requires exact boot logs and interface-specific evidence.']
+ result['limitations']=['ELF dependency presence is basename/ABI-level only and does not prove namespace visibility, symbol-version compatibility or loadability.','VINTF is a static declaration comparison, not a full compatibility-matrix solver.','No HAL binary, init service, SELinux rule or linker directive was changed. A runtime fix requires exact boot logs and interface-specific evidence.']
  return result
+
 def round3_apex_bpf(root,kernel_config=None,kernel_defconfig=None):
  apex=[]
  for p in sorted(root.rglob('*')):
