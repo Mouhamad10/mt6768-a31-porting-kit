@@ -17,9 +17,11 @@ on:
   push:
     branches: [a31-erofs-forensic-audit]
     paths:
+      - '.github/workflows/gsi-port.yml'
       - 'run-requests/oneui95-boot-patch-run.txt'
   pull_request:
     paths:
+      - '.github/workflows/gsi-port.yml'
       - 'run-requests/oneui95-boot-patch-run.txt'
   workflow_dispatch:
     inputs:
