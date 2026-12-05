@@ -133,3 +133,11 @@ The same report's observed BPF program-type audit flags two concrete reference-c
 ## APEX payload-aware linker and dependency inventory
 
 The repair tool now expands APEX/CAPEX payload images into temporary read-only loop mounts (ext4, then EROFS fallback), inventories `.so` providers by ABI, and discovers linker configuration inside the Android Runtime APEX. Mounts are always unmounted and payload files are never changed. This reduces false unresolved `DT_NEEDED` results caused by libraries living inside APEX; mount failures remain explicit in the JSON report. Signature verification and runtime linker namespace resolution remain separate checks.
+
+## Confirmed FCM/BPF report — GSI run #145
+
+Run 47511162633 (commit b400fda4ec5f6680c78dd2d5869b7d3c58646df1) completed the updated 20-stage audit and uploaded the compact reports. The report explicitly returned VINTF FCM status no-exact-framework-matrix, severity high: Lumi device manifest target-level 4; extracted framework matrix levels 7, 8, 202404, 202504 and 202604; matching framework matrix files: none. This follows the AOSP exact-equality rule and is a real static blocker for this GSI/vendor pair. The report has 484 system VINTF HAL declarations and 99 donor VINTF HAL declarations, zero VINTF XML parse errors, 895 target HAL-related ELF files and 703 donor HAL-related ELF files.
+
+The same run found 37 ELF64 Linux-BPF objects. Section-prefix counts include 15 tp_btf, 1 iterator, 1 FUSE and 1 kprobe family (plus tracepoint, raw_tp, schedcls, skfilter, sockops and socket hooks). Against the reference A31 defconfig, it flags one kprobe program while CONFIG_KPROBES is disabled, and 16 tp_btf/iterator-related section occurrences while CONFIG_DEBUG_INFO_BTF is absent. This remains a reference-config warning; no generated/booted .config was supplied.
+
+All 53 APEX containers were structurally complete; no CAPEX was found. The INTERNET-to-inet mapping was already correct and its before/after hashes match. The report lists 52 DT_NEEDED basenames not found in the extracted system/vendor trees, explicitly excluding unexpanded APEX payload images; these are not proven runtime-unresolved dependencies. The repair rounds changed no HAL, linker, APEX or BPF payloads. At report upload time, EROFS image repacking was still running.
