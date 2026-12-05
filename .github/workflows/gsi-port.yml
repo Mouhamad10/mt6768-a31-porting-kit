@@ -188,9 +188,9 @@ jobs:
           if grep -qE "SRC=(mount|tree)$" src.txt; then
             # Density is applied once by the compatibility engine; avoid duplicate edits.
             # overlay slot: drop any RRO APKs we ship into /product/overlay
-            if ls kit/gsi/a31-overlays/*.apk >/dev/null 2>&1; then
+            if ls ../kit/gsi/a31-overlays/*.apk >/dev/null 2>&1; then
               sudo mkdir -p sysroot/product/overlay
-              sudo cp kit/gsi/a31-overlays/*.apk sysroot/product/overlay/ && echo "added overlays"
+              sudo cp ../kit/gsi/a31-overlays/*.apk sysroot/product/overlay/ && echo "added overlays"
             fi
           fi
 
@@ -215,8 +215,8 @@ jobs:
             echo '{"stages":[{"stage":"all","status":"skipped","reason":"filesystem passthrough; tree editing is unsupported"}]}' > dist-compat-report.json
             echo '{"schema":"a31-apex-audit-v1","count":0,"items":[],"status":"not-run-filesystem-passthrough"}' > dist-apex-audit.json
           fi
-          cp dist-compat-report.json work/dist/compat-report.json
-          cp dist-apex-audit.json work/dist/apex-audit.json
+          cp dist-compat-report.json dist/compat-report.json
+          cp dist-apex-audit.json dist/apex-audit.json
 
       - name: Repack image-only output
         env:
