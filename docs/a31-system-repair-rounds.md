@@ -119,3 +119,6 @@ The linker scanner found zero linker config files in the extracted system/vendor
 
 
 The AIDL parser also reads interface names from child <name> elements (the VINTF schema form), not only from an optional name attribute. The regression fixture now uses the child-element form and asserts the interface name survives the comparison.
+
+
+The BPF audit now counts observed program section families and compares only features actually used by the discovered objects against the supplied exact .config or reference defconfig. It flags a disabled KPROBES option when a kprobe program is present, missing/disabled DEBUG_INFO_BTF when BTF/tp_btf/iterator evidence is present, and analogous FUSE, NET_CLS_BPF and BPF_EVENTS mismatches only when those section families occur. These remain configuration-level compatibility warnings; the exact generated .config and booted verifier behavior are still required for a final verdict.
