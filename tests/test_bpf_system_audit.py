@@ -138,10 +138,10 @@ class BpfSystemAuditTests(unittest.TestCase):
         raw+=b"fs_bpf_tethering\0".ljust(32,b"\0")
         raw+=b"tethering/\0".ljust(32,b"\0")
         raw+=bytes([1,0,0,0])+struct.pack("<I",0)
-        status,defs=MOD.parse_bpf_map_defs(raw,["map_one"],{"BPF_MAP_TYPE_HASH":1})
+        status,defs=MOD.parse_bpf_map_defs(raw,["map_one"],{"BPF_MAP_TYPE_HASH":1},target_kver=0x504BA)
         self.assertEqual(status,"parsed")
         self.assertEqual(defs[0]["map_type"],"BPF_MAP_TYPE_HASH")
-        self.assertTrue(defs[0]["active_for_5_4_186_loader_47"])
+        self.assertTrue(defs[0]["active_for_target_kernel_loader"])
         self.assertTrue(defs[0]["shared"])
         self.assertEqual(defs[0]["min_kver_text"],"5.4.0")
 
@@ -150,9 +150,9 @@ class BpfSystemAuditTests(unittest.TestCase):
         raw+=struct.pack("<IIII",42,0x10000,0x50600,0x60000)
         raw+=b"".ljust(32,b"\0")+b"".ljust(32,b"\0")
         raw+=bytes([0,0,0,0])+struct.pack("<I",0)
-        status,defs=MOD.parse_bpf_map_defs(raw,["future_map"],{"BPF_MAP_TYPE_HASH":1})
+        status,defs=MOD.parse_bpf_map_defs(raw,["future_map"],{"BPF_MAP_TYPE_HASH":1},target_kver=0x504BA)
         self.assertEqual(status,"parsed")
-        self.assertFalse(defs[0]["active_for_5_4_186_loader_47"])
+        self.assertFalse(defs[0]["active_for_target_kernel_loader"])
         self.assertEqual(defs[0]["map_type"],"UNKNOWN")
         self.assertIn("kernel_below_min",defs[0]["skip_reasons"])
 
@@ -160,9 +160,9 @@ class BpfSystemAuditTests(unittest.TestCase):
         raw=struct.pack("<IIII",0,0,0x50400,0x60000)+bytes([1,0x00,0,0])
         raw+=struct.pack("<II",42,0x10000)+b"fs_bpf_tethering\0".ljust(32,b"\0")
         raw+=b"tethering/\0".ljust(32,b"\0")
-        status,defs=MOD.parse_bpf_prog_defs(raw,["foo_def"],[{"section":"connect4/foo","program_type":"BPF_PROG_TYPE_CGROUP_SOCK_ADDR","attach_type":"BPF_CGROUP_INET4_CONNECT"}])
+        status,defs=MOD.parse_bpf_prog_defs(raw,["foo_def"],[{"section":"connect4/foo","program_type":"BPF_PROG_TYPE_CGROUP_SOCK_ADDR","attach_type":"BPF_CGROUP_INET4_CONNECT"}],target_kver=0x504BA)
         self.assertEqual(status,"parsed")
-        self.assertTrue(defs[0]["active_for_5_4_186_loader_47"])
+        self.assertTrue(defs[0]["active_for_target_kernel_loader"])
         self.assertTrue(defs[0]["optional"])
         self.assertFalse(defs[0]["ignore_on_aarch64"])
         self.assertEqual(defs[0]["section"],"connect4/foo")
@@ -174,7 +174,7 @@ class BpfSystemAuditTests(unittest.TestCase):
         status,defs=MOD.parse_bpf_prog_defs(raw,["foo_def"],[{"section":"connect4/foo","program_type":"BPF_PROG_TYPE_CGROUP_SOCK_ADDR","attach_type":"BPF_CGROUP_INET4_CONNECT"}])
         self.assertEqual(status,"parsed")
         self.assertTrue(defs[0]["ignore_on_aarch64"])
-        self.assertFalse(defs[0]["active_for_5_4_186_loader_47"])
+        self.assertFalse(defs[0]["active_for_target_kernel_loader"])
         self.assertIn("ignored_on_aarch64",defs[0]["skip_reasons"])
 
     def test_parse_netbpfload_program_definitions_rejects_wrong_record_size(self):
@@ -182,6 +182,14 @@ class BpfSystemAuditTests(unittest.TestCase):
 
     def test_unknown_program_section_is_not_misclassified(self):
         self.assertEqual(MOD.classify_program_section("vendor_custom/unknown"), (None, None))
+
+    def test_parse_kernel_version_from_a31_makefile(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "Makefile").write_text("VERSION = 4\\nPATCHLEVEL = 14\\nSUBLEVEL = 186\\n")
+            encoded = MOD.parse_kernel_version_from_makefile(root)
+            self.assertEqual(encoded, 0x040E00BA)
+            self.assertEqual(MOD.format_kver(encoded), "4.14.186")
 
     def test_parse_kernel_config_distinguishes_enabled_disabled_and_unknown(self):
         with tempfile.TemporaryDirectory() as td:
