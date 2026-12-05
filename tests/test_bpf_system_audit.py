@@ -191,6 +191,20 @@ class BpfSystemAuditTests(unittest.TestCase):
             self.assertEqual(encoded, 0x040E00BA)
             self.assertEqual(MOD.format_kver(encoded), "4.14.186")
 
+    def test_android_17_bpf_kernel_policy_rejects_a31_414(self):
+        policy = MOD.android_bpf_kernel_policy(37, 0x040E00BA)
+        self.assertEqual(policy["status"], "UNSUPPORTED_KERNEL_VERSION")
+        self.assertEqual(policy["target_kernel_version"], "4.14.186")
+        self.assertIn("Linux 5.4", policy["reason"])
+
+    def test_android_vplus_bpf_policy_checks_lts_patch_floor(self):
+        self.assertEqual(MOD.android_bpf_kernel_policy(37, 0x050400BA)["status"],
+                         "UNSUPPORTED_KERNEL_VERSION")
+        self.assertEqual(MOD.android_bpf_kernel_policy(37, 0x050400BA + (186-186))["status"],
+                         "UNSUPPORTED_KERNEL_VERSION")
+        self.assertEqual(MOD.android_bpf_kernel_policy(37, 0x050400BA)["target_kernel_version"],
+                         "5.4.186")
+
     def test_parse_kernel_config_distinguishes_enabled_disabled_and_unknown(self):
         with tempfile.TemporaryDirectory() as td:
             cfg=pathlib.Path(td)/".config"
