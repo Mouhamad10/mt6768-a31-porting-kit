@@ -102,4 +102,6 @@ The symlink-aware linker scan still found zero files matching ld.config* or link
 
 The refreshed BPF inventory did not establish kernel compatibility: the exact generated .config and booted-kernel verifier evidence are still absent. No HAL, linker, APEX or BPF payload changes were applied. At the latest status check, the image repack stage was still running, so final image upload and physical boot remain unverified.
 
+## VINTF comparison key correctness
+
 The VINTF comparison key now includes each HAL interface name and its declared instances. This prevents AIDL declarations for the same package/version from collapsing into one set entry when they expose different interface instances. The report includes the interface/instance details in each static delta. A regression test checks that system `default` and donor `camera` instances remain distinct. This is still an inventory comparison, not a full libvintf compatibility-matrix evaluation.
