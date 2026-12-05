@@ -611,7 +611,11 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
 
     loader_min = parse_loader_version_section(extract_elf_section(path, "bpfloader_min_ver", objcopy))
     loader_max = parse_loader_version_section(extract_elf_section(path, "bpfloader_max_ver", objcopy))
-    object_loader_status = "parsed" if loader_min is not None and loader_max is not None else "missing_global_loader_version"
+    android_progs_present = ".android_progs" in sections
+    android_maps_present = ".android_maps" in sections
+    object_loader_status = ("parsed" if loader_min is not None and loader_max is not None else
+                            "modern_android_metadata_unparsed" if android_progs_present or android_maps_present else
+                            "missing_global_loader_version")
     object_active_for_loader_47 = (
         loader_min is not None and loader_max is not None and loader_min <= 47 < loader_max
     )
@@ -653,6 +657,11 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
     progs_raw = extract_elf_section(path, ".progs", objcopy) if ".progs" in sections else None
     prog_symbols = parse_progs_symbols(sym_text, progs_index) if sym_rc == 0 else []
     progs_status, program_definitions = parse_bpf_prog_defs(progs_raw, prog_symbols, programs)
+    if progs_raw is None and android_progs_present:
+        # Newer Android connectivity objects use .android_progs/.android_maps.
+        # Their records are not the legacy 92/120-byte ABI parsed above. Preserve
+        # the evidence as unknown instead of falsely calling the metadata absent.
+        progs_status = "modern_android_progs_unparsed"
 
     helpers = [{"id": x, "name": helper_ids.get(x, "UNKNOWN")} for x in parsed["helper_ids"]]
     return {
@@ -664,6 +673,8 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
         "sections": sections,
         "program_sections": programs,
         "progs_section_present": ".progs" in sections,
+        "android_progs_section_present": android_progs_present,
+        "android_maps_section_present": android_maps_present,
         "progs_status": progs_status,
         "program_definitions": program_definitions,
         "global_bpfloader_min_ver": loader_min,
@@ -832,7 +843,8 @@ def main() -> int:
     # Keep their compatibility conclusions separate.
     apex_bpf_objects=[o for o in bpf_objects if o.get("origin") == "com.android.tethering" and "etc/bpf/" in o.get("path","") and o.get("path","").endswith(".o")]
     apex_other_bpf_objects=[o for o in bpf_objects if o.get("origin") != "system" and o not in apex_bpf_objects]
-    apex_objects_missing_global_loader_version=[o["path"] for o in apex_bpf_objects if o.get("object_loader_status")!="parsed"]
+    apex_objects_missing_global_loader_version=[o["path"] for o in apex_bpf_objects if o.get("object_loader_status")=="missing_global_loader_version"]
+    apex_objects_with_unparsed_modern_android_metadata=[o["path"] for o in apex_bpf_objects if o.get("object_loader_status")=="modern_android_metadata_unparsed"]
     apex_active_loader_objects=[o for o in apex_bpf_objects if o.get("active_for_netbpfload_v47")]
     apex_skipped_loader_objects=[o for o in apex_bpf_objects if o.get("object_loader_status")=="parsed" and not o.get("active_for_netbpfload_v47")]
     apex_helpers=sorted({h["id"] for o in apex_active_loader_objects for h in o.get("helper_calls",[])})
@@ -880,6 +892,26 @@ def main() -> int:
             (d.get("attach_type") and d.get("attach_type") in apex_missing_attach) or
             (d.get("program_type") and any(x["program_type"]==d["program_type"] for x in apex_missing_program_configs)))
     ]
+    # Keep an unfiltered potential-requirements view for newer Android metadata
+    # formats whose per-program version/option records are not decoded yet.
+    apex_potential_helpers=sorted({h["id"] for o in apex_bpf_objects for h in o.get("helper_calls",[])})
+    apex_potential_programs=sorted({p["program_type"] for o in apex_bpf_objects for p in o.get("program_sections",[])})
+    apex_potential_attach=sorted({p["attach_type"] for o in apex_bpf_objects for p in o.get("program_sections",[]) if p.get("attach_type")})
+    apex_potential_maps=sorted({m["map_type"] for o in apex_bpf_objects for m in o.get("maps",[]) if m.get("map_type")!="UNKNOWN"})
+    apex_potential_missing_programs=[x for x in apex_potential_programs if x not in prog_enum]
+    apex_potential_missing_attach=[x for x in apex_potential_attach if x not in attach_enum]
+    apex_potential_missing_maps=[x for x in apex_potential_maps if x not in map_enum]
+    apex_potential_missing_helpers=[x for x in apex_potential_helpers if x not in helper_names]
+    apex_potential_helper_proto_records,apex_potential_missing_helper_protos=([],[])
+    if kfeatures:
+        apex_potential_helper_proto_records,apex_potential_missing_helper_protos=helper_proto_status(
+            apex_potential_helpers,helper_names,set(kfeatures.get("helper_proto_symbols",[])),
+            set(kfeatures.get("helper_proto_references",[])))
+    apex_potential_missing_program_configs=([
+        {"program_type":ptype,"required_config":option,"actual":config.get(option,"UNKNOWN")}
+        for ptype in apex_potential_programs for option in config_requirements.get(ptype,())
+        if config.get(option)!="y"
+    ] if a.kernel_config else [])
     apex_static_missing=bool(apex_missing_helpers or apex_missing_helper_protos or
                              apex_active_unsupported_mandatory or apex_active_missing_map_types or
                              apex_active_bad_maps or apex_objects_invalid_maps or
@@ -889,6 +921,8 @@ def main() -> int:
         apex_status="REVIEW_REQUIRED_NO_NETWORK_APEX_BPF_OBJECTS"
     elif apex_objects_missing_global_loader_version:
         apex_status="INCOMPATIBLE_NETBPFLOAD_OBJECT_VERSION_METADATA"
+    elif apex_objects_with_unparsed_modern_android_metadata:
+        apex_status="REVIEW_REQUIRED_MODERN_ANDROID_METADATA_UNPARSED"
     elif not apex_active_loader_objects:
         apex_status="REVIEW_REQUIRED_NO_OBJECTS_ACTIVE_FOR_LOADER_47"
     elif apex_objects_missing_progs:
@@ -914,6 +948,17 @@ def main() -> int:
         "active_netbpfload_v47_object_count":len(apex_active_loader_objects),
         "objects_skipped_by_global_loader_version": [o["path"] for o in apex_skipped_loader_objects],
         "objects_missing_global_loader_version_metadata":apex_objects_missing_global_loader_version,
+        "objects_with_unparsed_modern_android_metadata":apex_objects_with_unparsed_modern_android_metadata,
+        "potential_program_types_without_loader_filter":apex_potential_programs,
+        "potential_missing_program_types_from_a31_uapi":apex_potential_missing_programs if a.kernel_source else None,
+        "potential_attach_types_without_loader_filter":apex_potential_attach,
+        "potential_missing_attach_types_from_a31_uapi":apex_potential_missing_attach if a.kernel_source else None,
+        "potential_helper_ids_without_loader_filter":apex_potential_helpers,
+        "potential_missing_helper_ids_from_a31_uapi":apex_potential_missing_helpers if a.kernel_source else None,
+        "potential_missing_helper_prototypes":apex_potential_missing_helper_protos if a.kernel_source else None,
+        "potential_map_types_without_loader_filter":apex_potential_maps,
+        "potential_missing_map_types_from_a31_uapi":apex_potential_missing_maps if a.kernel_source else None,
+        "potential_missing_program_configs":apex_potential_missing_program_configs if a.kernel_config else None,
         "required_helper_ids":apex_helpers,
         "missing_helper_ids_from_a31_uapi":apex_missing_helpers if a.kernel_source else None,
         "required_helper_prototypes":apex_helper_proto_records if a.kernel_source else None,
