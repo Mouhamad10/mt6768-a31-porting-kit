@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import struct
 import zipfile
 from pathlib import Path
 
@@ -262,6 +263,104 @@ def parse_btf_maps(raw: str, map_type_enum: dict[str, int]) -> list[dict]:
     return results
 
 
+def parse_btf_maps_binary(raw: bytes, map_type_enum: dict[str, int]) -> list[dict]:
+    """Decode BTF map declarations directly; no host-kernel bpftool dependency."""
+    if len(raw) < 24:
+        return []
+    try:
+        magic, version, _flags, hdr_len, type_off, type_len, str_off, str_len = struct.unpack_from("<HBBIIIII", raw, 0)
+        if magic != 0xEB9F or version != 1 or hdr_len < 24:
+            return []
+        type_start, type_end = hdr_len + type_off, hdr_len + type_off + type_len
+        str_start, str_end = hdr_len + str_off, hdr_len + str_off + str_len
+        if type_end > len(raw) or str_end > len(raw) or str_start > str_end:
+            return []
+        strings = raw[str_start:str_end]
+        def get_string(offset: int) -> str:
+            if offset < 0 or offset >= len(strings):
+                return ""
+            end = strings.find(b"\\0", offset)
+            if end < 0:
+                return ""
+            return strings[offset:end].decode("utf-8", errors="replace")
+        types: dict[int, dict] = {}
+        pos, type_id = type_start, 1
+        while pos < type_end:
+            if pos + 12 > type_end:
+                return []
+            name_off, info, size_type = struct.unpack_from("<III", raw, pos)
+            kind, vlen = (info >> 24) & 0x1F, info & 0xFFFF
+            extra_pos = pos + 12
+            extra_size = {
+                1: 4,                 # INT
+                3: 12,                # ARRAY
+                4: vlen * 12,         # STRUCT
+                5: vlen * 12,         # UNION
+                6: vlen * 8,          # ENUM
+                13: vlen * 8,         # FUNC_PROTO
+                14: 4,                # VAR
+                15: vlen * 12,        # DATASEC
+                17: 4,                # DECL_TAG
+                19: vlen * 12,        # ENUM64
+            }.get(kind, 0)
+            if extra_pos + extra_size > type_end:
+                return []
+            item = {"kind": kind, "name": get_string(name_off), "type": size_type, "members": []}
+            if kind == 3:
+                item["array"] = struct.unpack_from("<III", raw, extra_pos)
+            elif kind in (4, 5):
+                for n in range(vlen):
+                    mname, mtype, moffset = struct.unpack_from("<III", raw, extra_pos + n * 12)
+                    item["members"].append({"name": get_string(mname), "type": mtype, "offset": moffset})
+            types[type_id] = item
+            pos = extra_pos + extra_size
+            type_id += 1
+        def unwrap(tid: int) -> dict | None:
+            seen=set()
+            while tid in types and tid not in seen:
+                seen.add(tid); item=types[tid]
+                if item["kind"] in (8, 9, 10, 11, 18):  # typedef/const/volatile/restrict/type_tag
+                    tid=item["type"]
+                    continue
+                return item
+            return None
+        reverse = {value: name for name, value in map_type_enum.items()}
+        results=[]
+        for var in types.values():
+            if var["kind"] != 14:  # VAR
+                continue
+            struct_type=unwrap(var["type"])
+            if not struct_type or struct_type["kind"] != 4:
+                continue
+            member=next((x for x in struct_type["members"] if x["name"]=="type"),None)
+            if not member:
+                continue
+            ptr=unwrap(member["type"])
+            if not ptr or ptr["kind"] != 2:  # PTR
+                continue
+            array=unwrap(ptr["type"])
+            if not array or array["kind"] != 3:
+                continue
+            map_type_id=array["array"][2]
+            results.append({"name":var["name"],"map_type_id":map_type_id,
+                            "map_type":reverse.get(map_type_id,"UNKNOWN")})
+        return results
+    except (ValueError, struct.error, IndexError):
+        return []
+
+
+def extract_btf_section(path: Path, objcopy: str) -> bytes | None:
+    with tempfile.TemporaryDirectory() as td:
+        target=Path(td)/"object.btf"
+        rc, out, err=run_cmd([objcopy,"--dump-section",f".BTF={target}",str(path)],30)
+        if rc != 0 or not target.is_file():
+            return None
+        try:
+            return target.read_bytes()
+        except OSError:
+            return None
+
+
 def parse_kernel_config(path: Path | None) -> dict[str, str]:
     if path is None or not path.is_file():
         return {}
@@ -343,7 +442,7 @@ def extract_apex_payload(apex: Path, dest: Path) -> dict:
     return {"status": "extracted", "path": str(apex), "filesystem": fs, "tree": str(tree), "payload_sha256": sha256(image)}
 
 
-def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, bpftool: str, map_enum: dict[str, int], helper_ids: dict[int, str]) -> dict:
+def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objcopy: str, map_enum: dict[str, int], helper_ids: dict[int, str]) -> dict:
     rc, hdr, err = run_cmd([readelf, "-W", "-h", "-S", "-n", str(path)], 30)
     if rc != 0:
         return {"path": path.relative_to(root).as_posix(), "status": "readelf_failed", "error": err[-1000:]}
@@ -358,10 +457,10 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, bpfto
     btf_maps = []
     btf_status = "absent"
     if ".BTF" in sections:
-        rc, btf, berr = run_cmd([bpftool, "btf", "dump", "file", str(path), "format", "raw"], 30)
-        if rc == 0:
+        btf_raw = extract_btf_section(path, objcopy)
+        if btf_raw is not None:
             btf_status = "parsed"
-            btf_maps = parse_btf_maps(btf, map_enum)
+            btf_maps = parse_btf_maps_binary(btf_raw, map_enum)
         else:
             btf_status = "present_but_unparsed"
     programs = []
@@ -398,7 +497,7 @@ def main() -> int:
     ap.add_argument("--output", type=Path, default=Path("bpf-system-audit.json"))
     ap.add_argument("--objdump", default="llvm-objdump")
     ap.add_argument("--readelf", default="readelf")
-    ap.add_argument("--bpftool", default="bpftool")
+    ap.add_argument("--objcopy", default="objcopy")
     a = ap.parse_args()
     root = a.system_root.resolve(strict=True)
     work = a.workdir.resolve()
@@ -429,7 +528,7 @@ def main() -> int:
             if key in seen:
                 continue
             seen.add(key)
-            objects.append(inspect_bpf_object(p, scan, a.objdump, a.readelf, a.bpftool,
+            objects.append(inspect_bpf_object(p, scan, a.objdump, a.readelf, a.objcopy,
                                               parse_enum((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace"), "bpf_map_type") if a.kernel_source else {},
                                               parse_helper_ids((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace")) if a.kernel_source else {}))
     bpf_objects = [x for x in objects if x.get("status") == "bpf_elf"]
