@@ -503,7 +503,7 @@ def main() -> int:
     work = a.workdir.resolve()
     work.mkdir(parents=True, exist_ok=True)
     apex_results = []
-    scan_roots = [root]
+    scan_roots = [(root, "system")]
     apex_dir = root / "apex"
     if not apex_dir.is_dir():
         apex_dir = root / "system/apex"
@@ -514,13 +514,13 @@ def main() -> int:
             result = extract_apex_payload(apex, work / apex.stem)
             apex_results.append(result)
             if result.get("status") == "extracted":
-                scan_roots.append(Path(result["tree"]))
+                scan_roots.append((Path(result["tree"]), apex.stem))
     kfeatures = kernel_features(a.kernel_source.resolve() if a.kernel_source else None,
                                 a.kernel_config.resolve() if a.kernel_config else None)
     dfeatures = kernel_features(a.donor_source.resolve() if a.donor_source else None)
     objects = []
     seen = set()
-    for scan in scan_roots:
+    for scan, origin in scan_roots:
         for p in sorted(scan.rglob("*")):
             if p.is_symlink() or not p.is_file() or p.suffix.lower() not in (".o", ".bpf"):
                 continue
@@ -528,9 +528,11 @@ def main() -> int:
             if key in seen:
                 continue
             seen.add(key)
-            objects.append(inspect_bpf_object(p, scan, a.objdump, a.readelf, a.objcopy,
-                                              parse_enum((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace"), "bpf_map_type") if a.kernel_source else {},
-                                              parse_helper_ids((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace")) if a.kernel_source else {}))
+            item=inspect_bpf_object(p, scan, a.objdump, a.readelf, a.objcopy,
+                                     parse_enum((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace"), "bpf_map_type") if a.kernel_source else {},
+                                     parse_helper_ids((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace")) if a.kernel_source else {})
+            item["origin"]=origin
+            objects.append(item)
     bpf_objects = [x for x in objects if x.get("status") == "bpf_elf"]
     required_helpers = sorted({h["id"] for o in bpf_objects for h in o.get("helper_calls", [])})
     required_programs = sorted({p["program_type"] for o in bpf_objects for p in o.get("program_sections", [])})
@@ -611,6 +613,66 @@ def main() -> int:
         compatibility_status = "STATIC_FEATURES_PRESENT_RUNTIME_UNPROVEN"
     compatibility["status"] = compatibility_status
     compatibility["objects_with_unresolved_map_metadata"] = unresolved_maps
+
+    # System platform BPF and networking APEX BPF are separate boot paths.
+    # Keep their compatibility conclusions separate.
+    apex_bpf_objects=[o for o in bpf_objects if o.get("origin") != "system"]
+    apex_helpers=sorted({h["id"] for o in apex_bpf_objects for h in o.get("helper_calls",[])})
+    apex_programs=sorted({p["program_type"] for o in apex_bpf_objects for p in o.get("program_sections",[])})
+    apex_attach=sorted({p["attach_type"] for o in apex_bpf_objects for p in o.get("program_sections",[]) if p.get("attach_type")})
+    apex_maps=sorted({m["map_type"] for o in apex_bpf_objects for m in o.get("maps",[]) if m.get("map_type")!="UNKNOWN"})
+    apex_missing_helpers=[x for x in apex_helpers if x not in helper_names]
+    apex_helper_proto_records,apex_missing_helper_protos=([],[])
+    if kfeatures:
+        apex_helper_proto_records,apex_missing_helper_protos=helper_proto_status(
+            apex_helpers,helper_names,set(kfeatures.get("helper_proto_symbols",[])),
+            set(kfeatures.get("helper_proto_references",[])))
+    apex_missing_programs=[x for x in apex_programs if x not in prog_enum]
+    apex_missing_attach=[x for x in apex_attach if x not in attach_enum]
+    apex_missing_maps=[x for x in apex_maps if x not in map_enum]
+    apex_missing_program_configs=([
+        {"program_type":ptype,"required_config":option,"actual":config.get(option,"UNKNOWN")}
+        for ptype in apex_programs for option in config_requirements.get(ptype,())
+        if config.get(option)!="y"
+    ] if a.kernel_config else [])
+    apex_uses_jmp32=any(x.get("uses_jmp32") for x in apex_bpf_objects)
+    apex_uses_ringbuf="BPF_MAP_TYPE_RINGBUF" in apex_maps or any(
+        h["name"].startswith("ringbuf_") for o in apex_bpf_objects for h in o.get("helper_calls",[]))
+    apex_unresolved_maps=[o["path"] for o in apex_bpf_objects if o.get("maps_section_present") and not o.get("maps")]
+    apex_static_missing=bool(apex_missing_helpers or apex_missing_helper_protos or apex_missing_programs or
+                             apex_missing_attach or apex_missing_maps or apex_missing_program_configs)
+    if not kfeatures:
+        apex_status="REVIEW_REQUIRED_NO_KERNEL_SOURCE"
+    elif apex_static_missing:
+        apex_status="INCOMPATIBLE_STATIC_REQUIREMENTS"
+    elif apex_uses_jmp32 and not all(kfeatures.get(x) for x in (
+        "supports_jmp32_uapi","supports_jmp32_verifier","supports_jmp32_interpreter","supports_jmp32_arm64_jit")):
+        apex_status="INCOMPATIBLE_JMP32_PATH"
+    elif apex_uses_ringbuf and not kfeatures.get("supports_ringbuf"):
+        apex_status="INCOMPATIBLE_RINGBUF"
+    elif apex_unresolved_maps:
+        apex_status="REVIEW_REQUIRED_MAP_METADATA"
+    else:
+        apex_status="STATIC_FEATURES_PRESENT_RUNTIME_UNPROVEN"
+    network_apex_compatibility={
+        "status":apex_status,
+        "apex_origins":sorted({o.get("origin") for o in apex_bpf_objects}),
+        "bpf_object_count":len(apex_bpf_objects),
+        "required_helper_ids":apex_helpers,
+        "missing_helper_ids_from_a31_uapi":apex_missing_helpers if a.kernel_source else None,
+        "required_helper_prototypes":apex_helper_proto_records if a.kernel_source else None,
+        "missing_helper_prototypes":apex_missing_helper_protos if a.kernel_source else None,
+        "required_program_types":apex_programs,
+        "missing_program_types_from_a31_uapi":apex_missing_programs if a.kernel_source else None,
+        "missing_program_types_by_config":apex_missing_program_configs if a.kernel_config else None,
+        "required_attach_types":apex_attach,
+        "missing_attach_types_from_a31_uapi":apex_missing_attach if a.kernel_source else None,
+        "required_map_types":apex_maps,
+        "missing_map_types_from_a31_uapi":apex_missing_maps if a.kernel_source else None,
+        "uses_jmp32":apex_uses_jmp32,
+        "uses_ringbuf":apex_uses_ringbuf,
+        "objects_with_unresolved_map_metadata":apex_unresolved_maps,
+    }
     report = {
         "schema": "a31-android-bpf-system-audit-v1",
         "status": "INVENTORIED" if bpf_objects else "NO_BPF_OBJECTS_FOUND",
@@ -621,8 +683,11 @@ def main() -> int:
         "donor_source": str(a.donor_source.resolve()) if a.donor_source else None,
         "apex_payloads": apex_results,
         "bpf_object_count": len(bpf_objects),
+        "system_bpf_object_count": sum(1 for o in bpf_objects if o.get("origin") == "system"),
+        "apex_bpf_object_count": len(apex_bpf_objects),
         "objects": objects,
         "compatibility": compatibility,
+        "network_apex_compatibility": network_apex_compatibility,
         "limitations": [
             "Only ELF objects found in the system tree and selected networking APEX payloads are inventoried.",
             "Unrecognized ELF sections or BTF map definitions remain unknown; unknown is not treated as supported.",
@@ -632,6 +697,9 @@ def main() -> int:
     }
     a.output.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({"status": report["status"], "bpf_object_count": len(bpf_objects),
+                      "system_bpf_object_count": report["system_bpf_object_count"],
+                      "apex_bpf_object_count": report["apex_bpf_object_count"],
+                      "network_apex_compatibility": network_apex_compatibility["status"],
                       "required_helpers": required_helpers, "required_program_types": required_programs,
                       "required_map_types": required_maps, "uses_jmp32": uses_jmp32, "uses_ringbuf": uses_ringbuf}, indent=2))
     return 0 if bpf_objects else 2
