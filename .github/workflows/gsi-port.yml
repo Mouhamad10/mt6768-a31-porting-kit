@@ -396,7 +396,7 @@ jobs:
                   "super_extraction":super_report,
                   "super_partition":super_report["extracted_partitions"][0]["name"] if super_report else None,
                   "system_ext_merge_status":"not_present" if not payload else payload.get("system_ext_merge_status","not_present"),
-                  "target_profile":{"model":"SM-A315G","target_role":"comparison_only","soc":target["soc"],"vendor_base":target["vendor_base"],
+                  "target_profile":{"model":"SM-A315F","target_role":"exact_target","soc":target["soc"],"vendor_base":target["vendor_base"],
                                     "kernel_baseline":target["kernel_baseline"]},
                   "erofs_kernel_evidence":target["erofs_support"],
                   "a31_kernel_runtime_mount_test":"not_performed",
@@ -591,12 +591,24 @@ jobs:
           if [ -f property-context-transaction.json ]; then sudo chown "$USER":"$USER" property-context-transaction.json; fi
           if [ -d property-context-backups ]; then sudo chown -R "$USER":"$USER" property-context-backups; fi
 
+      - name: Re-run A31 compatibility engine after guarded system repairs
+        if: steps.normalize.outputs.processable == 'true'
+        env:
+          LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
+          A31_TARGET_MODEL: SM-A315F
+        run: |
+          set -euo pipefail
+          cd work
+          sudo env SYSROOT=sysroot LCD_DENSITY="$LCD_DENSITY" A31_TARGET_MODEL="$A31_TARGET_MODEL" python3 ../kit/gsi/compat_engine.py
+          sudo chown "$USER":"$USER" compat-report.json
+          cp compat-report.json dist-compat-report.json
+
       - name: Compile split SELinux policy against the A31 policy ceiling
         if: steps.normalize.outputs.processable == 'true'
         run: |
           set -euo pipefail
           cd work
-          if mountpoint -q vendor-root; then
+          if [ -d vendor-root/etc/selinux ]; then
             set +e
             sudo python3 ../kit/tools/sepolicy_compile_audit.py \
               --system-root sysroot \
@@ -612,7 +624,7 @@ jobs:
           import json
           p="sepolicy-compile-audit.json"
           r=json.load(open(p))
-          r["vendor_reference_role"]="SM-A315G comparison-only donor"
+          r["vendor_reference_role"]="exact SM-A315F target vendor"
           r["target_device"]="SM-A315F"
           open(p,"w").write(json.dumps(r,indent=2)+"\n")
           print("Split SELinux CIL compile:",r["status"],"kernel_version=",r.get("kernel_sepolicy_version"),
@@ -620,7 +632,7 @@ jobs:
           PY
             echo "SELinux compile audit exit status: $SELINUX_AUDIT_RC"
           else
-            echo '{"schema":"a31-split-sepolicy-compile-audit-v2","status":"INCOMPLETE","reason":"comparison vendor image unavailable; no paired split-policy compile performed","target_device":"SM-A315F"}' > sepolicy-compile-audit.json
+            echo '{"schema":"a31-split-sepolicy-compile-audit-v2","status":"INCOMPLETE","reason":"exact A315F FUS vendor tree unavailable; no paired split-policy compile performed","target_device":"SM-A315F"}' > sepolicy-compile-audit.json
           fi
 
       - name: Run read-only boot-critical system audits
@@ -629,23 +641,23 @@ jobs:
           set -euo pipefail
           cd work
           # These audits only read the extracted system tree; they do not alter policy or files.
-          if mountpoint -q vendor-root; then
+          if [ -d vendor-root/etc/selinux ]; then
             sudo python3 ../kit/gsi/property_contexts_audit.py sysroot --compare-tree vendor-root --output property-context-audit.json
           else
             sudo python3 ../kit/gsi/property_contexts_audit.py sysroot --output property-context-audit.json
           fi
           sudo python3 ../kit/tools/system_tree_audit.py sysroot --report system-tree-audit.json --props-report system-tree-audit.txt
-          # Exact SM-A315F/A315FXXS5DXB1 stock Vendor is mounted read-only.
+          # Exact A315F FUS Vendor image was mounted read-only, then copied into an immutable audit tree.
           # Static results do not establish runtime HAL registration or bootability.
-          if mountpoint -q vendor-root; then
+          if [ -d vendor-root/etc/selinux ]; then
             sudo python3 ../kit/tools/system_tree_audit.py vendor-root --report vendor-tree-audit.json --props-report vendor-tree-audit.txt
             sudo python3 ../kit/tools/a31_pair_assessment.py --system-root sysroot --vendor-root vendor-root \
               --target-model SM-A315F --kernel 4.14.357 --kernel-bpf-backport 5.15 \
               --kernel-evidence operator_supplied_unverified --kernel-test-status openwrt_only \
               --report a31-pair-assessment.json
             sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --vendor-tree vendor-root --vendor-identity "SM-A315F/A315FXXS5DXB1" --vendor-role target-match --scan-apex-payloads --output hal-elf-linker-audit.json
-            # Cross-partition vendor audits are deliberately read-only. The mounted
-            # Lumi image is SM-A315G comparison evidence, never an SM-A315F patch base.
+            # Cross-partition audits use the exact A315F target Vendor tree read-only.
+            # No Vendor mutation is applied by this pipeline.
             sudo python3 ../kit/tools/vendor_gsi_bridge.py --vendor-root vendor-root --system-root sysroot --report vendor-gsi-bridge-audit.json
             sudo python3 ../kit/tools/hal_vendor_analyzer.py vendor-root --report vendor-hal-audit.json
             set +e
@@ -693,11 +705,6 @@ jobs:
                 "init_services=",len(r["init_services"]),
                 "property_conflicts=",len(r["property_conflicts"]))
           PY
-
-      - name: Unmount exact SM-A315F stock Vendor reference
-        if: always() && steps.normalize.outputs.processable == 'true'
-        run: |
-          if mountpoint -q work/vendor-root; then sudo umount work/vendor-root; fi
 
       - name: Repack image-only output
         if: steps.normalize.outputs.processable == 'true'

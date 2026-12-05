@@ -184,7 +184,10 @@ def assess(
             if lp_report is not None else
             "Static target profile reference."
         ),
-        "lp_reference_system_partition_limit_bytes": profile_limit if operator_limit_supplied else None,
+        "lp_reference_system_partition_limit_bytes": (
+            lp_values.get("system_partition_limit_bytes") if lp_report is not None
+            else profile.get("system_partition_limit_bytes")
+        ),
         "system_partition_limit_bytes": limit if positive_int(limit) else None,
         "fits_current_system_partition": fits,
         "oversize_bytes": oversize,

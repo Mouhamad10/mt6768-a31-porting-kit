@@ -34,6 +34,9 @@ class EngineTests(unittest.TestCase):
    self.assertEqual("MT6768",d["target_profile"]["soc"])
    self.assertTrue(d["target_profile"]["capacity_verified"])
    self.assertEqual(4282175488,d["target_profile"]["system_partition_limit_bytes"])
+   self.assertIn("not a live-device measurement",d["target_profile"]["capacity_verification_scope"])
+   self.assertGreaterEqual(len(d["target_profile"]["required_runtime_evidence"]),1)
+   self.assertFalse(d["target_profile"]["flash_ready"])
 
  def test_unrelated_log_has_no_patch_knowledge_candidates(self):
   with tempfile.TemporaryDirectory() as td:

@@ -115,6 +115,7 @@ class SystemCapacityAuditTests(unittest.TestCase):
         with patch.object(audit, "sha256_file", return_value="0" * 64):
             result = audit.assess(self.image, profile, lp_report=lp_report)
         self.assertEqual(4282175488, result["system_partition_limit_bytes"])
+        self.assertEqual(4282175488, result["lp_reference_system_partition_limit_bytes"])
         self.assertEqual(6790578176, result["system_partition_group_maximum_size_bytes"])
         self.assertEqual(589725696, result["system_partition_group_headroom_bytes"])
         self.assertEqual(4557111296, result["system_partition_resize_candidate_bytes"])
