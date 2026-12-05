@@ -34,10 +34,25 @@ def is_7z(src):
  if not shutil.which('7z'):return False
  r=subprocess.run(['7z','l','-slt',str(src)],capture_output=True,text=True)
  return r.returncode==0 and 'Type = 7z' in r.stdout
+def choose_archive_member(entries):
+ # Prefer canonical Android system-image names, then any plausible image payload,
+ # and finally the largest non-metadata file so vendor naming conventions are not rejected.
+ names=[name for name,size in entries]
+ try:return choose(names)
+ except ValueError:pass
+ excluded=('readme','changelog','checksum','sha256','md5','manifest','metadata','license','notice')
+ candidates=[(name,size) for name,size in entries
+             if not any(token in pathlib.PurePosixPath(name).name.lower() for token in excluded)
+             and pathlib.PurePosixPath(name).suffix.lower() in ('.img','.bin','.raw','.sparse','.xz','.gz','.lz4','.7z')]
+ if not candidates:
+  candidates=[(name,size) for name,size in entries
+              if not any(token in pathlib.PurePosixPath(name).name.lower() for token in excluded)]
+ if not candidates:raise ValueError('archive contains no usable file payload')
+ return sorted(candidates,key=lambda item:(-item[1],len(item[0]),item[0]))[0][0]
 def archive_member(src,dst,limit=MAX_BYTES):
  if zipfile.is_zipfile(src):
   with zipfile.ZipFile(src) as z:
-   infos=[x for x in z.infolist() if not x.is_dir()];name=choose([x.filename for x in infos])
+   infos=[x for x in z.infolist() if not x.is_dir()];name=choose_archive_member([(x.filename,x.file_size) for x in infos])
    matches=[x for x in infos if x.filename==name]
    if len(matches)!=1:raise ValueError('ambiguous or duplicate archive member')
    info=matches[0]
@@ -46,7 +61,7 @@ def archive_member(src,dst,limit=MAX_BYTES):
    return name
  if is_tar_payload(src):
   with tarfile.open(src,'r:*') as t:
-   infos=[m for m in t.getmembers() if m.isfile()];name=choose([m.name for m in infos])
+   infos=[m for m in t.getmembers() if m.isfile()];name=choose_archive_member([(m.name,m.size) for m in infos])
    matches=[m for m in infos if m.name==name]
    if len(matches)!=1:raise ValueError('ambiguous or duplicate archive member')
    m=matches[0]
@@ -66,7 +81,7 @@ def archive_member(src,dst,limit=MAX_BYTES):
      k,v=line.split(' = ',1);record[k]=v
    if record:records.append(record)
    files=[r for r in records if r.get('Folder')!='+' and r.get('Path') and r.get('Size','').isdigit() and r.get('Path')!=str(src)]
-   name=choose([r['Path'] for r in files])
+   name=choose_archive_member([(r['Path'],int(r['Size'])) for r in files])
    matches=[r for r in files if r.get('Path')==name]
    if len(matches)!=1:raise ValueError('ambiguous or duplicate 7z member')
    if int(matches[0]['Size'])>limit:raise ValueError('archive member exceeds size limit')
