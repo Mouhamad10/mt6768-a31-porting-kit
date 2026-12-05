@@ -41,6 +41,14 @@ jobs:
           python3 -m py_compile tools/bpfloader_boot_patch.py
           python3 -m unittest discover -s tests -p 'test_bpfloader_boot_patch.py' -v
           python3 tools/bpfloader_boot_patch.py --help >/dev/null
+
+      - name: BPF source and init-chain audit tests
+        run: |
+          python3 -m py_compile tools/bpf_system_audit.py tools/bpf_boot_chain_audit.py
+          python3 -m unittest discover -s tests -p 'test_bpf_system_audit.py' -v
+          python3 -m unittest discover -s tests -p 'test_bpf_boot_chain_audit.py' -v
+          python3 tools/bpf_system_audit.py --help >/dev/null
+          python3 tools/bpf_boot_chain_audit.py --help >/dev/null
       - name: Compressed APEX and DEX 041 repair tests
         run: |
           python3 -m py_compile tools/apex_flatten.py tools/framework_dex_audit.py
