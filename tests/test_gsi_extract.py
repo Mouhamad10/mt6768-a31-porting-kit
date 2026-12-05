@@ -110,7 +110,7 @@ class ExtractTests(unittest.TestCase):
    root=pathlib.Path(d);s=root/'legacy-v7.tar';payload=self.payload()
    # Build a minimal pre-ustar V7 header (no magic/version fields).
    header=bytearray(512)
-   header[0:16]=b'legacy-system.bin'
+   header[0:17]=b'legacy-system.bin'
    header[100:108]=b'0000644\0'
    header[108:116]=b'0000000\0'
    header[116:124]=b'0000000\0'
