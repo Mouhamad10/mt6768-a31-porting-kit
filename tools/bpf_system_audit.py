@@ -375,6 +375,12 @@ def extract_elf_section(path: Path, section: str, objcopy: str) -> bytes | None:
             return None
 
 
+def parse_loader_version_section(raw: bytes | None) -> int | None:
+    if raw is None or len(raw) < 4:
+        return None
+    return struct.unpack_from("<I",raw,0)[0]
+
+
 def parse_bpf_map_defs(raw: bytes | None, symbols: list[str],
                         map_type_enum: dict[str, int], target_kver: int = 0x504BA,
                         loader_version: int = 47) -> tuple[str, list[dict]]:
@@ -599,6 +605,10 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
     btf_maps = []
     btf_status = "absent"
     sym_rc,sym_text,_sym_err=run_cmd([readelf,"-W","-s",str(path)],30)
+    loader_min=parse_loader_version_section(extract_elf_section(path,"bpfloader_min_ver",objcopy))
+    loader_max=parse_loader_version_section(extract_elf_section(path,"bpfloader_max_ver",objcopy))
+    object_loader_status="parsed" if loader_min is not None and loader_max is not None else "missing_global_loader_version"
+    object_active_for_loader_47=(loader_min is not None and loader_max is not None and loader_min<=47<loader_max)
     maps_section_name="maps" if "maps" in sections else ".maps" if ".maps" in sections else None
     maps_index=None
     if maps_section_name:
@@ -807,15 +817,18 @@ def main() -> int:
     apex_uses_ringbuf="BPF_MAP_TYPE_RINGBUF" in apex_maps or any(
         h["name"].startswith("ringbuf_") for o in apex_bpf_objects for h in o.get("helper_calls",[]))
     apex_unresolved_maps=[o["path"] for o in apex_bpf_objects if o.get("maps_section_present") and not o.get("maps")]
-    apex_objects_missing_progs=[o["path"] for o in apex_bpf_objects if o.get("progs_status")!="parsed"]
-    apex_objects_invalid_maps=[o["path"] for o in apex_bpf_objects if o.get("maps_loader_section_present") and o.get("maps_status")!="parsed"]
-    apex_objects_missing_maps_section=[o["path"] for o in apex_bpf_objects if o.get("maps") and not o.get("maps_loader_section_present")]
-    apex_map_defs=[d for o in apex_bpf_objects for d in o.get("map_definitions",[])]
+    apex_objects_missing_global_loader_version=[o["path"] for o in apex_bpf_objects if o.get("object_loader_status")!="parsed"]
+    apex_active_loader_objects=[o for o in apex_bpf_objects if o.get("active_for_netbpfload_v47")]
+    apex_skipped_loader_objects=[o for o in apex_bpf_objects if o.get("object_loader_status")=="parsed" and not o.get("active_for_netbpfload_v47")]
+    apex_objects_missing_progs=[o["path"] for o in apex_active_loader_objects if o.get("progs_status")!="parsed"]
+    apex_objects_invalid_maps=[o["path"] for o in apex_active_loader_objects if o.get("maps_loader_section_present") and o.get("maps_status")!="parsed"]
+    apex_objects_missing_maps_section=[o["path"] for o in apex_active_loader_objects if o.get("maps") and not o.get("maps_loader_section_present")]
+    apex_map_defs=[d for o in apex_active_loader_objects for d in o.get("map_definitions",[])]
     apex_active_map_defs=[d for d in apex_map_defs if d.get("active_for_5_4_186_loader_47")]
     apex_skipped_map_defs=[d for d in apex_map_defs if not d.get("active_for_5_4_186_loader_47")]
     apex_active_missing_map_types=[d for d in apex_active_map_defs if d.get("map_type")=="UNKNOWN"]
     apex_active_bad_maps=[d for d in apex_active_map_defs if d.get("zero")!=0]
-    apex_program_defs=[d for o in apex_bpf_objects for d in o.get("program_definitions",[])]
+    apex_program_defs=[d for o in apex_active_loader_objects for d in o.get("program_definitions",[])]
     apex_active_program_defs=[d for d in apex_program_defs if d.get("active_for_5_4_186_loader_47")]
     apex_version_skipped_program_defs=[d for d in apex_program_defs if not d.get("active_for_5_4_186_loader_47")]
     apex_active_unsupported_mandatory=[
@@ -833,9 +846,14 @@ def main() -> int:
     apex_static_missing=bool(apex_missing_helpers or apex_missing_helper_protos or
                              apex_active_unsupported_mandatory or apex_active_missing_map_types or
                              apex_active_bad_maps or apex_objects_invalid_maps or
-                             apex_objects_missing_maps_section or apex_objects_missing_progs)
+                             apex_objects_missing_maps_section or apex_objects_missing_progs or
+                             apex_objects_missing_global_loader_version)
     if not apex_bpf_objects:
         apex_status="REVIEW_REQUIRED_NO_NETWORK_APEX_BPF_OBJECTS"
+    elif apex_objects_missing_global_loader_version:
+        apex_status="INCOMPATIBLE_NETBPFLOAD_OBJECT_VERSION_METADATA"
+    elif not apex_active_loader_objects:
+        apex_status="REVIEW_REQUIRED_NO_OBJECTS_ACTIVE_FOR_LOADER_47"
     elif apex_objects_missing_progs:
         apex_status="INCOMPATIBLE_NETBPFLOAD_PROGS_METADATA"
     elif not kfeatures:
@@ -856,6 +874,9 @@ def main() -> int:
         "apex_origins":sorted({o.get("origin") for o in apex_bpf_objects}),
         "bpf_object_count":len(apex_bpf_objects),
         "other_apex_bpf_object_count":len(apex_other_bpf_objects),
+        "active_netbpfload_v47_object_count":len(apex_active_loader_objects),
+        "objects_skipped_by_global_loader_version": [o["path"] for o in apex_skipped_loader_objects],
+        "objects_missing_global_loader_version_metadata":apex_objects_missing_global_loader_version,
         "required_helper_ids":apex_helpers,
         "missing_helper_ids_from_a31_uapi":apex_missing_helpers if a.kernel_source else None,
         "required_helper_prototypes":apex_helper_proto_records if a.kernel_source else None,
