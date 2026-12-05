@@ -7,9 +7,9 @@ The `.github/workflows/gsi-port.yml` workflow accepts a direct GSI download URL 
 The intake path is deliberately permissive:
 
 - Raw `.img` or other raw payloads.
-- XZ, gzip, and LZ4-compressed payloads.
+- XZ, gzip, bzip2, Zstandard, and LZ4-compressed payloads (the required command-line decompressors are installed by the workflow).
 - Android sparse images (converted to raw when `simg2img` is available).
-- ZIP and TAR archives.
+- ZIP and TAR archives, including compressed TAR streams such as `.tar.gz` (outer compression is removed before selecting the inner image member).
 - **7z archives remain supported**; extraction is streamed with an expanded-size limit and does not expand archive paths into the workspace.
 
 Archive selection prefers canonical Android system-image names. If a vendor uses a different name, the extractor falls back to image-like members and then the largest non-metadata file. Duplicate ambiguous matches are rejected rather than silently choosing one.
