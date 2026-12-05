@@ -86,4 +86,23 @@ class RepairTests(unittest.TestCase):
    self.assertEqual(1,len(r['bpf_objects']))
    self.assertEqual('.bpf',r['bpf_objects'][0]['extension'])
    self.assertFalse(r['bpf_objects'][0]['elf'])
+ def test_vintf_discovery_follows_symlinked_vintf_directory(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td); real=root/'real-vintf'; real.mkdir()
+   (real/'manifest.xml').write_text('<manifest><hal name="android.hardware.foo"><version>1.0</version></hal></manifest>')
+   (root/'etc').mkdir(); (root/'etc/vintf').symlink_to(real,target_is_directory=True)
+   r=round2_hal(root)
+   self.assertEqual(1,len(r['target_vintf']))
+ def test_hal_library_comparison_is_split_by_abi(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td); system=root/'system'; vendor=root/'vendor'
+   (system/'lib').mkdir(parents=True); (system/'lib64').mkdir(parents=True)
+   (vendor/'lib').mkdir(parents=True); (vendor/'lib64').mkdir(parents=True)
+   # The files are non-ELF placeholders; basename presence must not cross ABI buckets.
+   (system/'lib/libaudio_hal.so').write_bytes(b'32')
+   (system/'lib64/libaudio_hal.so').write_bytes(b'64')
+   (vendor/'lib/libaudio_hal.so').write_bytes(b'32')
+   r=round2_hal(system,vendor)
+   self.assertEqual('a31-hal-compat-evidence-v3',r['schema'])
+   self.assertEqual([],r['vendor_comparison']['system_hal_library_basenames_missing_from_vendor_by_abi'].get('32-bit',[]))
 if __name__=='__main__': unittest.main()
