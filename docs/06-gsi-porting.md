@@ -12,7 +12,7 @@ The intake path is deliberately permissive:
 - ZIP and TAR archives, including compressed TAR streams such as `.tar.gz` (outer compression is removed before selecting the inner image member).
 - **7z archives remain supported**; extraction is streamed with an expanded-size limit and does not expand archive paths into the workspace.
 
-Archive selection prefers canonical Android system-image names. If a vendor uses a different name, the extractor falls back to image-like members and then the largest non-metadata file. Duplicate ambiguous matches are rejected rather than silently choosing one.
+Archive selection prefers one unambiguous canonical Android system-image member. Multiple canonical image paths are rejected rather than silently choosing one. If no canonical member exists, the extractor falls back to image-like members and then the largest non-metadata file. TAR detection uses Python's archive parser, including legacy V7 TAR headers; compressed TAR streams are normalized safely.
 
 The default expanded payload ceiling is 8 GiB and is configurable in the extractor CLI. This is a resource-safety limit, not a filesystem compatibility filter.
 
@@ -53,7 +53,7 @@ This is structural inspection only. It does not cryptographically verify signatu
 
 ## What this workflow proves — and what it does not
 
-Synthetic CI tests cover archive path safety, duplicate-member rejection, generic archive member names, 7z streaming selection, gzip/XZ normalization, size limits, F2FS/unknown passthrough payload preservation, source-vs-output checksum semantics, and APEX/CAPEX structure.
+Synthetic CI tests cover archive path safety, duplicate-member and ambiguous canonical-member rejection, generic archive member names, legacy V7 TAR, 7z streaming selection, gzip/XZ/bzip2/Zstandard/LZ4 normalization, size limits, F2FS/unknown passthrough payload preservation, source-vs-output checksum semantics, and APEX/CAPEX structure.
 
 A successful GitHub Actions run proves that the automation completed for the tested input. It does not prove that a particular GSI boots on the A31. Real device compatibility still requires flashing and booting the exact output on the SM-A315F, then collecting logs for any failures.
 
