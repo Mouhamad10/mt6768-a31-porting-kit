@@ -19,10 +19,28 @@ on:
     paths:
       - '.github/workflows/gsi-port.yml'
       - 'run-requests/oneui95-boot-patch-run.txt'
+      - 'gsi/compat_engine.py'
+      - 'gsi/target_profiles.json'
+      - 'tools/default_permissions_xml_repair.py'
+      - 'tools/property_context_collision_repair.py'
+      - 'tools/patch_transaction.py'
+      - 'tools/sepolicy_compile_audit.py'
+      - 'tools/vintf_compare.py'
+      - 'tools/a31_pair_assessment.py'
+      - 'tools/system_capacity_audit.py'
   pull_request:
     paths:
       - '.github/workflows/gsi-port.yml'
       - 'run-requests/oneui95-boot-patch-run.txt'
+      - 'gsi/compat_engine.py'
+      - 'gsi/target_profiles.json'
+      - 'tools/default_permissions_xml_repair.py'
+      - 'tools/property_context_collision_repair.py'
+      - 'tools/patch_transaction.py'
+      - 'tools/sepolicy_compile_audit.py'
+      - 'tools/vintf_compare.py'
+      - 'tools/a31_pair_assessment.py'
+      - 'tools/system_capacity_audit.py'
   workflow_dispatch:
     inputs:
       gsi_url:
@@ -42,10 +60,14 @@ on:
         description: "LZ4HC level (1-12; used only when lz4hc is selected)"
         required: true
         default: "12"
-      system_partition_limit_bytes:
-        description: "Exact target system logical-partition capacity in bytes; A31 default is 5995782144, override only if the target differs"
+      vendor_fus_run_id:
+        description: "GitHub Actions run ID containing the verified Samsung FUS SM-A315F stock Vendor artifact"
         required: false
-        default: "5995782144"
+        default: "47381622264"
+      system_partition_limit_bytes:
+        description: "Optional operator-supplied System ceiling; exact stock FUS LP capacity is audited separately"
+        required: false
+        default: ""
       payload_slot:
         description: "Slot to extract from A/B OTA payloads when both system slots exist"
         required: true
@@ -88,6 +110,10 @@ on:
         description: "Mirror final system image to GoFile"
         default: "true"
 
+permissions:
+  actions: read
+  contents: read
+
 jobs:
   port:
     runs-on: ubuntu-24.04
@@ -102,7 +128,7 @@ jobs:
           COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
           COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
-          SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '5995782144' }}
+          SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '' }}
           ARCHIVE_MEMBER: ${{ github.event.inputs.archive_member || '' }}
           SUPER_METADATA_SLOT: ${{ github.event.inputs.super_metadata_slot || '0' }}
           SUPER_PARTITION: ${{ github.event.inputs.super_partition || 'system' }}
@@ -155,6 +181,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             android-sdk-libsparse-utils xz-utils zstd p7zip-full unzip wget \
             erofs-utils e2fsprogs zip file lz4 xxd binutils secilc
+          # Ubuntu 24.04 secilc 3.5 cannot parse Android 17 nlmsg permissionx CIL.
+          # Use the signed Ubuntu archive's matching SELinux 3.11 compiler/library pair.
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu stonking main universe" | sudo tee /etc/apt/sources.list.d/selinux-stonking.list
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y --no-install-recommends "libsepol2=3.11-1" "secilc=3.11-1"
+          test "$(dpkg-query -W -f='${Version}' libsepol2)" = "3.11-1"
+          test "$(dpkg-query -W -f='${Version}' secilc)" = "3.11-1"
           PAYLOAD_DUMPER_URL="https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz"
           PAYLOAD_DUMPER_SHA256="bbbb53a71955c69272afdef7bc7e83a1bb1770f453d0c21dcaf61a3ba0463c11"
           curl -fL --retry 4 --max-filesize 10485760 "$PAYLOAD_DUMPER_URL" -o /tmp/payload-dumper-go.tar.gz
@@ -469,7 +502,7 @@ jobs:
           PY
 
       - name: Apply guarded A31 legacy-kernel boot stopgap
-        if: steps.normalize.outputs.processable == 'true' && github.event.inputs.boot_compat_mode == 'legacy-bpf-stopgap'
+        if: steps.normalize.outputs.processable == 'true' && (github.event.inputs.boot_compat_mode || 'legacy-bpf-stopgap') == 'legacy-bpf-stopgap'
         run: |
           set -euo pipefail
           cd work
@@ -486,50 +519,90 @@ jobs:
               print("WARNING: eBPF-backed tethering/CLAT may be unavailable; original init rc is backed up.")
           PY
 
-      - name: Download and mount SM-A315G Lumi comparison-only vendor donor
+      - name: Download authentic A315F stock Vendor artifact from Samsung FUS
+        uses: actions/download-artifact@v4
+        with:
+          name: a31-a315f-stock-vendor
+          path: work/vendor-artifact
+          repository: Mouhamad10/mt6768-a31-porting-kit
+          run-id: ${{ github.event.inputs.vendor_fus_run_id || '47381622264' }}
+          github-token: ${{ github.token }}
+
+      - name: Verify exact A315F Vendor provenance and extract ext4 read-only
+        run: |
+          set -euo pipefail
+          mkdir -p work/vendor-root work/vendor-mount work/vendor-source
+          (cd work/vendor-artifact && sha256sum -c vendor/vendor-source.sha256)
+          cp work/vendor-artifact/vendor/vendor.img work/vendor-source/vendor-a315f.img
+          test "$(stat -c%s work/vendor-source/vendor-a315f.img)" = "793567232"
+          echo "c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6  work/vendor-source/vendor-a315f.img" | sha256sum -c -
+          cp work/vendor-artifact/vendor/vendor-provenance.json work/vendor-provenance.json
+          cp work/vendor-artifact/vendor/super-extraction-report.json work/vendor-lp-report.json
+          python3 - <<'PY'
+          import json
+          p=json.load(open("work/vendor-provenance.json"))
+          assert p["model"]=="SM-A315F"
+          assert p["vendor_variant"]=="A315F"
+          assert p["firmware_version"]=="A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1"
+          assert p["vendor_fingerprint"]=="samsung/a31xx/a31:12/SP1A.210812.016/A315FXXS5DXB1:user/release-keys"
+          assert p["vendor_image_sha256"]=="c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6"
+          lp=json.load(open("work/vendor-lp-report.json"))
+          assert lp["status"]=="PASS" and lp["metadata_slot"]==0
+          system=next(x for x in lp["available_partitions"] if x["name"]=="system")
+          assert system["group_name"]=="main" and system["size_bytes"]==4282175488
+          main=next(x for x in lp["capacity_analysis"]["groups"] if x["name"]=="main")
+          assert main["maximum_size_bytes"]==6790578176
+          assert main["allocated_partition_bytes"]==6200852480
+          assert main["remaining_within_group_bytes"]==589725696
+          assert lp["backing_block_device"]["alignment_bytes"]=="1048576"
+          assert lp["backing_block_device"]["size_bytes"]==6794772480
+          assert lp["input"]["sha256"]=="5d041ddb7313b76b4efd7c80642ed6a188f4ab4e2ae2c4359c04128b0017a68f"
+          PY
+          test "$(sudo blkid -p -o value -s TYPE work/vendor-source/vendor-a315f.img)" = "ext4"
+          sudo mount -o loop,ro,noload work/vendor-source/vendor-a315f.img work/vendor-mount
+          sudo cp -a work/vendor-mount/. work/vendor-root/
+          sudo umount work/vendor-mount
+          sudo chown -R "$USER":"$USER" work/vendor-root
+          test -s work/vendor-root/etc/selinux/vendor_property_contexts
+          sha256sum work/vendor-source/vendor-a315f.img > work/vendor-target-source.sha256
+
+      - name: Apply exact-hash default-permissions XML syntax repairs
         if: steps.normalize.outputs.processable == 'true'
         run: |
           set -euo pipefail
           cd work
-          VENDOR_URL="https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz"
-          VENDOR_GZ_SHA256="a4c0fa5756b62c7e4d55940aed2bdf33cd4077dd89c8fbc93b1365b73d0c76df"
-          VENDOR_RAW_SHA256="5b04a1d931a461ed946fa07e6f7aef771f127253b629ce499dfe92883b267ef0"
-          mkdir -p vendor-root
-          if ! curl -fL --retry 4 --retry-all-errors --connect-timeout 30 --max-time 900 --max-filesize 500000000 "$VENDOR_URL" -o vendor_a31_lumi.img.gz; then
-            echo '{"status":"DOWNLOAD_FAILED","model":"SM-A315G","source":"A31 Lumi vendor release"}' > vendor-reference.json
-            exit 0
-          fi
-          if ! echo "$VENDOR_GZ_SHA256  vendor_a31_lumi.img.gz" | sha256sum -c -; then
-            echo '{"status":"COMPRESSED_SHA256_MISMATCH","model":"SM-A315G"}' > vendor-reference.json
-            exit 0
-          fi
-          if ! gzip -dc vendor_a31_lumi.img.gz > vendor_a31_lumi.img; then
-            echo '{"status":"DECOMPRESSION_FAILED","model":"SM-A315G"}' > vendor-reference.json
-            exit 0
-          fi
-          if ! echo "$VENDOR_RAW_SHA256  vendor_a31_lumi.img" | sha256sum -c -; then
-            echo '{"status":"RAW_SHA256_MISMATCH","model":"SM-A315G"}' > vendor-reference.json
-            exit 0
-          fi
-          if ! sudo mount -o loop,ro,noload vendor_a31_lumi.img vendor-root; then
-            echo '{"status":"READ_ONLY_MOUNT_FAILED","model":"SM-A315G"}' > vendor-reference.json
-            exit 0
-          fi
-          python3 - <<'PY'
-          import hashlib,json,pathlib
-          def sha256(path):
-              h=hashlib.sha256()
-              with path.open("rb") as stream:
-                  for chunk in iter(lambda:stream.read(1024*1024),b""):h.update(chunk)
-              return h.hexdigest()
-          p=pathlib.Path("vendor_a31_lumi.img")
-          gz=pathlib.Path("vendor_a31_lumi.img.gz")
-          data={"status":"MOUNTED_READ_ONLY","model":"SM-A315G","soc":"MT6768","firmware":"A315GXXU5DXJ1","target_role":"comparison_only","firmware_fingerprint":"samsung/a31nsxx/a31:12/SP1A.210812.016/A315GXXU5DXJ1:user/release-keys",
-                "source_url":"https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz",
-                "compressed_sha256":sha256(gz),"raw_sha256":sha256(p),
-                "mountpoint":"vendor-root","mount_options":"ro,noload","modifications":"NONE"}
-          pathlib.Path("vendor-reference.json").write_text(json.dumps(data,indent=2)+"\n")
+          set +e
+          sudo python3 ../kit/tools/default_permissions_xml_repair.py \
+            --system-root sysroot --report default-permissions-xml-repair.json \
+            --backup-dir default-permissions-xml-backups --apply
+          REPAIR_RC=$?
+          set -e
+          sudo chown "$USER":"$USER" default-permissions-xml-repair.json
+          if [ -d default-permissions-xml-backups ]; then sudo chown -R "$USER":"$USER" default-permissions-xml-backups; fi
+          python3 - "$REPAIR_RC" <<'PY'
+          import json,sys
+          r=json.load(open("default-permissions-xml-repair.json"))
+          status=r.get("status")
+          print("Default-permissions XML repair:",status,"exit=",sys.argv[1])
+          if status in ("FAIL","ROLLBACK_FAILED","ROLLED_BACK"):
+              raise SystemExit("Exact-hash XML repair failed closed")
+          if status=="REVIEW_REQUIRED":
+              print("::warning::Source hash did not match; no unverified XML edit was applied.")
           PY
+
+      - name: Apply exact A315F-evidence-gated property-context repair
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          sudo python3 ../kit/tools/property_context_collision_repair.py \
+            --system-root sysroot --vendor-root vendor-root \
+            --report property-context-repair.json \
+            --transaction-report property-context-transaction.json \
+            --backup-dir property-context-backups --apply
+          sudo chown "$USER":"$USER" property-context-repair.json
+          if [ -f property-context-transaction.json ]; then sudo chown "$USER":"$USER" property-context-transaction.json; fi
+          if [ -d property-context-backups ]; then sudo chown -R "$USER":"$USER" property-context-backups; fi
 
       - name: Compile split SELinux policy against the A31 policy ceiling
         if: steps.normalize.outputs.processable == 'true'
@@ -543,7 +616,8 @@ jobs:
               --vendor-root vendor-root \
               --report sepolicy-compile-audit.json \
               --target-kernel-policy-max 31 \
-              --fallback-kernel-policy-version 31
+              --fallback-kernel-policy-version 31 \
+              --target-kernel-nlmsg-xperm unsupported
             SELINUX_AUDIT_RC=$?
             set -e
             sudo chown "$USER":"$USER" sepolicy-compile-audit.json
@@ -574,10 +648,15 @@ jobs:
             sudo python3 ../kit/gsi/property_contexts_audit.py sysroot --output property-context-audit.json
           fi
           sudo python3 ../kit/tools/system_tree_audit.py sysroot --report system-tree-audit.json --props-report system-tree-audit.txt
-          # Stage 5: system-side ELF dependencies, linker namespace evidence, HAL declarations and init services.
-          # Mounted vendor is an SM-A315G comparison donor only, not the SM-A315F target vendor; findings are comparative and cannot certify target-device compatibility.
+          # Exact SM-A315F/A315FXXS5DXB1 stock Vendor is mounted read-only.
+          # Static results do not establish runtime HAL registration or bootability.
           if mountpoint -q vendor-root; then
-            sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --vendor-tree vendor-root --vendor-identity "SM-A315G/A315GXXU5DXJ1" --vendor-role comparison-only --scan-apex-payloads --output hal-elf-linker-audit.json
+            sudo python3 ../kit/tools/system_tree_audit.py vendor-root --report vendor-tree-audit.json --props-report vendor-tree-audit.txt
+            sudo python3 ../kit/tools/a31_pair_assessment.py --system-root sysroot --vendor-root vendor-root \
+              --target-model SM-A315F --kernel 4.14.357 --kernel-bpf-backport 5.15 \
+              --kernel-evidence operator_supplied_unverified --kernel-test-status openwrt_only \
+              --report a31-pair-assessment.json
+            sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --vendor-tree vendor-root --vendor-identity "SM-A315F/A315FXXS5DXB1" --vendor-role target-match --scan-apex-payloads --output hal-elf-linker-audit.json
             # Cross-partition vendor audits are deliberately read-only. The mounted
             # Lumi image is SM-A315G comparison evidence, never an SM-A315F patch base.
             sudo python3 ../kit/tools/vendor_gsi_bridge.py --vendor-root vendor-root --system-root sysroot --report vendor-gsi-bridge-audit.json
@@ -592,19 +671,22 @@ jobs:
           pathlib.Path("vendor-target-readiness.json").write_text(json.dumps({
               "schema":"a31-vendor-target-readiness-v1",
               "target":"SM-A315F / A315FXXS5DXB1",
-              "comparison_vendor":"SM-A315G / A315GXXU5DXJ1",
-              "comparison_vendor_role":"comparison_only",
+              "comparison_vendor":"SM-A315F / A315FXXS5DXB1",
+              "comparison_vendor_role":"exact_target",
               "vendor_mutations_applied":0,
-              "status":"BLOCKED_EXACT_SM-A315F_VENDOR_REQUIRED",
-              "reason":"A315G donor evidence cannot authorize edits or certify a flashable A315F vendor image.",
-              "required_input":"Exact SM-A315F A315FXXS5DXB1 vendor.img (plus odm/vendor_dlkm/odm_dlkm when present) with source hashes."
+              "status":"EXACT_TARGET_VENDOR_SOURCE_VERIFIED_STATIC_ONLY",
+              "flash_readiness":"NOT_ASSESSED",
+              "reason":"Authentic Samsung FUS A315F Vendor provenance and image hash verified; static audits do not prove boot or flash readiness.",
+              "required_runtime_input":"Live device LP metadata, active System block size, and physical boot validation."
           },indent=2)+"\n")
           PY
           else
             sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --scan-apex-payloads --output hal-elf-linker-audit.json
             echo '{"schema":"a31-vendor-target-readiness-v1","status":"INCOMPLETE_NO_VENDOR_TREE","vendor_mutations_applied":0}' > vendor-target-readiness.json
           fi
-          sudo chown "$USER":"$USER" property-context-audit.json system-tree-audit.json system-tree-audit.txt hal-elf-linker-audit.json vendor-gsi-bridge-audit.json vendor-hal-audit.json vendor-vintf-comparison.json vendor-target-readiness.json 2>/dev/null || true
+          sudo chown "$USER":"$USER" property-context-audit.json system-tree-audit.json system-tree-audit.txt vendor-tree-audit.json vendor-tree-audit.txt a31-pair-assessment.json hal-elf-linker-audit.json vendor-gsi-bridge-audit.json vendor-hal-audit.json vendor-vintf-comparison.json vendor-target-readiness.json 2>/dev/null || true
+          if [ -f property-context-repair.json ]; then sudo chown "$USER":"$USER" property-context-repair.json; fi
+          if [ -f property-context-transaction.json ]; then sudo chown "$USER":"$USER" property-context-transaction.json; fi
           python3 - <<'PY'
           import json, pathlib
           p=pathlib.Path("property-context-audit.json")
@@ -625,67 +707,7 @@ jobs:
                 "property_conflicts=",len(r["property_conflicts"]))
           PY
 
-      - name: Apply evidence-gated vendor bridge patch to writable Lumi comparison copy
-        id: vendor_patch
-        if: steps.normalize.outputs.processable == 'true'
-        run: |
-          set -euo pipefail
-          cd work
-          if ! mountpoint -q vendor-root; then
-            echo '{"status":"SKIPPED_NO_VENDOR_DONOR","mutations":[]}' > vendor-gsi-bridge-apply.json
-            echo "patched=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # Keep the original donor untouched; patch only an isolated image copy.
-          cp --reflink=auto --sparse=always vendor_a31_lumi.img vendor_a31_lumi-comparison-patched.img
-          mkdir -p vendor-write-root
-          if ! sudo mount -o loop,rw vendor_a31_lumi-comparison-patched.img vendor-write-root; then
-            rm -f vendor_a31_lumi-comparison-patched.img
-            echo '{"status":"PATCH_COPY_MOUNT_FAILED","mutations":[]}' > vendor-gsi-bridge-apply.json
-            echo "patched=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          set +e
-          sudo python3 ../kit/tools/vendor_gsi_bridge.py \
-            --vendor-root vendor-write-root --system-root sysroot \
-            --report vendor-gsi-bridge-apply.json --apply
-          PATCH_RC=$?
-          set -e
-          sudo sync
-          sudo umount vendor-write-root
-          # The bridge ran as root against the root-owned writable mount. Return
-          # ownership of its JSON report before the unprivileged post-processing
-          # step updates the status and output metadata.
-          if [ -f vendor-gsi-bridge-apply.json ]; then
-            sudo chown "$USER":"$USER" vendor-gsi-bridge-apply.json
-          fi
-          if [ "$PATCH_RC" -ne 0 ]; then
-            echo "::error::Vendor bridge patch failed; comparison image is not published."
-            rm -f vendor_a31_lumi-comparison-patched.img
-            exit 1
-          fi
-          sudo e2fsck -fn vendor_a31_lumi-comparison-patched.img
-          python3 - <<'PY'
-          import json,pathlib,hashlib
-          p=pathlib.Path("vendor-gsi-bridge-apply.json")
-          r=json.loads(p.read_text())
-          image=pathlib.Path("vendor_a31_lumi-comparison-patched.img")
-          if r.get("mutations"):
-              h=hashlib.sha256()
-              with image.open("rb") as f:
-                  for chunk in iter(lambda:f.read(1024*1024),b""): h.update(chunk)
-              r["patched_image"]={"file":image.name,"sha256":h.hexdigest(),"role":"SM-A315G comparison-only; NOT an SM-A315F flash image"}
-              r["status"]="PATCHED_COMPARISON_COPY"
-          else:
-              image.unlink(missing_ok=True)
-              r["status"]="NO_ELIGIBLE_VENDOR_MUTATION"
-          p.write_text(json.dumps(r,indent=2)+"\n")
-          print(json.dumps({"status":r["status"],"mutations":len(r.get("mutations",[])),"patched_image":r.get("patched_image")},indent=2))
-          with open(__import__("os").environ["GITHUB_OUTPUT"],"a") as out:
-              out.write("patched="+str(bool(r.get("mutations"))).lower()+"\n")
-          PY
-
-      - name: Unmount SM-A315G comparison-only vendor donor
+      - name: Unmount exact SM-A315F stock Vendor reference
         if: always() && steps.normalize.outputs.processable == 'true'
         run: |
           if mountpoint -q work/vendor-root; then sudo umount work/vendor-root; fi
@@ -697,7 +719,7 @@ jobs:
           COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
           COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
-          SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '5995782144' }}
+          SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '' }}
         run: |
           set -e
           cd work
@@ -772,16 +794,45 @@ jobs:
             echo "- Compression: **$COMPRESSION** (level $COMPRESSION_LEVEL)."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload patched Lumi comparison vendor (only when a real patch was applied)
-        if: always() && steps.vendor_patch.outputs.patched == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: a315g-lumi-vendor-patched-comparison-only
-          path: |
-            work/vendor_a31_lumi-comparison-patched.img
-            work/vendor-gsi-bridge-apply.json
-          if-no-files-found: ignore
-          compression-level: 0
+      - name: Audit exact SM-A315F stock LP capacity and resize boundary
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          python3 ../kit/tools/system_capacity_audit.py \
+            --image dist/system.img --target-profile ../kit/gsi/target_profiles.json \
+            --model SM-A315F --lp-report vendor-lp-report.json \
+            --output system-capacity-audit.json
+          python3 - <<'PY'
+          import json,pathlib
+          cap=json.loads(pathlib.Path("system-capacity-audit.json").read_text())
+          ip=pathlib.Path("intake-status.json")
+          intake=json.loads(ip.read_text())
+          intake["stock_fus_capacity_audit"]={
+              "status":cap["status"],
+              "stock_system_partition_bytes":cap["system_partition_limit_bytes"],
+              "image_size_bytes":cap["system_image_size_bytes"],
+              "oversize_bytes":cap["oversize_bytes"],
+              "resize_candidate_bytes":cap["system_partition_resize_candidate_bytes"],
+              "resize_candidate_fits_stock_group":cap["system_partition_resize_candidate_fits_stock_group"],
+              "remaining_group_headroom_after_candidate_bytes":cap["system_partition_group_headroom_after_resize_bytes"],
+              "flash_ready":False,
+              "live_device_lp_metadata_verified":False
+          }
+          intake["partition_capacity_status"]=cap["status"]
+          intake["target_system_partition_limit_bytes"]=cap["system_partition_limit_bytes"]
+          intake["flash_ready"]=False
+          intake["flash_readiness_status"]="NOT_ESTABLISHED_LIVE_LP_AND_BOOT_EVIDENCE_REQUIRED"
+          if cap["status"]=="BLOCKED_OVERSIZE":
+              intake["porting_status"]="image_built_metadata_verified_but_exceeds_stock_system_partition_resize_candidate_requires_live_lp_verification"
+          elif cap["status"]=="PASS_FIT":
+              intake["porting_status"]="image_built_metadata_verified_stock_system_fit_but_live_device_and_boot_not_verified"
+          else:
+              intake["porting_status"]="image_built_metadata_verified_capacity_unverified"
+          ip.write_text(json.dumps(intake,indent=2)+"\n")
+          print(json.dumps(intake["stock_fus_capacity_audit"],indent=2))
+          PY
+          sudo chown "$USER":"$USER" system-capacity-audit.json intake-status.json
 
       - name: Upload image only
         if: steps.normalize.outputs.processable == 'true'
@@ -840,7 +891,18 @@ jobs:
             work/hal-elf-linker-audit.json
             work/sepolicy-compile-audit.json
             work/apex-flatten-report.json
-            work/vendor-reference.json
+            work/vendor-provenance.json
+            work/vendor-lp-report.json
+            work/vendor-target-source.sha256
+            work/vendor-tree-audit.json
+            work/vendor-tree-audit.txt
+            work/a31-pair-assessment.json
+            work/default-permissions-xml-repair.json
+            work/default-permissions-xml-backups/**
+            work/property-context-repair.json
+            work/property-context-transaction.json
+            work/property-context-backups/**
+            work/system-capacity-audit.json
             work/bpfloader-boot-patch.json
             work/boot-patch-backups/**
             work/erofs-source-metadata.json

@@ -1,6 +1,6 @@
 {
   "schema": "a31-target-profiles-v1",
-  "updated": "2026-12-03",
+  "updated": "2026-12-04",
   "profiles": {
     "SM-A315F": {
       "status": "repository_target",
@@ -13,7 +13,8 @@
         "commit_sha": "7094c6dc05cfe30576d0f01bf0109bcc1c369ed5",
         "defconfig": "arch/arm64/configs/a31_defconfig",
         "filesystem_source": "fs/erofs/",
-        "validation": "static_source_and_defconfig_verified; runtime_mount_not_tested"
+        "validation": "static_source_and_defconfig_verified; runtime_mount_not_tested",
+        "applies_to": "stock Samsung A315F kernel source baseline 4.14.186; not the OpenWrt 4.14.357 candidate"
       },
       "erofs_support": {
         "filesystem": "CONFIG_EROFS_FS=y",
@@ -36,11 +37,15 @@
         "product",
         "odm"
       ],
-      "system_partition_limit_bytes": null,
-      "capacity_verified": false,
-      "capacity_source": "Not recorded in docs/01-device-facts.md; obtain from exact target firmware LP metadata or device block mapping before marking an output flash-ready.",
+      "system_partition_limit_bytes": 4282175488,
+      "capacity_verified": true,
+      "capacity_verification_scope": "FUS reference firmware LP metadata only; not a live-device measurement; live lpdump and blockdev size are required before resize/flash",
+      "capacity_source": "Samsung FUS SM-A315F / ILP / A315FXXS5DXB1 super.img LP metadata slot 0; lpdump JSON reports system=4,282,175,488 bytes and backing super block device=6,794,772,480 bytes.",
       "required_runtime_evidence": [
-        "lpdump output for target super metadata or blockdev --getsize64 for the system logical partition"
+        "Confirm the device is on the A315FXXS5DXB1 LP layout or capture lpdump from the device's actual super partition.",
+        "Confirm blockdev --getsize64 for the active system logical partition before flashing.",
+        "Verify the active LP metadata main-group maximum_size, current group allocation, metadata slots and alignment before resizing system.",
+        "Do not resize system based only on the stock firmware group headroom; verify live on-device LP metadata first."
       ],
       "system_ext_merge": {
         "target_relative_prefix": "system_ext",
@@ -54,6 +59,89 @@
           "ELF/linker namespace and init-service conflict review",
           "metadata/xattr/SELinux label verification"
         ]
+      },
+      "vendor_reference_observation": {
+        "release_tag": "vendor-lumi-erofs-v1",
+        "asset": "vendor_a31_mlxmm_erofs.img",
+        "sha256": "b9957bf18f2978da8009b7a3d8f20e578eadf72a832fb863fe85af75e6f3c34d",
+        "release_label": "SM-A315F",
+        "observed_dlkm_fingerprint_model": "SM-A315G",
+        "observed_paths": [
+          "vendor_dlkm/etc/build.prop",
+          "odm_dlkm/etc/build.prop"
+        ],
+        "status": "cross_variant_fingerprint_mismatch",
+        "automatic_vendor_mutation_allowed": false,
+        "note": "Use only as policy/compatibility evidence until the exact A315F vendor binary identity is established."
+      },
+      "kernel_selinux_policy": {
+        "maximum_policy_version": 31,
+        "xperms_ioctl_policy_version": 30,
+        "source_repository": "SN-Abdullah-Al-Noman/SM-A315F",
+        "source_ref": "A315FXXS5DXB1",
+        "source_path": "security/selinux/include/security.h",
+        "status": "verified_in_public_kernel_source",
+        "note": "The GSI kernel-sepolicy-version from its FCM must be <=31 for this kernel baseline; the split CIL compile audit is a separate check."
+      },
+      "kernel_selinux_capabilities": {
+        "nlmsg_xperm_supported": false,
+        "status": "verified_absent_in_checked_target_kernel_source",
+        "evidence": [
+          {
+            "repository": "SN-Abdullah-Al-Noman/SM-A315F",
+            "ref": "A315FXXS5DXB1",
+            "path": "security/selinux/ss/services.c",
+            "blob_sha": "7c980a5c79ba715f586ba42e06cbf2300a330c45",
+            "observations": [
+              "selinux_policycap_names contains only network_peer_controls, open_perms, extended_socket_class, always_check_network, cgroup_seclabel, nnp_nosuid_transition (source lines 72-78)",
+              "services_compute_xperms_decision handles only AVTAB_XPERMS_IOCTLFUNCTION and AVTAB_XPERMS_IOCTLDRIVER; all other xperm kinds reach BUG() (source lines 975-989)",
+              "No netlink_xperm or AVC_EXT_NLMSG implementation is present in this source file."
+            ]
+          },
+          {
+            "repository": "SN-Abdullah-Al-Noman/SM-A315F",
+            "ref": "A315FXXS5DXB1",
+            "path": "security/selinux/ss/policydb.c",
+            "blob_sha": "a896f1c0b628c80b66438b41ed3173145510bea3",
+            "observations": [
+              "Policy capability bitmaps are serialized/deserialized, but no netlink_xperm capability implementation is present in this file."
+            ]
+          }
+        ],
+        "note": "The legacy selinux_nlmsg_init()/nlmsgtab path is not the newer nlmsg extended-permission implementation. Upstream nlmsg xperms require kernel 6.13+ and netlink_xperm; the checked A31 4.14.186 source does not provide it. Host secilc support cannot add this kernel feature.",
+        "evidence_scope": "Verified against the stock A315F 4.14.186 source tree only; the OpenWrt 4.14.357 candidate has not been independently inspected. BPF 5.15 backport does not establish SELinux nlmsg_xperm support."
+      },
+      "super_partition_size_bytes": 6794772480,
+      "super_allocated_partition_bytes": 6200852480,
+      "super_unallocated_bytes": 593920000,
+      "system_partition_resize_status": "stock_FUS_LP_main_group_has_589725696_bytes_headroom; live_device_LP_metadata_not_verified",
+      "stock_vendor_reference": {
+        "source": "Samsung FUS via pinned SamLoader 2.2.0",
+        "model": "SM-A315F",
+        "region": "ILP",
+        "firmware_version": "A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1",
+        "vendor_variant": "A315F",
+        "vendor_fingerprint": "samsung/a31xx/a31:12/SP1A.210812.016/A315FXXS5DXB1:user/release-keys",
+        "vendor_filesystem": "ext4",
+        "vendor_image_size_bytes": 793567232,
+        "vendor_image_sha256": "c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6",
+        "status": "exact_target_variant_verified",
+        "automatic_vendor_mutation_allowed": false
+      },
+      "super_group_allocated_partition_bytes": 6200852480,
+      "super_group_headroom_bytes": 589725696,
+      "super_partition_alignment_bytes": 1048576,
+      "system_partition_resize_source": "Samsung FUS SM-A315F/ILP/A315FXXS5DXB1 super.img, lpdump metadata slot 0, groups[].maximum_size for main; 6,790,578,176 bytes maximum minus 6,200,852,480 allocated.",
+      "system_partition_group": "main",
+      "system_partition_group_maximum_size_bytes": 6790578176,
+      "kernel_candidate": {
+        "version": "4.14.357",
+        "origin": "OpenWrt kernel tree",
+        "reported_bpf_backport": "5.15",
+        "evidence_status": "operator_supplied_unverified",
+        "runtime_test_status": "openwrt_only",
+        "android_device_tested": false,
+        "notes": "User clarified this is the A31 OpenWrt kernel candidate; it must not be confused with the A41 4.14.186/BPF 5.4 kernel or treated as an Android boot-tested kernel."
       }
     },
     "SM-A315G": {
@@ -83,6 +171,8 @@
     "never_infer_capacity_from_output_image_size": true,
     "output_may_be_built_without_capacity_check": true,
     "flash_ready_requires_verified_capacity": true,
-    "system_ext_is_not_a_required_separate_partition_for_these_documented_a31_profiles": true
+    "system_ext_is_not_a_required_separate_partition_for_these_documented_a31_profiles": true,
+    "flash_ready_requires_image_size_le_partition_limit": true,
+    "logical_partition_resize_requires_group_limit_verification": true
   }
 }

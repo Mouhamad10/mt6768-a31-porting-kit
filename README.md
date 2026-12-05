@@ -604,3 +604,14 @@ Both compression modes remain supported; the GSI workflow defaults to LZ4HC leve
 
 
 - Exact target vendor provenance and required extraction inventory: [docs/a315f-vendor-provenance.md](docs/a315f-vendor-provenance.md). The current Lumi image is A315G-only comparison evidence; the exact A315FXXS5DXB1 vendor has not yet been imported.
+
+
+## 2026-12-05 — exact A315F provenance and capacity correction
+
+The first complete One UI 9.5 host build finished successfully on the A315G-comparison workflow: EROFS LZ4HC level 12, output size 4,556,623,872 bytes, SHA-256 `d38db80bda541e3e34dd2c02310b026bcbcefd9445c2c9ea3adfffa5ce045a0e`; the post-build read-only mount and all 8,147 metadata entries passed. This is a host image-build result only, not a boot or flash result. The BPF stopgap was skipped because push/PR events do not populate `github.event.inputs`; the next workflow revision applies its declared default on those events.
+
+An authentic Samsung FUS SM-A315F A315FXXS5DXB1 stock Vendor artifact is available (run `47381622264`), with Vendor SHA-256 `c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6`. Its LP metadata supersedes the historical 5,995,782,144-byte candidate: stock System is 4,282,175,488 bytes, so the 4,556,623,872-byte output is 274,448,384 bytes too large for the stock System partition. The stock main-group has 589,725,696 bytes of headroom; an aligned resize candidate is 4,557,111,296 bytes, but resize permission and flash readiness remain unverified until live-device LP metadata is captured.
+
+The A315G comparison run also exposed three audit/tooling issues now corrected in the active branch: (1) Ubuntu 24.04 secilc 3.5 cannot parse Android 17 `nlmsg permissionx`; the workflow pins the matching signed secilc/libsepol 3.11-1 pair and scans active xperm rules against the verified A315F kernel capability; (2) the old VINTF inventory parsed unrelated Samsung XML files outside `etc/vintf`, falsely making VINTF incomplete; the matrix-aware parser is now VINTF-scoped; and (3) two exact-hash default-permissions XML syntax defects have semantics-preserving guarded repairs. Property-context repair is now evaluated against the exact A315F Vendor, not inferred from the A315G donor.
+
+The exact A315F Vendor is mounted read-only for HAL/ELF/linker/APEX, VINTF, property-context, split-SELinux and pair assessments. No Vendor mutation, LP resize, flash, or physical boot is authorized by these static results. Keep the PR draft and do not merge to `main`.

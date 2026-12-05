@@ -167,3 +167,12 @@ matching group name or numeric GID in the supplied Android group databases.
 The patch is deliberately not auto-applied by the GSI workflow until an exact SM-A315F vendor
 group database is available; using the SM-A315G comparison donor to delete groups could break
 permissions on the target.
+
+
+## Exact A315F stock Vendor and LP capacity boundary (2026-12-05)
+
+Use the authentic Samsung FUS SM-A315F A315FXXS5DXB1 Vendor artifact (Actions run `47381622264`) as the target-side comparison tree. Verify its provenance, SHA-256 and LP metadata before mounting read-only. The A315G Lumi image remains a separate historical donor; it is not an A315F patch base.
+
+The FUS LP metadata reports a 4,282,175,488-byte stock System partition and 589,725,696 bytes of main-group headroom. The current 4,556,623,872-byte EROFS output exceeds stock System by 274,448,384 bytes. The 1-MiB-aligned candidate is 4,557,111,296 bytes and fits the stock group headroom on paper, but this is not resize authorization. Capture live-device `lpdump`, metadata slots, active System block size and alignment before any resize or flash.
+
+The build workflow now runs exact-hash default-permissions XML repairs, exact-pair property-context repair, matrix-aware VINTF parsing scoped to VINTF directories, split SELinux CIL compilation with secilc/libsepol 3.11-1, and an A31 System/Vendor pair assessment. The A315F 4.14.186 kernel source lacks netlink_xperm; a host secilc compile is therefore kept separate from the target-kernel feature gate. No static audit establishes physical bootability.
