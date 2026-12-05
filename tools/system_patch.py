@@ -76,13 +76,18 @@ def apply(root,patch,manifest):
   if kind not in ('set_property','replace_exact'):raise ValueError('unsupported operation')
   if kind=='set_property':
    key=op.get('key','')
+   value=op.get('value')
    if not re.fullmatch(r'[A-Za-z0-9_.-]+',key):raise ValueError('invalid property key')
+   # A property value is exactly one Android property-file line. Reject line
+   # breaks and NUL rather than allowing an operation to inject extra keys.
+   if not isinstance(value,str) or any(ch in value for ch in ('\\n','\\r','\\x00')):
+    raise ValueError('property value must be a single text line without NUL')
   elif not isinstance(op.get('before_text'),str) or not isinstance(op.get('after_text'),str) or not op['before_text'] or op['before_text']==op['after_text']:raise ValueError('invalid exact replacement fields')
   p=safe(root,op['path'])
   if p in seen:raise ValueError('multiple operations target same file; combine them')
   seen.add(p);old=p.read_bytes()
   if digest(old)!=op.get('expected_sha256'):raise ValueError('hash precondition failed: '+op['path'])
-  after=transform(old,key,str(op['value'])) if kind=='set_property' else replace_exact(old,op['before_text'],op['after_text'])
+  after=transform(old,key,value) if kind=='set_property' else replace_exact(old,op['before_text'],op['after_text'])
   staged.append({'path':op['path'],'file':p,'before':old,'after':after})
  written=[]
  try:
