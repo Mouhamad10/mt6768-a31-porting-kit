@@ -105,3 +105,14 @@ The refreshed BPF inventory did not establish kernel compatibility: the exact ge
 ## VINTF comparison key correctness
 
 The VINTF comparison key now includes each HAL interface name and its declared instances. This prevents AIDL declarations for the same package/version from collapsing into one set entry when they expose different interface instances. The report includes the interface/instance details in each static delta. A regression test checks that system `default` and donor `camera` instances remain distinct. This is still an inventory comparison, not a full libvintf compatibility-matrix evaluation.
+
+
+## Corrected donor-aware HAL/BPF report (run 47509768538)
+
+The symlink-aware v3 scanner produced 484 system-side VINTF HAL entries (31 manifest declarations and 453 matrix declarations) and 99 Lumi vendor-side entries (92 manifest declarations and 7 matrix declarations), with no VINTF XML parse errors. These raw declaration sets are not themselves a pass/fail compatibility result: framework compatibility-matrix requirements must be evaluated against the donor manifest at its declared FCM target level, and this report is not a full VINTF solver.
+
+The scanner inventoried 895 selected system ELF candidates and 703 selected vendor ELF candidates, including one broken symlink in the system list and two in the vendor list. Candidate basename/SONAME differences are inventory only, not missing-HAL verdicts. 52 DT_NEEDED names were not found in the extracted system/vendor trees; APEX payload images were not expanded, so those names are not asserted to be truly unresolved. The next report schema labels this limitation explicitly.
+
+The corrected BPF walk found 37 .bpf objects. All 37 are ELF64 with machine Linux BPF, and all 37 contain both .BTF and .BTF.ext. The A31 defconfig reference enables CONFIG_BPF, CONFIG_BPF_SYSCALL, and JIT, but does not set CONFIG_DEBUG_INFO_BTF and disables CONFIG_NET_ACT_BPF. Since the A31 source baseline is 4.14.186, these object requirements are a significant compatibility risk; exact built .config, verifier/helper/map support and runtime bpfloader evidence are still required. No BPF object or kernel code was modified.
+
+The linker scanner found zero linker config files in the extracted system/vendor trees. This is an inventory result, not proof that runtime linker configuration is absent from activated APEX or other mount namespaces.
