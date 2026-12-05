@@ -105,6 +105,15 @@ class BpfSystemAuditTests(unittest.TestCase):
             with self.subTest(section=section):
                 self.assertEqual(MOD.classify_program_section(section), expected)
 
+    def test_modern_android_metadata_is_not_misreported_as_missing(self):
+        self.assertEqual(MOD.classify_object_loader_metadata(None, None, True, True),
+                         "modern_android_metadata_unparsed")
+        self.assertEqual(MOD.classify_object_loader_metadata(None, None, True, False),
+                         "modern_android_metadata_unparsed")
+        self.assertEqual(MOD.classify_object_loader_metadata(42, 0x10000, True, True), "parsed")
+        self.assertEqual(MOD.classify_object_loader_metadata(None, None, False, False),
+                         "missing_global_loader_version")
+
     def test_parse_loader_version_section(self):
         self.assertEqual(MOD.parse_loader_version_section(struct.pack("<I",47)),47)
         self.assertIsNone(MOD.parse_loader_version_section(None))
