@@ -105,6 +105,30 @@ class BpfSystemAuditTests(unittest.TestCase):
             with self.subTest(section=section):
                 self.assertEqual(MOD.classify_program_section(section), expected)
 
+    def test_parse_current_netbpfload_map_definitions(self):
+        raw=struct.pack("<IIIIIIII",1,4,8,256,0,0,0,0)
+        raw+=struct.pack("<IIII",42,0x10000,0x50400,0x60000)
+        raw+=b"fs_bpf_tethering\0".ljust(32,b"\0")
+        raw+=b"tethering/\0".ljust(32,b"\0")
+        raw+=bytes([1,0,0,0])+struct.pack("<I",0)
+        status,defs=MOD.parse_bpf_map_defs(raw,["map_one"],{"BPF_MAP_TYPE_HASH":1})
+        self.assertEqual(status,"parsed")
+        self.assertEqual(defs[0]["map_type"],"BPF_MAP_TYPE_HASH")
+        self.assertTrue(defs[0]["active_for_5_4_186_loader_47"])
+        self.assertTrue(defs[0]["shared"])
+        self.assertEqual(defs[0]["min_kver_text"],"5.4.0")
+
+    def test_parse_netbpfload_map_definitions_respects_kernel_range(self):
+        raw=struct.pack("<IIIIIIII",999,4,8,256,0,0,0,0)
+        raw+=struct.pack("<IIII",42,0x10000,0x50600,0x60000)
+        raw+=b"".ljust(32,b"\0")+b"".ljust(32,b"\0")
+        raw+=bytes([0,0,0,0])+struct.pack("<I",0)
+        status,defs=MOD.parse_bpf_map_defs(raw,["future_map"],{"BPF_MAP_TYPE_HASH":1})
+        self.assertEqual(status,"parsed")
+        self.assertFalse(defs[0]["active_for_5_4_186_loader_47"])
+        self.assertEqual(defs[0]["map_type"],"UNKNOWN")
+        self.assertIn("kernel_below_min",defs[0]["skip_reasons"])
+
     def test_parse_current_netbpfload_program_definitions(self):
         raw=struct.pack("<IIII",0,0,0x50400,0x60000)+bytes([1,0x00,0,0])
         raw+=struct.pack("<II",42,0x10000)+b"fs_bpf_tethering\0".ljust(32,b"\0")
