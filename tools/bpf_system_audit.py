@@ -42,20 +42,20 @@ def run_cmd(args: list[str], timeout: int = 90) -> tuple[int, str, str]:
 
 
 def parse_enum(header: str, enum_name: str) -> dict[str, int]:
-    m = re.search(r"enum\\s+" + re.escape(enum_name) + r"\\s*\\{(.*?)\\};", header, re.S)
+    m = re.search(r"enum\s+" + re.escape(enum_name) + r"\s*\{(.*?)\};", header, re.S)
     if not m:
         return {}
-    body = re.sub(r"/\\*.*?\\*/|//[^\\n]*", "", m.group(1), flags=re.S)
+    body = re.sub(r"/\*.*?\*/|//[^\n]*", "", m.group(1), flags=re.S)
     result: dict[str, int] = {}
     value = -1
     for item in body.split(","):
         item = item.strip()
         if not item:
             continue
-        item = re.sub(r"\\s+", " ", item)
+        item = re.sub(r"\s+", " ", item)
         name, sep, expr = item.partition("=")
         name = name.strip()
-        if not re.fullmatch(r"[A-Za-z_]\\w*", name):
+        if not re.fullmatch(r"[A-Za-z_]\w*", name):
             continue
         if sep:
             expr = expr.strip()
@@ -70,10 +70,10 @@ def parse_enum(header: str, enum_name: str) -> dict[str, int]:
 
 
 def parse_helper_ids(header: str) -> dict[int, str]:
-    marker = re.search(r"#define\\s+__BPF_FUNC_MAPPER\\(FN\\)(.*?)(?=\\n\\s*\\n|\\n\\s*#define)", header, re.S)
+    marker = re.search(r"#define\s+__BPF_FUNC_MAPPER\(FN\)(.*?)(?=\n\s*\n|\n\s*#define)", header, re.S)
     if not marker:
         return {}
-    names = re.findall(r"FN\\((\\w+)\\)", marker.group(1))
+    names = re.findall(r"FN\((\w+)\)", marker.group(1))
     return {idx: name for idx, name in enumerate(names)}
 
 
@@ -116,7 +116,7 @@ def classify_program_section(section: str) -> tuple[str | None, str | None]:
 
 def parse_objdump(text: str) -> dict:
     calls = set()
-    for m in re.finditer(r"\\bcall\\s+(?:0x)?(-?(?:0x[0-9a-fA-F]+|[0-9]+))", text):
+    for m in re.finditer(r"\bcall\s+(?:0x)?(-?(?:0x[0-9a-fA-F]+|[0-9]+))", text):
         raw = m.group(1)
         try:
             value = int(raw, 0)
@@ -124,8 +124,8 @@ def parse_objdump(text: str) -> dict:
             continue
         if value >= 0:
             calls.add(value)
-    jmp32 = bool(re.search(r"\\bif\\s+w[0-9]+\\b", text))
-    alu32 = bool(re.search(r"(?m)^.*\\bw[0-9]+\\s*(?:=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|<<=|>>=)", text))
+    jmp32 = bool(re.search(r"\bif\s+w[0-9]+\b", text))
+    alu32 = bool(re.search(r"(?m)^.*\bw[0-9]+\s*(?:=|\+=|-=|\*=|/=|%=|&=|\|=|\^=|<<=|>>=)", text))
     return {"helper_ids": sorted(calls), "uses_jmp32": jmp32, "uses_alu32": alu32}
 
 
@@ -133,13 +133,13 @@ def parse_btf_maps(raw: str, map_type_enum: dict[str, int]) -> list[dict]:
     types: dict[int, dict] = {}
     current = None
     for line in raw.splitlines():
-        m = re.match(r"\\[(\\d+)\\]\\s+(\\w+)\\s+'([^']*)'(.*)", line)
+        m = re.match(r"\[(\d+)\]\s+(\w+)\s+'([^']*)'(.*)", line)
         if m:
             current = int(m.group(1))
             types[current] = {"kind": m.group(2), "name": m.group(3), "raw": m.group(4), "members": []}
             continue
         if current is not None:
-            mm = re.match(r"\\s+\\[\\d+\\]\\s+'([^']+)'\\s+type_id=(\\d+)", line)
+            mm = re.match(r"\s+\[\d+\]\s+'([^']+)'\s+type_id=(\d+)", line)
             if mm:
                 types[current]["members"].append({"name": mm.group(1), "type_id": int(mm.group(2))})
     reverse = {v: k for k, v in map_type_enum.items()}
@@ -147,7 +147,7 @@ def parse_btf_maps(raw: str, map_type_enum: dict[str, int]) -> list[dict]:
     for var in types.values():
         if var["kind"] != "VAR":
             continue
-        mt = re.search(r"type_id=(\\d+)", var["raw"])
+        mt = re.search(r"type_id=(\d+)", var["raw"])
         if not mt:
             continue
         struct = types.get(int(mt.group(1)))
@@ -159,11 +159,11 @@ def parse_btf_maps(raw: str, map_type_enum: dict[str, int]) -> list[dict]:
         ptr = types.get(type_member["type_id"])
         if not ptr or ptr["kind"] != "PTR":
             continue
-        arr_id = re.search(r"type_id=(\\d+)", ptr["raw"])
+        arr_id = re.search(r"type_id=(\d+)", ptr["raw"])
         arr = types.get(int(arr_id.group(1))) if arr_id else None
         if not arr or arr["kind"] != "ARRAY":
             continue
-        nr = re.search(r"nr_elems=(\\d+)", arr["raw"])
+        nr = re.search(r"nr_elems=(\d+)", arr["raw"])
         if not nr:
             continue
         value = int(nr.group(1))
