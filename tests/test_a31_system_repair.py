@@ -125,7 +125,7 @@ class RepairTests(unittest.TestCase):
    self.assertEqual(['camera'],comp['vendor_only_manifest_hal'][0]['interfaces'][0]['instances'])
  def test_bpf_config_assessment_flags_only_observed_disabled_features(self):
   from a31_system_repair import assess_bpf_config
-  objs=[{'sections':['kprobe/dma_b','tp_btf/sched_switch','iter/dmabuf','fuse/media','schedcls/ingress','tracepoint/sched/sched_switch','.BTF','.BTF.ext']}]
+  objs=[{'sections':['kprobe/dma_b','tp_btf/sched_switch','iter/dmabuf','fuse/media','schedcls/ingress','tracepoint/sched/sched_switch','sockops/established','.BTF','.BTF.ext']}]
   cfg={'CONFIG_KPROBES':'not-set','CONFIG_DEBUG_INFO_BTF':'not-present-in-defconfig','CONFIG_FUSE_FS':'y','CONFIG_NET_CLS_BPF':'y','CONFIG_BPF_EVENTS':'y'}
   r=assess_bpf_config(objs,cfg)
   self.assertEqual(1,r['program_section_prefix_counts']['kprobe'])
