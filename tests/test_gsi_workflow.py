@@ -32,6 +32,6 @@ class GsiWorkflowTests(unittest.TestCase):
   self.assertNotIn('https://\\${SRV}.gofile.io',text)
  def test_image_sha256_summary_avoids_shell_command_substitution(self):
   text=WORKFLOW.read_text()
-  self.assertIn('echo "SHA256: $SHA"',text)
+  self.assertIn("printf 'SHA256: %s\\n' \"$SHA\"",text)
   self.assertNotIn('echo "SHA256: `$SHA`"',text)
 if __name__=='__main__':unittest.main()
