@@ -93,8 +93,12 @@ def round2_hal(root,vendor_root=None):
   for p in sorted((p for p in walk_files(base) if p.suffix.lower()=='.xml'),key=lambda x:str(x)):
    try:
     doc=ET.parse(p).getroot()
+    root_tag=doc.tag.split('}')[-1].lower()
+    kind='matrix' if 'matrix' in root_tag or 'compatibility_matrix' in p.name.lower() else 'manifest'
     for h in doc.iter():
-     if h.tag.split('}')[-1]!='hal' or not h.attrib.get('name'): continue
+     if h.tag.split('}')[-1]!='hal': continue
+     package=h.attrib.get('name') or next(((x.text or '').strip() for x in h if x.tag.split('}')[-1]=='name' and (x.text or '').strip()),None)
+     if not package: continue
      rel=p.relative_to(base).as_posix()
      versions=[(x.text or '').strip() for x in h if x.tag.split('}')[-1]=='version' and (x.text or '').strip()]
      fqnames=[(x.text or '').strip() for x in h if x.tag.split('}')[-1]=='fqname' and (x.text or '').strip()]
@@ -103,11 +107,12 @@ def round2_hal(root,vendor_root=None):
      for it in h:
       if it.tag.split('}')[-1]=='interface':
        interfaces.append({'name':it.attrib.get('name'),'instances':[(q.text or '').strip() for q in it if q.tag.split('}')[-1]=='instance']})
-     entries.append({'file':rel,'package':h.attrib['name'],'format':h.attrib.get('format'),'transport':tr,'versions':versions,'fqnames':fqnames,'interfaces':interfaces})
+     entries.append({'kind':kind,'file':rel,'package':package,'format':h.attrib.get('format'),'transport':tr,'versions':versions,'fqnames':fqnames,'interfaces':interfaces})
    except (ET.ParseError,OSError) as exc:
     if p.name.lower().startswith(('manifest','compatibility_matrix')) or 'vintf' in str(p).lower():
      errors.append({'file':str(p),'error':str(exc)})
   return entries,errors
+
  def abi_of(p):
   parts=p.parts
   if 'lib64' in parts: return '64-bit'
@@ -157,18 +162,14 @@ def round2_hal(root,vendor_root=None):
   if not vendor_root.is_dir(): raise ValueError('--vendor-tree must be an extracted directory')
   vendor_vintf,vendor_vintf_errors=read_vintf(vendor_root)
   vendor_so=relevant_so(vendor_root)
-  target_keys={(x['package'],tuple(x['versions']),x.get('transport'),tuple(x['fqnames'])) for x in target_vintf}
-  vendor_keys={(x['package'],tuple(x['versions']),x.get('transport'),tuple(x['fqnames'])) for x in vendor_vintf}
-  def by_abi(items,key):
-   out={}
-   for item in items:
-    if item.get('readelf_status')=='ok' and item.get(key): out.setdefault(item['abi'],set()).add(item[key])
-   return out
+  def vintf_key(x):
+   return (x.get('kind','manifest'),x['package'],tuple(x['versions']),x.get('transport'),tuple(x['fqnames']))
+  target_keys={vintf_key(x) for x in target_vintf}
+  vendor_keys={vintf_key(x) for x in vendor_vintf}
   target_names=by_abi(target_so,'basename'); vendor_names=by_abi(vendor_so,'basename')
   target_sonames=by_abi(target_so,'soname'); vendor_sonames=by_abi(vendor_so,'soname')
   def diff_by_abi(left,right):
    return {abi:sorted(left.get(abi,set())-right.get(abi,set())) for abi in sorted(set(left)|set(right))}
-  # Dependency presence must use every shared object, not only the HAL-filtered subset.
   providers={}
   for base in (root,vendor_root):
    for p in walk_files(base):
@@ -181,14 +182,22 @@ def round2_hal(root,vendor_root=None):
     for needed in lib['needed']:
      if needed not in providers.get(lib['abi'],set()):
       unresolved.append({'object':lib['path'],'needed':needed,'scope':scope,'abi':lib['abi'],'status':'basename-not-found-in-either-tree-for-same-abi'})
+  def display_keys(keys,kind=None):
+   return [{'kind':x[0],'package':x[1],'versions':list(x[2]),'transport':x[3],'fqnames':list(x[4])} for x in sorted(keys,key=repr) if kind is None or x[0]==kind]
+  manifest_system_only=target_keys-vendor_keys
+  manifest_vendor_only=vendor_keys-target_keys
   result['vendor_comparison']={'vendor_vintf':vendor_vintf,'vendor_vintf_errors':vendor_vintf_errors,'vendor_hal_elf':vendor_so,
-   'system_only_vintf':[{'package':x[0],'versions':list(x[1]),'transport':x[2],'fqnames':list(x[3])} for x in sorted(target_keys-vendor_keys,key=repr)],
-   'vendor_only_vintf':[{'package':x[0],'versions':list(x[1]),'transport':x[2],'fqnames':list(x[3])} for x in sorted(vendor_keys-target_keys,key=repr)],
+   'system_only_vintf':display_keys(manifest_system_only),'vendor_only_vintf':display_keys(manifest_vendor_only),
+   'system_only_manifest_hal':display_keys(manifest_system_only,'manifest'),
+   'vendor_only_manifest_hal':display_keys(manifest_vendor_only,'manifest'),
+   'system_only_matrix_hal':display_keys(manifest_system_only,'matrix'),
+   'vendor_only_matrix_hal':display_keys(manifest_vendor_only,'matrix'),
    'system_hal_library_basenames_missing_from_vendor_by_abi':diff_by_abi(target_names,vendor_names),
    'vendor_hal_library_basenames_missing_from_system_by_abi':diff_by_abi(vendor_names,target_names),
    'system_sonames_missing_from_vendor_by_abi':diff_by_abi(target_sonames,vendor_sonames),
    'vendor_sonames_missing_from_system_by_abi':diff_by_abi(vendor_sonames,target_sonames),
    'needed_basename_unresolved':unresolved[:1000],'needed_basename_unresolved_count':len(unresolved)}
+
   sys_link=round1_linker(root); ven_link=round1_linker(vendor_root)
   result['linker_comparison']={'system_config_files':sys_link.get('config_files',[]),'vendor_config_files':ven_link.get('config_files',[]),
    'system_namespace_sections':[x.get('section') for x in sys_link.get('sections',[]) if str(x.get('section','')).startswith('namespace.')],
