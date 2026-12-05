@@ -24,7 +24,8 @@ class PairAssessmentTests(unittest.TestCase):
         script=Path(__file__).resolve().parents[1]/"tools/a31_pair_assessment.py"
         result=subprocess.run([sys.executable,str(script),
             "--vendor-root",str(self.vendor),"--system-root",str(self.system),
-            "--target-model","SM-A315F","--kernel","4.14.357","--kernel-bpf-backport","5.15","--kernel-test-status","openwrt_only",
+            "--target-model","SM-A315F","--kernel","4.14.186","--kernel-bpf-backport","5.4","--kernel-test-status","not_tested",
+            "--reference-kernel","4.14.357","--reference-kernel-bpf-backport","5.15","--reference-kernel-test-status","openwrt_only",
             "--report",str(self.report)],capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         report=json.loads(self.report.read_text())
@@ -38,8 +39,13 @@ class PairAssessmentTests(unittest.TestCase):
         self.assertIn("vendor_variant_mismatch",ids)
         self.assertIn("android17_kernel_bpf_compatibility",ids)
         self.assertIn("kernel_bpf_backport_unverified",ids)
-        self.assertEqual(report["target"]["reported_bpf_backport"],"5.15")
-        self.assertEqual(report["target"]["kernel_test_status"],"openwrt_only")
+        self.assertEqual(report["target"]["kernel"],"4.14.186")
+        self.assertEqual(report["target"]["reported_bpf_backport"],"5.4")
+        self.assertEqual(report["target"]["kernel_test_status"],"not_tested")
+        self.assertEqual(report["kernel_reference"]["kernel"],"4.14.357")
+        self.assertEqual(report["kernel_reference"]["reported_bpf_backport"],"5.15")
+        self.assertEqual(report["kernel_reference"]["test_status"],"openwrt_only")
+        self.assertIn("openwrt_kernel_reference_not_android_proof",{x["id"] for x in report["review_candidates"]})
         self.assertEqual(report["automatic_mutations"],[])
         self.assertEqual(report["boot_compatibility"],"NOT_ASSESSED")
 

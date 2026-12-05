@@ -50,12 +50,18 @@ def main():
     ap.add_argument("--vendor-root",required=True,type=Path)
     ap.add_argument("--system-root",required=True,type=Path)
     ap.add_argument("--target-model",default="SM-A315F")
-    ap.add_argument("--kernel",default="4.14.357")
-    ap.add_argument("--kernel-bpf-backport",default="5.15",
+    ap.add_argument("--kernel",default="4.14.186")
+    ap.add_argument("--kernel-bpf-backport",default="5.4",
                     help="Reported BPF backport baseline; operator-supplied unless independently verified")
     ap.add_argument("--kernel-evidence",default="operator_supplied_unverified",
                     choices=("operator_supplied_unverified","source_verified","device_verified"))
     ap.add_argument("--kernel-test-status",default="not_tested",
+                    choices=("not_tested","openwrt_only","android_device_tested"))
+    ap.add_argument("--reference-kernel",default="4.14.357",
+                    help="Separate OpenWrt/reference kernel; not the Android target kernel")
+    ap.add_argument("--reference-kernel-bpf-backport",default="5.15",
+                    help="Reported BPF baseline on the separate reference kernel")
+    ap.add_argument("--reference-kernel-test-status",default="openwrt_only",
                     choices=("not_tested","openwrt_only","android_device_tested"))
     ap.add_argument("--report",required=True,type=Path)
     a=ap.parse_args()
@@ -225,12 +231,18 @@ def main():
                                    "reported_bpf_backport":a.kernel_bpf_backport,
                                    "kernel_evidence":a.kernel_evidence,
                                    "kernel_test_status":a.kernel_test_status},
-                       "action":"Do not infer BPF capability from the 4.14 base version alone. The reported 5.15 BPF backport must be verified against the exact A31 Android kernel source/config/patches; OpenWrt-only evidence is not proof of the Android boot kernel. Run the actual System BPF objects through that kernel's verifier. Check epoll_pwait2 syscall support separately; a BPF backport does not imply syscall 441 was backported."})
+                       "action":"Do not infer BPF capability from the 4.14 base version alone. Reported BPF 5.4 support must be verified against the exact A31 Android kernel source/config/patches; do not infer capabilities from the 4.14 base version. Run the actual System BPF objects through that kernel's verifier. Check epoll_pwait2 syscall support separately; a BPF backport does not imply syscall 441 was backported."})
         if a.kernel_evidence=="operator_supplied_unverified":
             review.append({"id":"kernel_bpf_backport_unverified","severity":"medium",
                            "evidence":{"reported_bpf_backport":a.kernel_bpf_backport,
                                        "kernel_test_status":a.kernel_test_status},
-                           "action":"User reports an OpenWrt 4.14.357 tree with BPF 5.15; A31 Android runtime has not been tested. Keep this as an explicit lead, not a verified runtime capability."})
+                           "action":"Target A31 Android BPF 5.4 is reported but not yet source/device verified. Keep it as an explicit lead, not a verified runtime capability."})
+    if a.reference_kernel:
+        review.append({"id":"openwrt_kernel_reference_not_android_proof","severity":"info",
+                       "evidence":{"kernel":a.reference_kernel,
+                                   "reported_bpf_backport":a.reference_kernel_bpf_backport,
+                                   "test_status":a.reference_kernel_test_status},
+                       "action":"This is a separate reference kernel. OpenWrt-only testing does not establish compatibility of the A31 Android boot kernel."})
     if required_mapping and not mapping_present:
         review.append({"id":"selinux_mapping_missing","severity":"high","evidence":{"vendor_policy_version":vendor_policy_version,"required_mapping":required_mapping,"system_mapping_files":mapping_files},
                        "action":"Do not copy mappings blindly; validate split-policy inputs and secilc compilation."})
@@ -259,6 +271,10 @@ def main():
                 "reported_bpf_backport":a.kernel_bpf_backport,
                 "kernel_evidence":a.kernel_evidence,
                 "kernel_test_status":a.kernel_test_status},
+      "kernel_reference":{"kernel":a.reference_kernel,
+                           "reported_bpf_backport":a.reference_kernel_bpf_backport,
+                           "test_status":a.reference_kernel_test_status,
+                           "role":"separate_reference_not_android_target"},
       "system":{"sdk":sdk,"fingerprint":sys_fp,"vndk":first(sp,"ro.vndk.version"),
                 "property_file_count":len({x["file"] for rows in sp.values() for x in rows}),
                 "build_property_files":sorted({x["file"] for rows in sp.values() for x in rows})},

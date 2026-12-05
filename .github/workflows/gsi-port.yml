@@ -652,8 +652,10 @@ jobs:
           if [ -d vendor-root/etc/selinux ]; then
             sudo python3 ../kit/tools/system_tree_audit.py vendor-root --report vendor-tree-audit.json --props-report vendor-tree-audit.txt
             sudo python3 ../kit/tools/a31_pair_assessment.py --system-root sysroot --vendor-root vendor-root \
-              --target-model SM-A315F --kernel 4.14.357 --kernel-bpf-backport 5.15 \
-              --kernel-evidence operator_supplied_unverified --kernel-test-status openwrt_only \
+              --target-model SM-A315F --kernel 4.14.186 --kernel-bpf-backport 5.4 \
+              --kernel-evidence operator_supplied_unverified --kernel-test-status not_tested \
+              --reference-kernel 4.14.357 --reference-kernel-bpf-backport 5.15 \
+              --reference-kernel-test-status openwrt_only \
               --report a31-pair-assessment.json
             sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --vendor-tree vendor-root --vendor-identity "SM-A315F/A315FXXS5DXB1" --vendor-role target-match --scan-apex-payloads --output hal-elf-linker-audit.json
             # Cross-partition audits use the exact A315F target Vendor tree read-only.
