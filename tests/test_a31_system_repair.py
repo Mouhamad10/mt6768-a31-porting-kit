@@ -104,7 +104,7 @@ class RepairTests(unittest.TestCase):
    (vendor/'lib/libaudio_hal.so').write_bytes(b'32')
    r=round2_hal(system,vendor)
    self.assertEqual('a31-hal-compat-evidence-v3',r['schema'])
-   self.assertEqual([],r['vendor_comparison']['system_hal_library_basenames_missing_from_vendor_by_abi'].get('32-bit',[]))
+   self.assertEqual([],r['vendor_comparison']['system_candidate_library_basenames_absent_from_vendor_tree_by_abi'].get('32-bit',[]))
  def test_vintf_comparison_keeps_aidl_interface_instances_distinct(self):
   with tempfile.TemporaryDirectory() as td:
    root=pathlib.Path(td); system=root/'system'; vendor=root/'vendor'
