@@ -531,6 +531,7 @@ jobs:
             --output bpf-system-audit.json \
             --objdump "$OBJDUMP" --readelf readelf --bpftool bpftool
           sudo python3 ../kit/tools/bpf_boot_chain_audit.py sysroot \
+            --apex-root bpf-system-audit-work \
             --output bpf-boot-chain-audit.json
           sudo chown "$USER":"$USER" bpf-system-audit.json bpf-boot-chain-audit.json
           python3 - <<'PY'
