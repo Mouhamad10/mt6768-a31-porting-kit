@@ -105,6 +105,11 @@ class BpfSystemAuditTests(unittest.TestCase):
             with self.subTest(section=section):
                 self.assertEqual(MOD.classify_program_section(section), expected)
 
+    def test_parse_loader_version_section(self):
+        self.assertEqual(MOD.parse_loader_version_section(struct.pack("<I",47)),47)
+        self.assertIsNone(MOD.parse_loader_version_section(None))
+        self.assertIsNone(MOD.parse_loader_version_section(b"bad"))
+
     def test_parse_current_netbpfload_map_definitions(self):
         raw=struct.pack("<IIIIIIII",1,4,8,256,0,0,0,0)
         raw+=struct.pack("<IIII",42,0x10000,0x50400,0x60000)
