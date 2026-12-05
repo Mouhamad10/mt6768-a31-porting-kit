@@ -398,7 +398,7 @@ def classify_object_map_metadata(android_maps_present: bool, legacy_raw: bytes |
 
 
 def parse_bpf_map_defs(raw: bytes | None, symbols: list[str],
-                        map_type_enum: dict[str, int], target_kver: int = 0x504BA,
+                        map_type_enum: dict[str, int], target_kver: int = 0x040E00BA,
                         loader_version: int = 47) -> tuple[str, list[dict]]:
     """Parse the AOSP NetBpfLoad v47 bpf_map_def ABI (120 bytes)."""
     if raw is None:
@@ -436,7 +436,7 @@ def parse_bpf_map_defs(raw: bytes | None, symbols: list[str],
             "min_kver_text":format_kver(min_kver),"max_kver_text":format_kver(max_kver),
             "selinux_context":selinux,"pin_subdir":pin,"shared":shared,
             "ignore_flags":flags,"ignore_on_aarch64":bool(flags&0x10),
-            "active_for_5_4_186_loader_47":active,"skip_reasons":reason,
+            "active_for_target_kernel_loader":active,"skip_reasons":reason,
         })
     return "parsed",defs
 
@@ -498,6 +498,22 @@ def format_kver(value: int) -> str:
     return f"{(value>>16)&0xFFFF}.{(value>>8)&0xFF}.{value&0xFF}"
 
 
+def parse_kernel_version_from_makefile(source: Path | None) -> int | None:
+    if source is None:
+        return None
+    makefile = source / "Makefile"
+    if not makefile.is_file():
+        return None
+    text = makefile.read_text(errors="replace")
+    values = {}
+    for key in ("VERSION", "PATCHLEVEL", "SUBLEVEL"):
+        match = re.search(rf"(?m)^{key}\\s*=\\s*(\\d+)", text)
+        if not match:
+            return None
+        values[key] = int(match.group(1))
+    return (values["VERSION"] << 24) | (values["PATCHLEVEL"] << 16) | values["SUBLEVEL"]
+
+
 def parse_section_symbols(readelf_text: str, section_index: int | None, suffix: str | None = None) -> list[str]:
     if section_index is None:
         return []
@@ -555,8 +571,8 @@ def kernel_features(source: Path | None, config_path: Path | None = None) -> dic
         p = source / path
         return p.is_file() and token in p.read_text(errors="replace")
     return {
-        "kernel_release": (source / "Makefile").read_text(errors="replace").split("SUBLEVEL = ")[-1].splitlines()[0].strip()
-            if (source / "Makefile").is_file() and "SUBLEVEL = " in (source / "Makefile").read_text(errors="replace") else None,
+        "kernel_release": format_kver(parse_kernel_version_from_makefile(source)) if parse_kernel_version_from_makefile(source) is not None else None,
+        "kernel_version": parse_kernel_version_from_makefile(source),
         "helper_ids": {str(k): v for k, v in helpers.items()},
         "helper_proto_symbols": collect_helper_proto_symbols(source),
         "helper_proto_references": collect_helper_proto_references(source),
@@ -607,7 +623,8 @@ def extract_apex_payload(apex: Path, dest: Path) -> dict:
 
 
 def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objcopy: str,
-                        map_enum: dict[str, int], helper_ids: dict[int, str]) -> dict:
+                        map_enum: dict[str, int], helper_ids: dict[int, str],
+                        target_kver: int = 0x040E00BA) -> dict:
     rc, hdr, err = run_cmd([readelf, "-W", "-h", "-S", "-n", str(path)], 30)
     if rc != 0:
         return {"path": path.relative_to(root).as_posix(), "status": "readelf_failed", "error": err[-1000:]}
@@ -647,6 +664,9 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
     map_symbols = parse_section_symbols(sym_text, maps_index) if sym_rc == 0 else []
     maps_status, map_definitions = classify_object_map_metadata(
         android_maps_present, maps_raw, map_symbols, map_enum)
+    if not android_maps_present and maps_raw is not None:
+        maps_status, map_definitions = parse_bpf_map_defs(
+            maps_raw, map_symbols, map_enum, target_kver=target_kver)
 
     btf_maps = []
     btf_status = "absent"
@@ -672,7 +692,8 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
             break
     progs_raw = extract_elf_section(path, ".progs", objcopy) if ".progs" in sections else None
     prog_symbols = parse_progs_symbols(sym_text, progs_index) if sym_rc == 0 else []
-    progs_status, program_definitions = parse_bpf_prog_defs(progs_raw, prog_symbols, programs)
+    progs_status, program_definitions = parse_bpf_prog_defs(
+        progs_raw, prog_symbols, programs, target_kver=target_kver)
     if progs_raw is None and android_progs_present:
         # Newer Android connectivity objects use .android_progs/.android_maps.
         # Their records are not the legacy 92/120-byte ABI parsed above. Preserve
@@ -755,6 +776,9 @@ def main() -> int:
                 scan_roots.append((Path(result["tree"]), origin))
     kfeatures = kernel_features(a.kernel_source.resolve() if a.kernel_source else None,
                                 a.kernel_config.resolve() if a.kernel_config else None)
+    target_kver = kfeatures.get("kernel_version") if kfeatures else None
+    if target_kver is None:
+        target_kver = 0x040E00BA  # A31 SM-A315F source baseline: Linux 4.14.186
     dfeatures = kernel_features(a.donor_source.resolve() if a.donor_source else None)
     objects = []
     seen = set()
@@ -768,7 +792,8 @@ def main() -> int:
             seen.add(key)
             item=inspect_bpf_object(p, scan, a.objdump, a.readelf, a.objcopy,
                                      parse_enum((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace"), "bpf_map_type") if a.kernel_source else {},
-                                     parse_helper_ids((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace")) if a.kernel_source else {})
+                                     parse_helper_ids((a.kernel_source / "include/uapi/linux/bpf.h").read_text(errors="replace")) if a.kernel_source else {},
+                                     target_kver=target_kver)
             item["origin"]=origin
             objects.append(item)
     bpf_objects = [x for x in objects if x.get("status") == "bpf_elf"]
@@ -889,8 +914,8 @@ def main() -> int:
     apex_objects_invalid_maps=[o["path"] for o in apex_active_loader_objects if o.get("maps_loader_section_present") and o.get("maps_status")!="parsed"]
     apex_objects_missing_maps_section=[o["path"] for o in apex_active_loader_objects if o.get("maps") and not o.get("maps_loader_section_present")]
     apex_map_defs=[d for o in apex_active_loader_objects for d in o.get("map_definitions",[])]
-    apex_active_map_defs=[d for d in apex_map_defs if d.get("active_for_5_4_186_loader_47")]
-    apex_skipped_map_defs=[d for d in apex_map_defs if not d.get("active_for_5_4_186_loader_47")]
+    apex_active_map_defs=[d for d in apex_map_defs if d.get("active_for_target_kernel_loader")]
+    apex_skipped_map_defs=[d for d in apex_map_defs if not d.get("active_for_target_kernel_loader")]
     apex_active_missing_map_types=[d for d in apex_active_map_defs if d.get("map_type")=="UNKNOWN"]
     apex_active_bad_maps=[d for d in apex_active_map_defs if d.get("zero")!=0]
     apex_program_defs=[d for o in apex_active_loader_objects for d in o.get("program_definitions",[])]
@@ -991,14 +1016,14 @@ def main() -> int:
         "objects_with_unresolved_map_metadata":apex_unresolved_maps,
         "objects_missing_or_invalid_progs_metadata":apex_objects_missing_progs,
         "program_definitions_count":len(apex_program_defs),
-        "active_programs_for_5_4_186_loader_47":len(apex_active_program_defs),
+        "active_programs_for_target_kernel_loader":len(apex_active_program_defs),
         "programs_skipped_by_kernel_or_loader_range":apex_version_skipped_program_defs,
         "active_unsupported_mandatory_programs":apex_active_unsupported_mandatory,
         "active_unsupported_optional_programs":apex_active_unsupported_optional,
         "objects_with_invalid_maps_metadata":apex_objects_invalid_maps,
         "objects_with_map_defs_but_no_loader_maps_section":apex_objects_missing_maps_section,
         "map_definitions_count":len(apex_map_defs),
-        "active_maps_for_5_4_186_loader_47":apex_active_map_defs,
+        "active_maps_for_target_kernel_loader":apex_active_map_defs,
         "maps_skipped_by_kernel_or_loader_range":apex_skipped_map_defs,
         "active_map_types_missing_from_kernel_uapi":apex_active_missing_map_types,
         "active_map_definitions_with_nonzero_zero_field":apex_active_bad_maps,
@@ -1010,6 +1035,8 @@ def main() -> int:
         "system_root": str(root),
         "kernel_source": str(a.kernel_source.resolve()) if a.kernel_source else None,
         "kernel_config": str(a.kernel_config.resolve()) if a.kernel_config else None,
+        "target_kernel_version": format_kver(target_kver),
+        "target_kernel_version_encoded": target_kver,
         "donor_source": str(a.donor_source.resolve()) if a.donor_source else None,
         "apex_payloads": apex_results,
         "bpf_object_count": len(bpf_objects),
