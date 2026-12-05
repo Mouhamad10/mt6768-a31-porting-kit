@@ -206,11 +206,17 @@ jobs:
             sudo env SYSROOT=sysroot LCD_DENSITY="$LCD_DENSITY" python3 ../kit/gsi/compat_engine.py
             sudo chown "$USER":"$USER" compat-report.json
             cp compat-report.json dist-compat-report.json
-            # Keep the detailed report in the workspace, but do not print it into the Actions summary.
+            sudo python3 ../kit/tools/apex_audit.py sysroot --report apex-audit.json > apex-audit.stdout
+            sudo chown "$USER":"$USER" apex-audit.json
+            cp apex-audit.json dist-apex-audit.json
+            # Keep detailed reports in the workspace/artifact, not the Actions summary.
           else
-            echo "Compatibility stages were skipped only if no extracted writable tree was available."
-            echo '{"stages":[{"stage":"all","status":"skipped","reason":"image passthrough or mount unavailable"}]}' > dist-compat-report.json
+            echo "Compatibility stages were skipped because this filesystem is preserved unchanged."
+            echo '{"stages":[{"stage":"all","status":"skipped","reason":"filesystem passthrough; tree editing is unsupported"}]}' > dist-compat-report.json
+            echo '{"schema":"a31-apex-audit-v1","count":0,"items":[],"status":"not-run-filesystem-passthrough"}' > dist-apex-audit.json
           fi
+          cp dist-compat-report.json work/dist/compat-report.json
+          cp dist-apex-audit.json work/dist/apex-audit.json
 
       - name: Repack image-only output
         env:
