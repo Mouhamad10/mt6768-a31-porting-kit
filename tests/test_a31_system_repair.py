@@ -44,7 +44,7 @@ class RepairTests(unittest.TestCase):
    (system/'etc/vintf/manifest.xml').write_text(xml)
    (vendor/'etc/vintf/manifest.xml').write_text(xml.replace('1.0','2.0'))
    r=round2_hal(system,vendor)
-   self.assertEqual('a31-hal-compat-evidence-v2',r['schema'])
+   self.assertEqual('a31-hal-compat-evidence-v3',r['schema'])
    self.assertEqual(['1.0'],r['target_vintf'][0]['versions'])
    self.assertEqual('hwbinder',r['target_vintf'][0]['transport'])
    self.assertEqual(1,len(r['vendor_comparison']['system_only_manifest_hal']))
