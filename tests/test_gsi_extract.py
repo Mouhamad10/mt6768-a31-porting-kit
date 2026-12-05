@@ -1,4 +1,4 @@
-import gzip, pathlib, tempfile, zipfile, unittest, lzma, io, hashlib
+import gzip, pathlib, tempfile, zipfile, unittest, lzma, io, hashlib, tarfile
 from unittest.mock import patch
 from tools.gsi_extract import normalize, sparse_size
 class ExtractTests(unittest.TestCase):
@@ -66,6 +66,14 @@ class ExtractTests(unittest.TestCase):
    with zipfile.ZipFile(s,'w') as z:z.writestr('release-notes.txt',b'notes');z.writestr('payload.bin',payload)
    r=normalize(s,root/'out')
    self.assertEqual(r['selected_member'],'payload.bin')
+   self.assertEqual((root/'out/system.img').read_bytes(),payload)
+ def test_tar_archive_generic_member_fallback(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'vendor.tar';payload=self.payload()
+   with tarfile.open(s,'w') as t:
+    info=tarfile.TarInfo('image-data.bin');info.size=len(payload);t.addfile(info,io.BytesIO(payload))
+   r=normalize(s,root/'out')
+   self.assertEqual(r['selected_member'],'image-data.bin')
    self.assertEqual((root/'out/system.img').read_bytes(),payload)
  def test_f2fs_and_unknown_filesystems_are_preserved(self):
   with tempfile.TemporaryDirectory() as d:
