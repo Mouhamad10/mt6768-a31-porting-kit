@@ -700,17 +700,32 @@ def main() -> int:
     work.mkdir(parents=True, exist_ok=True)
     apex_results = []
     scan_roots = [(root, "system")]
-    apex_dir = root / "apex"
-    if not apex_dir.is_dir():
-        apex_dir = root / "system/apex"
-    if apex_dir.is_dir():
+    # A mounted Android root can contain an empty /apex mountpoint alongside
+    # the actual APEX container files under /system/apex. Scan both: preferring
+    # root/apex merely because the mountpoint exists silently skipped every
+    # on-disk APEX payload in the GSI.
+    apex_dirs = []
+    seen_apex_dirs = set()
+    for candidate in (root / "apex", root / "system/apex"):
+        if candidate.is_dir():
+            resolved = candidate.resolve()
+            if resolved not in seen_apex_dirs:
+                seen_apex_dirs.add(resolved)
+                apex_dirs.append(candidate)
+    seen_apex_files = set()
+    for apex_dir in apex_dirs:
         for apex in sorted(apex_dir.iterdir()):
             if not apex.is_file() or apex.suffix != ".apex" or not APEX_RE.search(apex.name):
                 continue
+            resolved_apex = apex.resolve()
+            if resolved_apex in seen_apex_files:
+                continue
+            seen_apex_files.add(resolved_apex)
             result = extract_apex_payload(apex, work / apex.stem)
             apex_results.append(result)
             if result.get("status") == "extracted":
-                scan_roots.append((Path(result["tree"]), apex.stem))
+                origin = apex.stem.removesuffix("_compressed")
+                scan_roots.append((Path(result["tree"]), origin))
     kfeatures = kernel_features(a.kernel_source.resolve() if a.kernel_source else None,
                                 a.kernel_config.resolve() if a.kernel_config else None)
     dfeatures = kernel_features(a.donor_source.resolve() if a.donor_source else None)
