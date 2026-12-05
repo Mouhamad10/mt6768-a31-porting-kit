@@ -57,7 +57,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: sudo apt-get update && sudo apt-get install -y binutils python3-yaml
+      - run: python -m pip install pyyaml
+      - run: sudo apt-get update && sudo apt-get install -y binutils
       - run: python -m unittest discover -s tests -p 'test_port_pipeline.py' -v
       - run: python -m unittest discover -s tests -p 'test_subsystem_intelligence.py' -v
       - run: python -m unittest discover -s tests -p 'test_vintf_compare.py' -v
