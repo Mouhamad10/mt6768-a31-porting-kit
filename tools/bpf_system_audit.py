@@ -466,11 +466,11 @@ def main() -> int:
         "BPF_PROG_TYPE_SOCK_OPS": ("CONFIG_CGROUP_BPF",),
         "BPF_PROG_TYPE_FUSE": ("CONFIG_FUSE_BPF",),
     }
-    missing_program_configs = [
+    missing_program_configs = ([
         {"program_type": ptype, "required_config": option, "actual": config.get(option, "UNKNOWN")}
         for ptype in required_programs for option in config_requirements.get(ptype, ())
         if config.get(option) != "y"
-    ]
+    ] if a.kernel_config else [])
     uses_jmp32 = any(x.get("uses_jmp32") for x in bpf_objects)
     uses_ringbuf = "BPF_MAP_TYPE_RINGBUF" in required_maps or any(
         h["name"].startswith("ringbuf_") for o in bpf_objects for h in o.get("helper_calls", []))
