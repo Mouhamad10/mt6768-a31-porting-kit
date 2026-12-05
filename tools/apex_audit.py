@@ -11,6 +11,16 @@ def digest_file(path):
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
+def member_digest(z, info, cap=4*1024*1024):
+    if info.file_size>cap:return None
+    h=hashlib.sha256();total=0
+    with z.open(info) as stream:
+        for chunk in iter(lambda:stream.read(1024*1024),b""):
+            total+=len(chunk)
+            if total>cap:return None
+            h.update(chunk)
+    return h.hexdigest()
+
 def inspect_one(path):
     path=pathlib.Path(path)
     item={"path":str(path),"size":path.stat().st_size,"sha256":None,"container":"unknown","status":"opaque","members":[],"errors":[]}
@@ -22,7 +32,7 @@ def inspect_one(path):
         with zipfile.ZipFile(path) as z:
             infos=[i for i in z.infolist() if not i.is_dir()]
             names=[i.filename for i in infos]
-            item["members"]=[{"name":i.filename,"size":i.file_size,"sha256":digest(z.read(i)) if i.file_size<=64*1024*1024 else None} for i in infos[:500]]
+            item["members"]=[{"name":i.filename,"size":i.file_size,"sha256":member_digest(z,i) if pathlib.PurePosixPath(i.filename).name in ("apex_manifest.pb","apex_pubkey","apex_build_info.pb","AndroidManifest.xml","original_apex") else None} for i in infos[:500]]
             if path.suffix.lower()==".capex" or "original_apex" in names:
                 item["container"]="capex"
                 original=[i for i in infos if pathlib.PurePosixPath(i.filename).name=="original_apex"]
@@ -56,5 +66,5 @@ def audit_tree(root):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("tree");p.add_argument("--report",default="apex-audit.json");a=p.parse_args()
-    result=audit_tree(a.tree);pathlib.Path(a.report).write_text(json.dumps(result,indent=2)+"\\n");print(json.dumps(result,indent=2))
+    result=audit_tree(a.tree);pathlib.Path(a.report).write_text(json.dumps(result,indent=2)+"\n");print(json.dumps(result,indent=2))
 if __name__=="__main__":main()
