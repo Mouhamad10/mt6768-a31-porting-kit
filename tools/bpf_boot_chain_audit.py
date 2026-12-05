@@ -85,7 +85,9 @@ def audit(root: Path, apex_root: Path | None = None) -> dict:
     netd_services=[s for s in services if s["name"]=="netd"]
     all_text=[]
     for p in sorted(set(rc_files)):
-        try: all_text.append((p.relative_to(root).as_posix(),p.read_text(errors="replace")))
+        try:
+            rel=p.relative_to(root).as_posix() if p.is_relative_to(root) else "apex-extracted/"+p.relative_to(apex_root).as_posix()
+            all_text.append((rel,p.read_text(errors="replace")))
         except OSError: pass
     prop_waits=[]; prop_sets=[]
     for rel,content in all_text:
