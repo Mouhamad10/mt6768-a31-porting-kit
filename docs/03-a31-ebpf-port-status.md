@@ -39,6 +39,26 @@ The A31 `kernel/bpf/verifier.c` is missing the newer BTF-ID and BPF-LSM verifier
 
 The donor `net/core/filter.c` also includes networking/BPF APIs absent from the A31 file, including BTF IDs, XDP socket, IPv6/FIB/flow dissector, TLS and additional socket/network integration. Therefore a broad donor copy of `filter.c` is explicitly unsafe without a dependency-ordered networking backport and target build.
 
+## A31 configuration constraints confirmed from target defconfig
+
+The target `arch/arm64/configs/a31_defconfig` (blob `9849f31fc26d57dd1ecb7fd448ad83d182d6a98b`) currently sets:
+- `CONFIG_CGROUP_BPF=y`
+- `CONFIG_BPF=y`, `CONFIG_BPF_SYSCALL=y`
+- `CONFIG_BPF_JIT=y`, `CONFIG_BPF_JIT_ALWAYS_ON=y`
+- `CONFIG_NET_CLS_BPF=y`
+- `CONFIG_BPF_EVENTS=y`
+- `CONFIG_FTRACE=y`, but `CONFIG_FUNCTION_TRACER` is disabled
+- `CONFIG_NET_ACT_BPF` is disabled
+- `CONFIG_BPF_STREAM_PARSER` is disabled
+
+Consequences:
+- Since `BPF_JIT_ALWAYS_ON=y`, verifier acceptance is not sufficient: the ARM64 JIT must correctly emit code for every instruction accepted by the verifier. Keep JIT and interpreter behavior aligned in tests; do not make a feature available in the verifier while leaving the arm64 JIT incomplete.
+- The donor's trampoline/dispatcher/struct_ops wiring cannot be enabled blindly. The target has function tracing disabled, so the required ftrace/trampoline prerequisites must be audited and intentionally configured before importing these features.
+- `NET_CLS_BPF` is enabled, which is directly relevant to the observed `schedcls_tether_downstream6_ether` program. `NET_ACT_BPF` being disabled is a separate capability and should not be switched on without proof that the userspace program set requires it.
+- Existing `CGROUP_BPF` and BPF events are already enabled; the missing capability is not simply “BPF disabled”.
+
+Target UAPI registration also confirms legacy map/program support (including sched_cls, cgroup, sockmap/sockhash and SK_STORAGE), but the inspected A31 UAPI does not declare `BPF_MAP_TYPE_RINGBUF`. The missing ringbuf implementation is therefore both a kernel object gap and a userspace-visible UAPI gap, not merely a Makefile omission.
+
 ## Required dependency groups (do not cherry-pick by filename)
 
 1. **Verifier + UAPI + BTF registration:** `include/uapi/linux/bpf.h`, `include/linux/bpf.h`, `include/linux/bpf_types.h`, `include/linux/bpf_verifier.h`, `kernel/bpf/{verifier,tnum,btf,syscall,helpers,disasm}.c`. Keep the ARM64 JIT path and confirm all instruction encodings/zero-extension behavior for arm64. Do not import ARM32 or x86-only JIT changes.
