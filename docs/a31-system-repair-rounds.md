@@ -61,3 +61,17 @@ The HAL comparison now traverses symlinked system/vendor directory trees safely,
 ### GSI workflow trigger coverage
 
 Changes to `tools/a31_system_repair.py`, `tools/linker_namespace_audit.py`, or its regression tests now trigger the real GSI workflow, not only unit-test CI. This ensures the updated audit implementation is exercised against the actual system image and A31 Lumi vendor donor.
+
+## Real GSI evidence snapshot — run #127 (baseline before latest scanner commits)
+
+Source: GitHub Actions run 47509536450, commit dddb9804cdad0f7622707b8bd5f6a464f0d3677f, artifact a31-system-audit-reports. The 20-stage audit and repair-report upload completed successfully. At the time this note was recorded, image repacking was still running; this report is audit evidence, not proof that the final image artifact had completed.
+
+- Input provenance: selected member system.img; no extraction transformations. Source SHA-256 5597c5ee62415174ea223dcb6e7ff7cd050eec917e03bbb2637bce01e1d67031; normalized image SHA-256 1cd493bd43fedaa7932c7d9b6825e90b28752049c9040d1a494f3687c1661a39.
+- INET: platform.xml already had the INTERNET -> inet mapping. Before/after SHA-256 matched; zero files changed by the repair rounds.
+- HAL/VINTF: 484 parsed VINTF HAL entries, zero VINTF XML parse errors, 895 target-system HAL-related ELF entries, 703 donor-vendor HAL-related ELF entries, and 25 matching init service declarations. Static manifest inventory differences: 31 system-only and 92 vendor-only entries; static matrix inventory differences: 270 system-only and 7 vendor-only entries. These are inventory deltas, not VINTF compatibility failures: a full framework/device matrix solver is not run here. ABI-scoped library basename deltas are candidate inventories, not a list of files safe to copy.
+- Linker: this baseline report recorded zero linker config files. A follow-up scanner change now traverses symlinked config directories; the baseline zero must not be interpreted as proof that the image has no linker configuration. The newer GSI run is required to validate that correction.
+- APEX/CAPEX: 53 APEX containers were structurally complete; no CAPEX container was found in this image. Container structure does not establish signature trust, payload ABI compatibility, activation or successful boot.
+- BPF: 37 ELF64 Linux-BPF objects were found. All 37 contained .BTF and .BTF.ext; 35 contained .maps. Section inventory includes tp_btf, iter, fuse, raw_tp, tracepoint, schedcls, skfilter and sockops. The selected A31 defconfig enables CONFIG_BPF, CONFIG_BPF_SYSCALL, CONFIG_BPF_JIT, CONFIG_BPF_JIT_ALWAYS_ON, CONFIG_CGROUP_BPF, CONFIG_NET_CLS_BPF and CONFIG_BPF_EVENTS; it disables CONFIG_NET_ACT_BPF and CONFIG_KPROBES, and does not contain CONFIG_DEBUG_INFO_BTF. Because this is only the source defconfig, it is a high-priority compatibility warning—not a verdict on the final built or currently booted kernel.
+- No unsafe changes: no HAL binary, linker namespace directive, APEX/CAPEX payload or BPF object/kernel code was modified. No physical A31 boot test is claimed.
+
+The subsequent commits 7ac5458, 125fbc8 and 58a12c8 refine ABI separation, BPF symlink traversal, and linker-config discovery. Their CI checks are evaluated separately; do not attribute those fixes to the older run #127 artifact.
