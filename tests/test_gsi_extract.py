@@ -1,4 +1,4 @@
-import gzip, pathlib, tempfile, zipfile, unittest, lzma, io, hashlib, tarfile
+import bz2, gzip, pathlib, tempfile, zipfile, unittest, lzma, io, hashlib, tarfile
 from unittest.mock import patch
 from tools.gsi_extract import normalize, sparse_size
 class ExtractTests(unittest.TestCase):
@@ -32,6 +32,19 @@ class ExtractTests(unittest.TestCase):
    self.assertEqual(hashlib.sha256(s.read_bytes()).hexdigest(),r['source_sha256'])
    self.assertNotEqual(r['source_sha256'],hashlib.sha256(payload).hexdigest())
 
+ def test_bzip2_normalized(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'payload.bz2';s.write_bytes(bz2.compress(self.payload()));r=normalize(s,root/'out')
+   self.assertEqual(r['transformations'],['bzip2']);self.assertEqual((root/'out/system.img').read_bytes(),self.payload())
+ def test_compressed_tar_archive_is_unpacked_in_two_stages(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);tarpath=root/'inner.tar'
+   with tarfile.open(tarpath,'w') as t:
+    payload=self.payload();info=tarfile.TarInfo('odd-name.bin');info.size=len(payload);t.addfile(info,io.BytesIO(payload))
+   s=root/'inner.tar.gz';s.write_bytes(gzip.compress(tarpath.read_bytes()));r=normalize(s,root/'out')
+   self.assertEqual(r['selected_member'],'odd-name.bin')
+   self.assertEqual(r['transformations'],['gzip','nested_archive_member'])
+   self.assertEqual((root/'out/system.img').read_bytes(),self.payload())
  def test_xz_normalized(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'payload.xz';s.write_bytes(lzma.compress(self.payload()));r=normalize(s,root/'out')
