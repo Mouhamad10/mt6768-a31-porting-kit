@@ -46,6 +46,28 @@ class BpfSystemAuditTests(unittest.TestCase):
         self.assertEqual(MOD.classify_program_section("xdp"), ("BPF_PROG_TYPE_XDP", "BPF_XDP"))
         self.assertEqual(MOD.classify_program_section(".BTF"), (None, None))
 
+    def test_classify_android_legacy_and_modern_section_aliases(self):
+        cases = {
+            "schedcls/ingress": ("BPF_PROG_TYPE_SCHED_CLS", None),
+            "schedcls/egress": ("BPF_PROG_TYPE_SCHED_CLS", None),
+            "skfilter/ingress": ("BPF_PROG_TYPE_SOCKET_FILTER", None),
+            "raw_tp/sched_switch": ("BPF_PROG_TYPE_RAW_TRACEPOINT", None),
+            "tp_btf/sched_switch": ("BPF_PROG_TYPE_TRACING", "BPF_TRACE_RAW_TP"),
+            "iter/dmabuf": ("BPF_PROG_TYPE_TRACING", "BPF_TRACE_ITER"),
+            "connect4/create": ("BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET4_CONNECT"),
+            "sendmsg6/create": ("BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_UDP6_SENDMSG"),
+            "recvmsg4/translate": ("BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_UDP4_RECVMSG"),
+            "fuse/media": ("BPF_PROG_TYPE_FUSE", None),
+            "syscall": ("BPF_PROG_TYPE_SYSCALL", None),
+            "tp/lock/contention": ("BPF_PROG_TYPE_TRACEPOINT", None),
+        }
+        for section, expected in cases.items():
+            with self.subTest(section=section):
+                self.assertEqual(MOD.classify_program_section(section), expected)
+
+    def test_unknown_program_section_is_not_misclassified(self):
+        self.assertEqual(MOD.classify_program_section("vendor_custom/unknown"), (None, None))
+
     def test_parse_alu32_jmp32_and_helper_calls(self):
         disassembly = """
         0000000000000000 <prog>:
