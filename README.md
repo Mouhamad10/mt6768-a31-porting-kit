@@ -389,3 +389,8 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 - Verified A31 kernel source branch `A315FXXS5DXB1` at commit `66a5095b691ea5df4c416eedc6fa11890e6ce622`; `build_kernel.sh` selects `a31_defconfig`; Makefile version is 4.14.186.
 - Added the exact source defconfig snapshot and provenance metadata to `evidence/`. The GSI audit parses it as a reference baseline, never as the final generated `.config`.
 - Baseline: BPF, syscall, JIT, JIT_ALWAYS_ON, cgroup BPF, classifier BPF, BPF events and eBPF JIT enabled; NET_ACT_BPF disabled; DEBUG_INFO_BTF absent from the defconfig. The audit surfaces these gaps without changing kernel or system BPF files.
+### Real-GSI parser correction
+
+- Fixed VINTF child `<name>` parsing and separated manifest HAL declarations from compatibility-matrix requirements.
+- Expanded BPF inventory to `.bpf` and `.o` objects, including ELF machine/class/section metadata, and installed binutils in the GSI runner for `readelf`.
+- The first real run confirmed INTERNET already mapped to `inet` and found 53 APEX/CAPEX containers; its zero HAL/BPF counts were detector limitations, not absence claims.

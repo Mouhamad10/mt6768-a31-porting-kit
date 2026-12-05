@@ -47,8 +47,8 @@ class RepairTests(unittest.TestCase):
    self.assertEqual('a31-hal-compat-evidence-v2',r['schema'])
    self.assertEqual(['1.0'],r['target_vintf'][0]['versions'])
    self.assertEqual('hwbinder',r['target_vintf'][0]['transport'])
-   self.assertEqual(1,len(r['vendor_comparison']['system_only_vintf']))
-   self.assertEqual(1,len(r['vendor_comparison']['vendor_only_vintf']))
+   self.assertEqual(1,len(r['vendor_comparison']['system_only_manifest_hal']))
+   self.assertEqual(1,len(r['vendor_comparison']['vendor_only_manifest_hal']))
  def test_a31_defconfig_is_reference_only_and_reports_bpf_gaps(self):
   with tempfile.TemporaryDirectory() as td:
    root=pathlib.Path(td); cfg=root/'a31_defconfig'
@@ -68,4 +68,22 @@ class RepairTests(unittest.TestCase):
    self.assertEqual(1,len(broken))
    self.assertEqual('broken-symlink',broken[0]['readelf_status'])
    self.assertEqual('missing-target.so',broken[0]['symlink_target'])
+ def test_vintf_child_name_is_parsed_and_matrix_is_separated(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td); p=root/'etc/vintf/manifest.xml'; p.parent.mkdir(parents=True)
+   p.write_text('<manifest><hal><name>android.hardware.foo</name><fqname>IFoo/default</fqname></hal></manifest>')
+   m=root/'etc/vintf/compatibility_matrix.xml'
+   m.write_text('<compatibility-matrix><hal><name>android.hardware.bar</name><version>1.0</version></hal></compatibility-matrix>')
+   r=round2_hal(root)
+   by_kind={x['kind']:x for x in r['target_vintf']}
+   self.assertEqual('android.hardware.foo',by_kind['manifest']['package'])
+   self.assertEqual('matrix',by_kind['matrix']['kind'])
+ def test_bpf_extension_objects_are_inventoried(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td); p=root/'system/etc/bpf/netd/test_prog.bpf'; p.parent.mkdir(parents=True)
+   p.write_bytes(b'not-an-elf-fixture')
+   r=round3_apex_bpf(root)
+   self.assertEqual(1,len(r['bpf_objects']))
+   self.assertEqual('.bpf',r['bpf_objects'][0]['extension'])
+   self.assertFalse(r['bpf_objects'][0]['elf'])
 if __name__=='__main__': unittest.main()

@@ -49,3 +49,7 @@ This is a verified build-input baseline, not the generated `out/.config` and not
 ## Dangling ELF symlink handling
 
 The Lumi-vendor comparison encountered a dangling `*.so` symlink in the GSI system tree (`DrmBigdata/lib/arm64/libsec_wvkprov_serverHal.so`). The previous scanner attempted to hash the symlink target and terminated the entire compatibility run. The scanner now records `broken-symlink` plus the literal link target, skips ELF parsing for that entry, and continues collecting the remaining system/vendor evidence. This preserves the original image link and does not delete or repair it. A regression test covers the case.
+
+## Real-GSI parser correction
+
+The first ext4 GSI audit showed AIDL/HIDL HAL package names may be child `<name>` elements and Android BPF programs use `*.bpf` files. The parser now separates manifest HAL declarations from compatibility-matrix requirements and inventories `.bpf` plus `.o` objects with ELF machine/class/section metadata. The earlier zero HAL/BPF counters were parser blind spots, not evidence that those components were absent.

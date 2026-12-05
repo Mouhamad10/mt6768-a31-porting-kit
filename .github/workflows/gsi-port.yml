@@ -67,7 +67,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            android-sdk-libsparse-utils xz-utils p7zip-full unzip wget \
+            android-sdk-libsparse-utils xz-utils p7zip-full unzip wget binutils \
             erofs-utils e2fsprogs zip file lz4 zstd xxd
 
       - name: Download GSI (GoFile resolver or direct URL)
