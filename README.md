@@ -408,3 +408,5 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 
 
 - The real GSI port workflow now emits both EROFS compression variants from the same edited system tree: LZ4HC (`system-a31-<label>.img`) and standard LZ4 (`system-a31-<label>-lz4.img`). Each image is independently mounted read-only and checked against the same complete content/link manifest and density assertion before upload. The standalone `gsi_analyze.py` rebuild CLI remains intentionally restricted to standard LZ4 or uncompressed output.
+
+- Latest integrated APEX scan (run #153): 53/53 payloads mounted read-only with zero scan errors; five APEX linker configs parsed; 1,063 APEX `.so` providers indexed (589 64-bit, 474 32-bit); the pre-expansion 52 DT_NEEDED not-found candidates now resolve by basename/ABI in the combined inventory (0 remain). This is not a runtime linker/symbol-resolution proof.
