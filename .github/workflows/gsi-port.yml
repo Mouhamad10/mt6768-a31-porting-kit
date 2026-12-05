@@ -1,9 +1,9 @@
 name: Port GSI for A31 (SM-A315F)
 
 # Manual run: Actions -> "Port GSI for A31 (SM-A315F)" -> Run workflow, paste a GSI URL.
-# This PORTS a GSI for the A31: download + normalise (usually ext4) -> edit tree -> apply the A31 system-side recipe ->
-# rebuild as EROFS by default or ext4 -> repack a
-# flashable system image, split into <2GB parts for download, plus the flash kit.
+# This prepares a GSI for the A31: download + normalize raw/compressed/ZIP/TAR/7z input ->
+# edit ext4/EROFS trees and rebuild, or preserve other filesystem types byte-for-byte as passthrough.
+# Provenance and compatibility reports accompany the image artifact.
 #
 # Honest scope: a GSI is the SYSTEM partition only, so this edits /system (density, props,
 # RRO overlays, size). Vendor-side problems (audio/RIL/sensor HALs) are NOT fixable from a GSI
@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       gsi_url:
-        description: "Direct URL to the GSI (.img / .img.xz / .gz / .lz4 / .zip / .7z)"
+        description: "Direct URL to GSI payload (.img, XZ/gzip/bzip2/zstd/LZ4, sparse, ZIP/TAR/7z)"
         required: true
         default: "https://pixeldrain.com/api/file/k6mft1kM?download"
       label:
