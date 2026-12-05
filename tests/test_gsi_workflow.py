@@ -22,6 +22,8 @@ class GsiWorkflowTests(unittest.TestCase):
   self.assertIn('TREE_BYTES="$(sudo du -sb sysroot',text)
   self.assertNotIn('truncate -s 7G',text)
   self.assertIn('7z',text)
+  self.assertIn('if [ -s "$OUT-lz4.img" ]; then mv',text)
+  self.assertIn('SRC=(mount|tree)',text)
  def test_erofs_builds_and_verifies_lz4_and_lz4hc_variants(self):
   text=WORKFLOW.read_text()
   self.assertIn('mkfs.erofs -zlz4hc "$OUT.img" sysroot',text)
