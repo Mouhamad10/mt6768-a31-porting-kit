@@ -262,7 +262,22 @@ def parse_btf_maps(raw: str, map_type_enum: dict[str, int]) -> list[dict]:
     return results
 
 
-def kernel_features(source: Path | None) -> dict:
+def parse_kernel_config(path: Path | None) -> dict[str, str]:
+    if path is None or not path.is_file():
+        return {}
+    result={}
+    for line in path.read_text(errors="replace").splitlines():
+        m=re.match(r"^(CONFIG_[A-Z0-9_]+)=(.*)$",line)
+        if m:
+            result[m.group(1)]=m.group(2)
+            continue
+        m=re.match(r"^# (CONFIG_[A-Z0-9_]+) is not set$",line)
+        if m:
+            result[m.group(1)]="n"
+    return result
+
+
+def kernel_features(source: Path | None, config_path: Path | None = None) -> dict:
     if source is None:
         return {}
     header = source / "include/uapi/linux/bpf.h"
@@ -294,6 +309,8 @@ def kernel_features(source: Path | None) -> dict:
         "supports_iterators": (source / "kernel/bpf/bpf_iter.c").is_file(),
         "supports_struct_ops": "BPF_MAP_TYPE_STRUCT_OPS" in text,
         "supports_btf": (source / "kernel/bpf/btf.c").is_file(),
+        "config_path": str(config_path.resolve()) if config_path and config_path.is_file() else None,
+        "config_options": parse_kernel_config(config_path),
     }
 
 
@@ -375,6 +392,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("system_root", type=Path)
     ap.add_argument("--kernel-source", type=Path)
+    ap.add_argument("--kernel-config", type=Path, help="Exact build .config or target defconfig; reported separately from source capability")
     ap.add_argument("--donor-source", type=Path)
     ap.add_argument("--workdir", type=Path, default=Path("bpf-system-audit-work"))
     ap.add_argument("--output", type=Path, default=Path("bpf-system-audit.json"))
@@ -398,7 +416,8 @@ def main() -> int:
             apex_results.append(result)
             if result.get("status") == "extracted":
                 scan_roots.append(Path(result["tree"]))
-    kfeatures = kernel_features(a.kernel_source.resolve() if a.kernel_source else None)
+    kfeatures = kernel_features(a.kernel_source.resolve() if a.kernel_source else None,
+                                a.kernel_config.resolve() if a.kernel_config else None)
     dfeatures = kernel_features(a.donor_source.resolve() if a.donor_source else None)
     objects = []
     seen = set()
@@ -434,6 +453,24 @@ def main() -> int:
     missing_programs = [x for x in required_programs if x not in prog_enum]
     missing_attach = [x for x in required_attach if x not in attach_enum]
     missing_maps = [x for x in required_maps if x not in map_enum]
+    config = kfeatures.get("config_options", {}) if kfeatures else {}
+    config_requirements = {
+        "BPF_PROG_TYPE_KPROBE": ("CONFIG_KPROBES",),
+        "BPF_PROG_TYPE_TRACEPOINT": ("CONFIG_BPF_EVENTS",),
+        "BPF_PROG_TYPE_RAW_TRACEPOINT": ("CONFIG_BPF_EVENTS",),
+        "BPF_PROG_TYPE_PERF_EVENT": ("CONFIG_BPF_EVENTS",),
+        "BPF_PROG_TYPE_SCHED_CLS": ("CONFIG_NET_CLS_BPF",),
+        "BPF_PROG_TYPE_SCHED_ACT": ("CONFIG_NET_ACT_BPF",),
+        "BPF_PROG_TYPE_CGROUP_SOCK": ("CONFIG_CGROUP_BPF",),
+        "BPF_PROG_TYPE_CGROUP_SOCK_ADDR": ("CONFIG_CGROUP_BPF",),
+        "BPF_PROG_TYPE_SOCK_OPS": ("CONFIG_CGROUP_BPF",),
+        "BPF_PROG_TYPE_FUSE": ("CONFIG_FUSE_BPF",),
+    }
+    missing_program_configs = [
+        {"program_type": ptype, "required_config": option, "actual": config.get(option, "UNKNOWN")}
+        for ptype in required_programs for option in config_requirements.get(ptype, ())
+        if config.get(option) != "y"
+    ]
     uses_jmp32 = any(x.get("uses_jmp32") for x in bpf_objects)
     uses_ringbuf = "BPF_MAP_TYPE_RINGBUF" in required_maps or any(
         h["name"].startswith("ringbuf_") for o in bpf_objects for h in o.get("helper_calls", []))
@@ -445,6 +482,8 @@ def main() -> int:
         "available_helper_prototype_count": len(kfeatures.get("helper_proto_symbols", [])) if kfeatures else None,
         "required_program_types": required_programs,
         "missing_program_types_from_a31_uapi": missing_programs if a.kernel_source else None,
+        "missing_program_types_by_config": missing_program_configs if a.kernel_config else None,
+        "kernel_config_debug_info_btf": config.get("CONFIG_DEBUG_INFO_BTF", "UNKNOWN") if a.kernel_config else None,
         "required_attach_types": required_attach,
         "missing_attach_types_from_a31_uapi": missing_attach if a.kernel_source else None,
         "required_map_types": required_maps,
@@ -458,7 +497,7 @@ def main() -> int:
         "donor_feature_matrix": dfeatures or None,
     }
     unresolved_maps = [o["path"] for o in bpf_objects if o.get("maps_section_present") and not o.get("maps")]
-    static_missing = bool(missing_helpers or missing_helper_protos or missing_programs or missing_attach or missing_maps)
+    static_missing = bool(missing_helpers or missing_helper_protos or missing_programs or missing_attach or missing_maps or missing_program_configs)
     if not kfeatures:
         compatibility_status = "REVIEW_REQUIRED_NO_KERNEL_SOURCE"
     elif static_missing:
@@ -479,6 +518,7 @@ def main() -> int:
         "compatibility_status": compatibility_status,
         "system_root": str(root),
         "kernel_source": str(a.kernel_source.resolve()) if a.kernel_source else None,
+        "kernel_config": str(a.kernel_config.resolve()) if a.kernel_config else None,
         "donor_source": str(a.donor_source.resolve()) if a.donor_source else None,
         "apex_payloads": apex_results,
         "bpf_object_count": len(bpf_objects),
