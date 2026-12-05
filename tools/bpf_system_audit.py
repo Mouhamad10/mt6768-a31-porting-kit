@@ -499,6 +499,45 @@ def format_kver(value: int) -> str:
     return f"{(value>>16)&0xFFFF}.{(value>>8)&0xFF}.{value&0xFF}"
 
 
+def parse_android_sdk(system_root: Path) -> int | None:
+    candidates = (system_root / "system/build.prop", system_root / "build.prop",
+                  system_root / "system/product/etc/build.prop")
+    for path in candidates:
+        if not path.is_file():
+            continue
+        match = re.search(r"(?m)^ro\\.build\\.version\\.sdk=(\\d+)",
+                          path.read_text(errors="replace"))
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def android_bpf_kernel_policy(target_sdk: int | None, target_kver: int | None) -> dict:
+    supported_lts = {(4, 19): 236, (5, 4): 186, (5, 10): 199,
+                     (5, 15): 136, (6, 1): 57, (6, 6): 0, (6, 12): 0}
+    result = {
+        "target_sdk": target_sdk,
+        "target_kernel_version": format_kver(target_kver) if target_kver is not None else None,
+        "supported_lts_minimums": {f"{a}.{b}": patch for (a, b), patch in supported_lts.items()},
+        "status": "REVIEW_REQUIRED_MISSING_TARGET_VERSION",
+        "reason": "Android SDK or kernel source version is unavailable.",
+    }
+    if target_sdk is None or target_kver is None:
+        return result
+    major, minor, patch = (target_kver >> 24) & 0xFF, (target_kver >> 16) & 0xFF, target_kver & 0xFFFF
+    if target_sdk >= 36 and (major, minor) < (5, 4):
+        result.update(status="UNSUPPORTED_KERNEL_VERSION",
+                      reason="Android 25Q2+ requires Linux 5.4 or newer; A31 source is older.")
+    elif target_sdk >= 35 and ((major, minor) not in supported_lts or
+                               patch < supported_lts.get((major, minor), 0)):
+        result.update(status="UNSUPPORTED_KERNEL_VERSION",
+                      reason="Android V+ requires a supported LTS kernel at or above its minimum patch level.")
+    else:
+        result.update(status="AOSP_VPLUS_LTS_POLICY_PASS",
+                      reason="Kernel release matches the checked AOSP Android V+ LTS minimum policy; this does not certify BPF features or runtime loading.")
+    return result
+
+
 def parse_kernel_version_from_makefile(source: Path | None) -> int | None:
     if source is None:
         return None
@@ -777,6 +816,8 @@ def main() -> int:
     target_kver = kfeatures.get("kernel_version") if kfeatures else None
     if target_kver is None:
         target_kver = 0x040E00BA  # A31 SM-A315F source baseline: Linux 4.14.186
+    target_sdk = parse_android_sdk(root)
+    kernel_policy = android_bpf_kernel_policy(target_sdk, target_kver)
     dfeatures = kernel_features(a.donor_source.resolve() if a.donor_source else None)
     objects = []
     seen = set()
@@ -875,6 +916,9 @@ def main() -> int:
         compatibility_status = "REVIEW_REQUIRED_MAP_METADATA"
     else:
         compatibility_status = "STATIC_FEATURES_PRESENT_RUNTIME_UNPROVEN"
+    if kernel_policy.get("status") == "UNSUPPORTED_KERNEL_VERSION":
+        compatibility_status = "INCOMPATIBLE_ANDROID_BPF_KERNEL_POLICY"
+    compatibility["android_kernel_policy"] = kernel_policy
     compatibility["status"] = compatibility_status
     compatibility["objects_with_unresolved_map_metadata"] = unresolved_maps
 
@@ -979,6 +1023,8 @@ def main() -> int:
         apex_status="REVIEW_REQUIRED_MAP_METADATA"
     else:
         apex_status="STATIC_FEATURES_PRESENT_RUNTIME_UNPROVEN"
+    if kernel_policy.get("status") == "UNSUPPORTED_KERNEL_VERSION":
+        apex_status = "INCOMPATIBLE_ANDROID_BPF_KERNEL_POLICY"
     network_apex_compatibility={
         "status":apex_status,
         "apex_origins":sorted({o.get("origin") for o in apex_bpf_objects}),
@@ -1035,6 +1081,8 @@ def main() -> int:
         "kernel_config": str(a.kernel_config.resolve()) if a.kernel_config else None,
         "target_kernel_version": format_kver(target_kver),
         "target_kernel_version_encoded": target_kver,
+        "target_android_sdk": target_sdk,
+        "android_bpf_kernel_policy": kernel_policy,
         "donor_source": str(a.donor_source.resolve()) if a.donor_source else None,
         "apex_payloads": apex_results,
         "bpf_object_count": len(bpf_objects),
