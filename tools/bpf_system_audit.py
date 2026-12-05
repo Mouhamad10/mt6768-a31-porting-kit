@@ -641,7 +641,9 @@ def main() -> int:
     apex_unresolved_maps=[o["path"] for o in apex_bpf_objects if o.get("maps_section_present") and not o.get("maps")]
     apex_static_missing=bool(apex_missing_helpers or apex_missing_helper_protos or apex_missing_programs or
                              apex_missing_attach or apex_missing_maps or apex_missing_program_configs)
-    if not kfeatures:
+    if not apex_bpf_objects:
+        apex_status="REVIEW_REQUIRED_NO_NETWORK_APEX_BPF_OBJECTS"
+    elif not kfeatures:
         apex_status="REVIEW_REQUIRED_NO_KERNEL_SOURCE"
     elif apex_static_missing:
         apex_status="INCOMPATIBLE_STATIC_REQUIREMENTS"
