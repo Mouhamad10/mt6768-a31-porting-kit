@@ -87,6 +87,39 @@ class BpfSystemAuditTests(unittest.TestCase):
     def test_parse_btf_maps_binary_rejects_truncated_input(self):
         self.assertEqual(MOD.parse_btf_maps_binary(b"short",{"BPF_MAP_TYPE_HASH":1}),[])
 
+    def test_classify_netbpfload_program_sections(self):
+        cases = {
+            "bind4/foo": ("BPF_PROG_TYPE_CGROUP_SOCK_ADDR","BPF_CGROUP_INET4_BIND"),
+            "cgroupskb/foo": ("BPF_PROG_TYPE_CGROUP_SKB",None),
+            "cgroupsockcreate/foo": ("BPF_PROG_TYPE_CGROUP_SOCK","BPF_CGROUP_INET_SOCK_CREATE"),
+            "cgroupsockrelease/foo": ("BPF_PROG_TYPE_CGROUP_SOCK","BPF_CGROUP_INET_SOCK_RELEASE"),
+            "egress/foo": ("BPF_PROG_TYPE_CGROUP_SKB","BPF_CGROUP_INET_EGRESS"),
+            "getsockopt/foo": ("BPF_PROG_TYPE_CGROUP_SOCKOPT","BPF_CGROUP_GETSOCKOPT"),
+            "postbind6/foo": ("BPF_PROG_TYPE_CGROUP_SOCK","BPF_CGROUP_INET6_POST_BIND"),
+            "schedact/foo": ("BPF_PROG_TYPE_SCHED_ACT",None),
+            "setsockopt/foo": ("BPF_PROG_TYPE_CGROUP_SOCKOPT","BPF_CGROUP_SETSOCKOPT"),
+            "sysctl": ("BPF_PROG_TYPE_CGROUP_SYSCTL","BPF_CGROUP_SYSCTL"),
+            "xdp/foo": ("BPF_PROG_TYPE_XDP",None),
+        }
+        for section, expected in cases.items():
+            with self.subTest(section=section):
+                self.assertEqual(MOD.classify_program_section(section), expected)
+
+    def test_parse_current_netbpfload_program_definitions(self):
+        raw=struct.pack("<IIII",0,0,0x50400,0x60000)+bytes([1,0x10,0,0])
+        raw+=struct.pack("<II",42,0x10000)+b"fs_bpf_tethering\\0".ljust(32,b"\\0")
+        raw+=b"tethering/\\0".ljust(32,b"\\0")
+        status,defs=MOD.parse_bpf_prog_defs(raw,["foo_def"],[{"section":"connect4/foo","program_type":"BPF_PROG_TYPE_CGROUP_SOCK_ADDR","attach_type":"BPF_CGROUP_INET4_CONNECT"}])
+        self.assertEqual(status,"parsed")
+        self.assertTrue(defs[0]["active_for_5_4_186_loader_47"])
+        self.assertTrue(defs[0]["optional"])
+        self.assertTrue(defs[0]["ignore_on_aarch64"])
+        self.assertEqual(defs[0]["section"],"connect4/foo")
+        self.assertEqual(defs[0]["min_kver_text"],"5.4.0")
+
+    def test_parse_netbpfload_program_definitions_rejects_wrong_record_size(self):
+        self.assertEqual(MOD.parse_bpf_prog_defs(b"short",[],[])[0],"invalid_progs_record_size")
+
     def test_unknown_program_section_is_not_misclassified(self):
         self.assertEqual(MOD.classify_program_section("vendor_custom/unknown"), (None, None))
 
