@@ -30,8 +30,9 @@ def is_tar_payload(src):
  # tar streams to the normal gzip/bzip2/xz normalization stages.
  try:
   with tarfile.open(src,'r:') as archive:
-   archive.getmembers()
-  return True
+   # tarfile can treat an arbitrary non-tar byte stream as an empty archive;
+   # require at least one parsed member before classifying the input as TAR.
+   return bool(archive.getmembers())
  except (tarfile.TarError,OSError,EOFError):
   return False
 def is_7z(src):
