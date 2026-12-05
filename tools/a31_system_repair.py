@@ -187,7 +187,7 @@ def round2_hal(root,vendor_root=None):
     if lib['readelf_status']!='ok': continue
     for needed in lib['needed']:
      if needed not in providers.get(lib['abi'],set()):
-      unresolved.append({'object':lib['path'],'needed':needed,'scope':scope,'abi':lib['abi'],'status':'basename-not-found-in-either-tree-for-same-abi'})
+      unresolved.append({'object':lib['path'],'needed':needed,'scope':scope,'abi':lib['abi'],'status':'not-found-in-extracted-system-vendor-trees-apex-payloads-not-expanded'})
   def display_keys(keys,kind=None):
    return [{'kind':x[0],'package':x[1],'versions':list(x[2]),'transport':x[3],'fqnames':list(x[4]),
     'interfaces':[{'name':i[0],'instances':list(i[1])} for i in x[5]]} for x in sorted(keys,key=repr) if kind is None or x[0]==kind]
@@ -199,18 +199,18 @@ def round2_hal(root,vendor_root=None):
    'vendor_only_manifest_hal':display_keys(manifest_vendor_only,'manifest'),
    'system_only_matrix_hal':display_keys(manifest_system_only,'matrix'),
    'vendor_only_matrix_hal':display_keys(manifest_vendor_only,'matrix'),
-   'system_hal_library_basenames_missing_from_vendor_by_abi':diff_by_abi(target_names,vendor_names),
-   'vendor_hal_library_basenames_missing_from_system_by_abi':diff_by_abi(vendor_names,target_names),
-   'system_sonames_missing_from_vendor_by_abi':diff_by_abi(target_sonames,vendor_sonames),
-   'vendor_sonames_missing_from_system_by_abi':diff_by_abi(vendor_sonames,target_sonames),
-   'needed_basename_unresolved':unresolved[:1000],'needed_basename_unresolved_count':len(unresolved)}
+   'system_candidate_library_basenames_absent_from_vendor_tree_by_abi':diff_by_abi(target_names,vendor_names),
+   'vendor_candidate_library_basenames_absent_from_system_tree_by_abi':diff_by_abi(vendor_names,target_names),
+   'system_candidate_sonames_absent_from_vendor_tree_by_abi':diff_by_abi(target_sonames,vendor_sonames),
+   'vendor_candidate_sonames_absent_from_system_tree_by_abi':diff_by_abi(vendor_sonames,target_sonames),
+   'needed_basename_not_found_in_extracted_trees':unresolved[:1000],'needed_basename_not_found_in_extracted_trees_count':len(unresolved),'dependency_search_scope':'extracted system/vendor trees only; APEX payload images were not expanded'}
 
   sys_link=round1_linker(root); ven_link=round1_linker(vendor_root)
   result['linker_comparison']={'system_config_files':sys_link.get('config_files',[]),'vendor_config_files':ven_link.get('config_files',[]),
    'system_namespace_sections':[x.get('section') for x in sys_link.get('sections',[]) if str(x.get('section','')).startswith('namespace.')],
    'vendor_namespace_sections':[x.get('section') for x in ven_link.get('sections',[]) if str(x.get('section','')).startswith('namespace.')],
    'limitations':['Static section comparison only; namespace selection, properties and runtime linker visibility are not resolved.']}
- result['limitations']=['ELF dependency presence is basename/ABI-level only and does not prove namespace visibility, symbol-version compatibility or loadability.','VINTF is a static declaration comparison, not a full compatibility-matrix solver.','No HAL binary, init service, SELinux rule or linker directive was changed. A runtime fix requires exact boot logs and interface-specific evidence.']
+ result['limitations']=['ELF dependency presence is basename/ABI-level only and does not prove namespace visibility, symbol-version compatibility or loadability; APEX payload images were not expanded, so not-found dependencies are only absent from extracted trees.','Library basename/SONAME set differences are inventory-only, not compatibility failures; system and vendor legitimately expose different APIs. VINTF is a static declaration comparison, not a full compatibility-matrix solver.','No HAL binary, init service, SELinux rule or linker directive was changed. A runtime fix requires exact boot logs and interface-specific evidence.']
  return result
 
 def round3_apex_bpf(root,kernel_config=None,kernel_defconfig=None):
