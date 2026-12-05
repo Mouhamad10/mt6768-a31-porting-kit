@@ -624,12 +624,14 @@ jobs:
           PY
 
       - name: Apply evidence-gated vendor bridge patch to writable Lumi comparison copy
+        id: vendor_patch
         if: steps.normalize.outputs.processable == 'true'
         run: |
           set -euo pipefail
           cd work
           if ! mountpoint -q vendor-root; then
             echo '{"status":"SKIPPED_NO_VENDOR_DONOR","mutations":[]}' > vendor-gsi-bridge-apply.json
+            echo "patched=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Keep the original donor untouched; patch only an isolated image copy.
@@ -760,7 +762,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload patched Lumi comparison vendor (only when a real patch was applied)
-        if: always() && steps.normalize.outputs.processable == 'true'
+        if: always() && steps.vendor_patch.outputs.patched == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: a315g-lumi-vendor-patched-comparison-only
