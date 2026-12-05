@@ -68,6 +68,15 @@ class BpfSystemAuditTests(unittest.TestCase):
     def test_unknown_program_section_is_not_misclassified(self):
         self.assertEqual(MOD.classify_program_section("vendor_custom/unknown"), (None, None))
 
+    def test_parse_kernel_config_distinguishes_enabled_disabled_and_unknown(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg=pathlib.Path(td)/".config"
+            cfg.write_text("CONFIG_BPF_SYSCALL=y\\n# CONFIG_KPROBES is not set\\n")
+            parsed=MOD.parse_kernel_config(cfg)
+            self.assertEqual(parsed["CONFIG_BPF_SYSCALL"],"y")
+            self.assertEqual(parsed["CONFIG_KPROBES"],"n")
+            self.assertNotIn("CONFIG_DEBUG_INFO_BTF",parsed)
+
     def test_parse_alu32_jmp32_and_helper_calls(self):
         disassembly = """
         0000000000000000 <prog>:
