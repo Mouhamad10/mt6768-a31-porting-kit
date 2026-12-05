@@ -381,6 +381,15 @@ def parse_loader_version_section(raw: bytes | None) -> int | None:
     return struct.unpack_from("<I",raw,0)[0]
 
 
+def classify_object_loader_metadata(loader_min: int | None, loader_max: int | None,
+                                    android_progs_present: bool, android_maps_present: bool) -> str:
+    if loader_min is not None and loader_max is not None:
+        return "parsed"
+    if android_progs_present or android_maps_present:
+        return "modern_android_metadata_unparsed"
+    return "missing_global_loader_version"
+
+
 def parse_bpf_map_defs(raw: bytes | None, symbols: list[str],
                         map_type_enum: dict[str, int], target_kver: int = 0x504BA,
                         loader_version: int = 47) -> tuple[str, list[dict]]:
@@ -613,9 +622,8 @@ def inspect_bpf_object(path: Path, root: Path, objdump: str, readelf: str, objco
     loader_max = parse_loader_version_section(extract_elf_section(path, "bpfloader_max_ver", objcopy))
     android_progs_present = ".android_progs" in sections
     android_maps_present = ".android_maps" in sections
-    object_loader_status = ("parsed" if loader_min is not None and loader_max is not None else
-                            "modern_android_metadata_unparsed" if android_progs_present or android_maps_present else
-                            "missing_global_loader_version")
+    object_loader_status = classify_object_loader_metadata(
+        loader_min, loader_max, android_progs_present, android_maps_present)
     object_active_for_loader_47 = (
         loader_min is not None and loader_max is not None and loader_min <= 47 < loader_max
     )
