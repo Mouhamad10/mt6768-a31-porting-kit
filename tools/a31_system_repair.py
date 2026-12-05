@@ -216,6 +216,29 @@ def round2_hal(root,vendor_root=None):
  result['limitations']=['ELF dependency presence is basename/ABI-level only and does not prove namespace visibility, symbol-version compatibility or loadability; APEX payload images were not expanded, so not-found dependencies are only absent from extracted trees.','Library basename/SONAME set differences are inventory-only, not compatibility failures; system and vendor legitimately expose different APIs. VINTF is a static declaration comparison, not a full compatibility-matrix solver.','No HAL binary, init service, SELinux rule or linker directive was changed. A runtime fix requires exact boot logs and interface-specific evidence.']
  return result
 
+def assess_bpf_config(bpf_objects,config_values):
+ prefixes={}
+ for obj in bpf_objects:
+  for section in obj.get('sections',[]):
+   if '/' not in section or section.startswith('.'): continue
+   prefix=section.split('/',1)[0]
+   prefixes[prefix]=prefixes.get(prefix,0)+1
+ used_btf=any('.BTF' in obj.get('sections',[]) or '.BTF.ext' in obj.get('sections',[]) for obj in bpf_objects)
+ mismatches=[]
+ def disabled(key):
+  return config_values.get(key) in ('n','not-set','not-present-in-defconfig')
+ if prefixes.get('kprobe') and disabled('CONFIG_KPROBES'):
+  mismatches.append({'feature':'kprobe program sections','config':'CONFIG_KPROBES','value':config_values.get('CONFIG_KPROBES'),'evidence_count':prefixes['kprobe'],'severity':'high'})
+ if (prefixes.get('tp_btf') or prefixes.get('iter') or used_btf) and disabled('CONFIG_DEBUG_INFO_BTF'):
+  mismatches.append({'feature':'BTF/tp_btf/iterator object requirements','config':'CONFIG_DEBUG_INFO_BTF','value':config_values.get('CONFIG_DEBUG_INFO_BTF'),'evidence_count':sum(prefixes.get(x,0) for x in ('tp_btf','iter')),'severity':'high'})
+ if prefixes.get('fuse') and disabled('CONFIG_FUSE_FS'):
+  mismatches.append({'feature':'FUSE BPF program sections','config':'CONFIG_FUSE_FS','value':config_values.get('CONFIG_FUSE_FS'),'evidence_count':prefixes['fuse'],'severity':'high'})
+ if prefixes.get('schedcls') and disabled('CONFIG_NET_CLS_BPF'):
+  mismatches.append({'feature':'schedcls BPF program sections','config':'CONFIG_NET_CLS_BPF','value':config_values.get('CONFIG_NET_CLS_BPF'),'evidence_count':prefixes['schedcls'],'severity':'high'})
+ if (prefixes.get('tracepoint') or prefixes.get('tp_btf') or prefixes.get('raw_tp') or prefixes.get('kprobe')) and disabled('CONFIG_BPF_EVENTS'):
+  mismatches.append({'feature':'tracing BPF program sections','config':'CONFIG_BPF_EVENTS','value':config_values.get('CONFIG_BPF_EVENTS'),'evidence_count':sum(prefixes.get(x,0) for x in ('tracepoint','tp_btf','raw_tp','kprobe')),'severity':'high'})
+ return {'program_section_prefix_counts':dict(sorted(prefixes.items())),'uses_btf_sections':used_btf,'feature_mismatches':mismatches}
+
 def round3_apex_bpf(root,kernel_config=None,kernel_defconfig=None):
  apex=[]
  for p in sorted(root.rglob('*')):
@@ -263,7 +286,7 @@ def round3_apex_bpf(root,kernel_config=None,kernel_defconfig=None):
      else: item['readelf_error']=q.stderr[-500:]
   except (OSError,subprocess.SubprocessError) as exc: item['error']=str(exc)
   bpf.append(item)
- keys=('CONFIG_BPF','CONFIG_BPF_SYSCALL','CONFIG_BPF_JIT','CONFIG_BPF_JIT_ALWAYS_ON','CONFIG_CGROUP_BPF','CONFIG_NET_CLS_BPF','CONFIG_NET_ACT_BPF','CONFIG_BPF_EVENTS','CONFIG_BPF_LSM','CONFIG_DEBUG_INFO_BTF','CONFIG_HAVE_EBPF_JIT','CONFIG_NETFILTER_XT_MATCH_BPF')
+ keys=('CONFIG_BPF','CONFIG_BPF_SYSCALL','CONFIG_BPF_JIT','CONFIG_BPF_JIT_ALWAYS_ON','CONFIG_CGROUP_BPF','CONFIG_NET_CLS_BPF','CONFIG_NET_ACT_BPF','CONFIG_BPF_EVENTS','CONFIG_BPF_LSM','CONFIG_DEBUG_INFO_BTF','CONFIG_DEBUG_INFO_BTF_MODULES','CONFIG_HAVE_EBPF_JIT','CONFIG_NETFILTER_XT_MATCH_BPF','CONFIG_KPROBES','CONFIG_UPROBES','CONFIG_UPROBE_EVENTS','CONFIG_FUSE_FS','CONFIG_FTRACE','CONFIG_FTRACE_SYSCALLS')
  def parse_config(path,missing):
   data=pathlib.Path(path).read_text(errors='replace'); values={}
   for k in keys:
@@ -287,7 +310,7 @@ def round3_apex_bpf(root,kernel_config=None,kernel_defconfig=None):
   'BLOCKED: neither exact target .config nor reference defconfig supplied')
  return {'schema':'a31-apex-bpf-compat-evidence-v2','apex_capex':apex,'bpf_objects':bpf,'kernel_config':config,'kernel_config_supplied':bool(kernel_config),
   'kernel_defconfig':defconfig,'kernel_defconfig_supplied':bool(kernel_defconfig),'reference_defconfig_gaps':reference_gaps,
-  'bpf_assessment':assessment,'apex_assessment':'container structure only; signatures, payload ABI, activation and rollback are not verified','blockers':blockers,
+  'bpf_assessment':assessment,'bpf_feature_assessment':assess_bpf_config(bpf,config if kernel_config else defconfig.get('values',{})),'apex_assessment':'container structure only; signatures, payload ABI, activation and rollback are not verified','blockers':blockers,
   'limitations':['Signed APEX/CAPEX payloads are never rewritten; changing them invalidates signature/AVB trust.','A defconfig is only the input to Kconfig; the generated .config may differ after dependency resolution, fragments and build flags.','BPF objects require exact booted kernel verifier features, helper IDs, map types, BTF/CO-RE and SELinux policy; a GSI system image cannot patch the kernel.','No kernel object, APEX or CAPEX was modified.']}
 
 def main():
@@ -302,6 +325,6 @@ def main():
  linker=round1_linker(root); hal=round2_hal(root,args.vendor_tree); ab=round3_apex_bpf(root,args.kernel_config,args.kernel_defconfig)
  reports={'01-inet-linker.json':{'schema':'a31-round1-inet-linker-v1','inet':inet,'linker':linker,'changes':sum(x.get('status')=='patched' for x in inet)},'02-hal-vintf.json':hal,'03-apex-bpf.json':ab}
  for name,data in reports.items(): (out/name).write_text(json.dumps(data,indent=2)+'\n')
- summary={'schema':'a31-system-repair-rounds-v1','rounds':[{'round':1,'scope':['INET permission mapping','linker namespaces'],'status':'patched' if any(x.get('status')=='patched' for x in inet) else 'audit-only-or-already-correct','report':'01-inet-linker.json'},{'round':2,'scope':['HAL','VINTF','ELF/vendor evidence'],'status':'evidence-only-no-binary-copy','report':'02-hal-vintf.json'},{'round':3,'scope':['APEX/CAPEX','BPF system objects/kernel config'],'status':'evidence-only-no-signed-payload-or-kernel-modification','report':'03-apex-bpf.json'}],'inet':inet,'linker_config_count':len(linker.get('config_files',[])),'hal_vintf_entries':len(hal.get('target_vintf',[])),'apex_capex_count':len(ab['apex_capex']),'bpf_object_count':len(ab['bpf_objects']),'kernel_config_supplied':bool(args.kernel_config),'kernel_defconfig_supplied':bool(args.kernel_defconfig),'reference_defconfig_gaps':ab.get('reference_defconfig_gaps',[]),'safety':'Only idempotent INTERNET -> inet platform.xml mapping may be modified. HAL libraries, linker namespace directives, signed APEX/CAPEX payloads and kernel/BPF code are not changed without matching donor/kernel evidence.'}
+ summary={'schema':'a31-system-repair-rounds-v1','rounds':[{'round':1,'scope':['INET permission mapping','linker namespaces'],'status':'patched' if any(x.get('status')=='patched' for x in inet) else 'audit-only-or-already-correct','report':'01-inet-linker.json'},{'round':2,'scope':['HAL','VINTF','ELF/vendor evidence'],'status':'evidence-only-no-binary-copy','report':'02-hal-vintf.json'},{'round':3,'scope':['APEX/CAPEX','BPF system objects/kernel config'],'status':'evidence-only-no-signed-payload-or-kernel-modification','report':'03-apex-bpf.json'}],'inet':inet,'linker_config_count':len(linker.get('config_files',[])),'hal_vintf_entries':len(hal.get('target_vintf',[])),'apex_capex_count':len(ab['apex_capex']),'bpf_object_count':len(ab['bpf_objects']),'kernel_config_supplied':bool(args.kernel_config),'kernel_defconfig_supplied':bool(args.kernel_defconfig),'reference_defconfig_gaps':ab.get('reference_defconfig_gaps',[]),'bpf_feature_mismatches':ab.get('bpf_feature_assessment',{}).get('feature_mismatches',[]),'bpf_program_section_prefix_counts':ab.get('bpf_feature_assessment',{}).get('program_section_prefix_counts',{}),'safety':'Only idempotent INTERNET -> inet platform.xml mapping may be modified. HAL libraries, linker namespace directives, signed APEX/CAPEX payloads and kernel/BPF code are not changed without matching donor/kernel evidence.'}
  (out/'summary.json').write_text(json.dumps(summary,indent=2)+'\n'); print(json.dumps(summary,indent=2))
 if __name__=='__main__': main()
