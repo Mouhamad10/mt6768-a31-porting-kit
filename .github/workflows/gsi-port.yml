@@ -124,50 +124,35 @@ jobs:
             head -c 400 gsi.src; exit 1
           fi
 
-      - name: Normalise to a raw ext4 image
+      - name: Normalise and verify source provenance
         run: |
-          set -e
-          cd work
-          t="$(file -b gsi.src)"
-          case "$t" in
-            *Zip*) mkdir -p ex && (cd ex && unzip -o ../gsi.src >/dev/null) ;;
-            *7-zip*) mkdir -p ex && (cd ex && 7z x -y ../gsi.src >/dev/null) ;;
-            *) cp gsi.src cand.bin ;;
+          set -euo pipefail
+          mkdir -p work/dist
+          python3 kit/tools/gsi_extract.py work/gsi.src work/normalized --max-bytes 8589934592
+          test -s work/normalized/system.img
+          SOURCE_SHA="$(sha256sum work/gsi.src | awk '{print $1}')"
+          REPORT_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_sha256"])' work/normalized/extract-report.json)"
+          test "$SOURCE_SHA" = "$REPORT_SHA" || { echo "::error::source provenance checksum mismatch"; exit 1; }
+          cp work/normalized/system.img work/system.raw
+          cp work/normalized/extract-report.json work/dist/extract-report.json
+          printf '%s\n' "$SOURCE_SHA" > work/source.sha256
+          printf 'source_sha256=%s\nnormalized_sha256=%s\nselected_member=%s\ntransformations=%s\n' \
+            "$SOURCE_SHA" \
+            "$(sha256sum work/system.raw | awk '{print $1}')" \
+            "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("selected_member") or "direct-payload")' work/normalized/extract-report.json)" \
+            "$(python3 -c 'import json,sys; print(",".join(json.load(open(sys.argv[1]))["transformations"]) or "none")' work/normalized/extract-report.json)" \
+            > work/dist/source-provenance.txt
+          cp work/source.sha256 work/dist/source.sha256
+          FS="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["filesystem_hint"])' work/normalized/extract-report.json)"
+          case "$FS" in
+            ext4|erofs) printf 'FS=%s\n' "$FS" | tee work/fs.txt ;;
+            *) echo "::error::normalized payload filesystem is '$FS', expected ext4 or erofs"; exit 1 ;;
           esac
-          if [ -d ex ]; then
-            # Prefer explicit system image names, rather than blindly selecting the largest member.
-            candidates="$(find ex -type f -printf '%s\t%p\n' | sort -rn)"
-            selected=""
-            while IFS="$(printf '\t')" read -r size path; do
-              name="$(basename "$path" | tr '[:upper:]' '[:lower:]')"
-              case "$name" in system.img|system.raw|system|system.ext4|system.erofs) selected="$path"; break;; esac
-            done <<EOF
-          $candidates
-          EOF
-            if [ -z "$selected" ]; then
-              selected="$(printf '%s\n' "$candidates" | head -1 | cut -f2-)"
-            fi
-            [ -n "$selected" ] || { echo "::error::Archive contains no file candidates"; exit 1; }
-            cp "$selected" cand.bin
-          fi
-          for i in 1 2 3 4 5; do
-            m="$(file -b cand.bin)"; magic="$(head -c4 cand.bin | xxd -p)"
-            if echo "$m" | grep -qi 'XZ'; then xz -dc cand.bin > n && mv n cand.bin; continue; fi
-            if echo "$m" | grep -qi 'gzip'; then gzip -dc cand.bin > n && mv n cand.bin; continue; fi
-            if echo "$m" | grep -qi 'LZ4'; then lz4 -dc cand.bin > n && mv n cand.bin; continue; fi
-            if [ "$magic" = "3aff26ed" ]; then simg2img cand.bin n && mv n cand.bin; continue; fi
-            break
-          done
-          mv cand.bin system.raw
-          rm -rf gsi.src ex
-          echo "normalised: $(du -h system.raw | cut -f1)  type: $(file -b system.raw)"
-          ext4="$(dd if=system.raw bs=1 skip=1080 count=2 2>/dev/null | xxd -p)"
-          erofs="$(dd if=system.raw bs=1 skip=1024 count=4 2>/dev/null | xxd -p)"
-          if [ "$ext4" = "53ef" ]; then echo "FS=ext4" | tee fs.txt
-          elif [ "$erofs" = "e2e1f5e0" ]; then echo "FS=erofs" | tee fs.txt
-          else echo "FS=unknown" | tee fs.txt; echo "::error::candidate is not recognized as ext4/erofs"; exit 1; fi
-
-      - name: Apply A31 system recipe
+          echo "source SHA256: $SOURCE_SHA"
+          echo "normalized SHA256: $(sha256sum work/system.raw | awk '{print $1}')"
+          echo "filesystem: $FS"
+          echo "transformations: $(cat work/dist/source-provenance.txt)"
+                - name: Apply A31 system recipe
         env:
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
         run: |
