@@ -35,6 +35,46 @@ behavior change, so it doesn't fit the Magisk-overlay model the rest of this kit
 | [`magisk/`](magisk/) | Touch watchdog and LTE-guard modules (no kernel change needed) |
 | [`roadmap/`](roadmap/) | Feature targets: KernelSU, fast charge, NetHunter, EROFS, Windows-on-ARM drivers, 5.10 GKI |
 
+## 🚨 MASTER EXECUTION PLAN — A31 One UI 9.5 / Android 17 GSI (HIGHEST PRIORITY)
+
+This plan governs all remaining GSI work. It takes precedence over historical roadmap notes and generic audit-only workflows.
+
+### Non-negotiable execution rules
+- **System-only:** modify the extracted GSI `system` tree only. Do not change kernel source, kernel config/defconfig, boot image, DTB/DTBO, vendor, ODM, or firmware.
+- **No speculative edits:** every replacement, addition, deletion, init/SELinux/linker change must have a concrete failing dependency, boot log, ABI match, or reproducible test. Never delete files to reduce image size.
+- **Backups:** create one verified before-image backup for each file actually changed, then verify the after-image hash. No bulk or unrelated backups.
+- **APEX integrity:** do not rewrite signed APEX/CAPEX payloads. Any APEX-contained fix requires a separately valid, signed replacement payload; otherwise treat it as blocked.
+- **No false success:** inventory, a proposed patch, or CI success is not an applied repair or a physical-device boot result.
+- **Build outputs:** retain both EROFS LZ4 and LZ4HC output modes. System capacity is evaluated later against the operator's 5.9 GB target; do not shrink System by deleting components.
+
+### Ordered repair phases
+
+| Priority | Phase | Required work | Exit gate |
+|---|---|---|---|
+| **1 — NOW** | **BPF / eBPF userspace compatibility** | Resolve the actual loader/init path; correlate each System and networking-APEX BPF object with the exact booted kernel's program types, attach types, map types, helpers, BTF/CO-RE and verifier support; make only safe System-side loader/object/service changes. Preserve required netd, tethering, IPv4/IPv6 and CLAT behavior where the kernel supports it. | No fatal loader loop; every retained critical object has proven compatibility or a documented, tested optional/degraded path; boot and networking tests recorded. |
+| 2 | HAL integration | Compare System HAL clients and libraries against the exact A315F vendor plus the Lumi comparison donor. Add/replace only ABI-compatible missing libraries and required init/service/permission glue; verify ELF dependencies and service startup. | No unresolved required HAL dependency; ABI, service and permission checks pass. |
+| 3 | ELF / dynamic linker | Resolve actual DT_NEEDED, SONAME, ELF32/64, symlink, linker-config and APEX namespace failures across System, System_ext, Product, APEX and the target vendor. Patch only proven mismatches. | No unresolved required dependency or namespace failure in the target runtime set. |
+| 4 — DEFERRED | VINTF | Reconcile framework matrices with the exact target vendor manifest. The known target-level mismatch must be solved using a real compatible matrix/donor; never invent a level or rewrite the vendor manifest to silence validation. | Exact vendor/framework compatibility validation passes. |
+| 5 | System capacity | Rebuild and measure the final image against **5.9 GB**. Keep functionality intact; no size-driven deletion. | Actual output size and target logical partition capacity are both verified. |
+| 6 | Final integration / boot | Produce both LZ4 and LZ4HC EROFS images, verify metadata and filesystem integrity, then perform controlled A31 boot and function tests. | Real device boot evidence and subsystem results recorded; no CI-only boot claim. |
+
+### Phase 1 execution record — BPF (2026-12-05)
+
+**Completed safe System-side work / confirmed state**
+- The real-GSI Run 153 compatibility report found **37 BPF ELF objects** in the System tree, including modern `kprobe`, `tp_btf`, iterator, raw-tracepoint and networking program sections. These are not interchangeable with ordinary files: removing them blindly can break platform accounting, networking or diagnostics.
+- The same report found the effective init declaration in `system/etc/init/netbpfload.rc`: `service bpfloader /system/bin/false`. The legacy loader is already deliberately disabled in this input. Therefore the existing guarded `bpfloader_boot_patch.py` correctly has nothing to change in that service; re-enabling it or editing unrelated init services would be unsafe.
+- The guarded stopgap remains in the image workflow for inputs where a real `bpfloader` service has `reboot_on_failure`; it changes only that directive, keeps a verified per-file backup, and explicitly warns that eBPF-backed tethering/CLAT may be degraded. It does not claim to repair eBPF.
+- No System BPF object or signed APEX payload was modified. No kernel change was made.
+
+**Remaining Phase 1 blocker (must not be papered over)**
+- The report does not contain the exact configuration and runtime verifier/helper/BTF evidence for the kernel that will actually boot this GSI. A defconfig or donor source tree alone cannot prove runtime support.
+- Consequently, selectively replacing or disabling the 37 objects is not yet justified. A System image cannot add missing kernel BPF program types, helpers, map types, verifier logic or BTF support.
+- Phase 1 is **SAFE-BOOT PATH COMPLETE; BPF FEATURE COMPATIBILITY NOT CERTIFIED**. It may be closed fully only after the exact boot-kernel evidence is correlated with each object and any resulting System-only patch is tested. Do not advance by pretending the kernel gap is fixed.
+
+**Evidence:** Run 153 compact audit artifact (`a31-system-audit-reports`); `compat-report.json` Stage 2 and Stage 7. The report records the 37-object inventory and the disabled loader declaration. AOSP's loader semantics also distinguish optional from non-optional programs: failed optional programs may be skipped, while critical/non-optional failures can terminate loading. See the Android BPF loader documentation and AOSP `Loader.cpp` before changing loader policy.
+
+---
+
 ## A31 eBPF port status
 
 The source-backed comparison of the A31 4.14.186 BPF implementation against the Lucreticus 5.4/5.10 donor branches, including dependency groups and mandatory build/device acceptance gates, is maintained in [`docs/03-a31-ebpf-port-status.md`](docs/03-a31-ebpf-port-status.md). **The eBPF kernel backport is not yet certified complete**; the bpfloader init-RC change is only a boot-continuation stopgap.
