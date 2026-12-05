@@ -22,4 +22,8 @@ class GsiWorkflowTests(unittest.TestCase):
   self.assertIn('TREE_BYTES="$(sudo du -sb sysroot',text)
   self.assertNotIn('truncate -s 7G',text)
   self.assertIn('7z',text)
+ def test_image_sha256_summary_avoids_shell_command_substitution(self):
+  text=WORKFLOW.read_text()
+  self.assertIn('echo "SHA256: $SHA"',text)
+  self.assertNotIn('echo "SHA256: `$SHA`"',text)
 if __name__=='__main__':unittest.main()
