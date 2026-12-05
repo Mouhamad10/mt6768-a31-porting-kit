@@ -1,0 +1,76 @@
+import importlib.util
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("bpf_system_audit", ROOT / "tools/bpf_system_audit.py")
+MOD = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MOD)
+
+
+class BpfSystemAuditTests(unittest.TestCase):
+    def test_parse_enum_with_implicit_and_explicit_values(self):
+        header = """
+        enum bpf_map_type {
+            BPF_MAP_TYPE_UNSPEC,
+            BPF_MAP_TYPE_HASH,
+            BPF_MAP_TYPE_ARRAY = 2,
+            BPF_MAP_TYPE_RINGBUF = 27,
+        };
+        """
+        self.assertEqual(MOD.parse_enum(header, "bpf_map_type"), {
+            "BPF_MAP_TYPE_UNSPEC": 0,
+            "BPF_MAP_TYPE_HASH": 1,
+            "BPF_MAP_TYPE_ARRAY": 2,
+            "BPF_MAP_TYPE_RINGBUF": 27,
+        })
+
+    def test_parse_helper_ids_from_mapper(self):
+        header = """
+        #define __BPF_FUNC_MAPPER(FN) \\
+            FN(unspec), \\
+            FN(map_lookup_elem), \\
+            FN(map_update_elem), \\
+            FN(ktime_get_ns)
+        """
+        self.assertEqual(MOD.parse_helper_ids(header), {
+            0: "unspec", 1: "map_lookup_elem", 2: "map_update_elem", 3: "ktime_get_ns"
+        })
+
+    def test_classify_android_network_program_sections(self):
+        self.assertEqual(MOD.classify_program_section("sched_cls/ingress"),
+                         ("BPF_PROG_TYPE_SCHED_CLS", None))
+        self.assertEqual(MOD.classify_program_section("cgroup/connect4"),
+                         ("BPF_PROG_TYPE_CGROUP_SOCK_ADDR", "BPF_CGROUP_INET4_CONNECT"))
+        self.assertEqual(MOD.classify_program_section("xdp"), ("BPF_PROG_TYPE_XDP", "BPF_XDP"))
+        self.assertEqual(MOD.classify_program_section(".BTF"), (None, None))
+
+    def test_parse_alu32_jmp32_and_helper_calls(self):
+        disassembly = """
+        0000000000000000 <prog>:
+           0: w1 += 1
+           1: if w0 == 0x0 goto +2
+           2: call 1
+           3: call 0x2
+           4: exit
+        """
+        self.assertEqual(MOD.parse_objdump(disassembly), {
+            "helper_ids": [1, 2], "uses_jmp32": True, "uses_alu32": True
+        })
+
+    def test_btf_map_type_resolution(self):
+        btf = """
+        [1] INT 'int' size=4 bits_offset=0 nr_bits=32 encoding=SIGNED
+        [2] ARRAY '(anon)' type_id=1 index_type_id=3 nr_elems=27
+        [3] PTR '(anon)' type_id=2
+        [4] STRUCT 'map_def' size=8 vlen=1
+            [1] 'type' type_id=3 bits_offset=0
+        [5] VAR 'events' type_id=4 linkage=global
+        """
+        self.assertEqual(MOD.parse_btf_maps(btf, {"BPF_MAP_TYPE_RINGBUF": 27}), [
+            {"name": "events", "map_type_id": 27, "map_type": "BPF_MAP_TYPE_RINGBUF"}
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main()
