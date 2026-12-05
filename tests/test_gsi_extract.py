@@ -60,6 +60,23 @@ class ExtractTests(unittest.TestCase):
    self.assertEqual(r['selected_member'],'system.img')
    self.assertEqual((root/'out/system.img').read_bytes(),b'abc')
 
+ def test_archive_accepts_noncanonical_payload_name(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);s=root/'vendor-name.zip';payload=self.payload()
+   with zipfile.ZipFile(s,'w') as z:z.writestr('release-notes.txt',b'notes');z.writestr('payload.bin',payload)
+   r=normalize(s,root/'out')
+   self.assertEqual(r['selected_member'],'payload.bin')
+   self.assertEqual((root/'out/system.img').read_bytes(),payload)
+ def test_f2fs_and_unknown_filesystems_are_preserved(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);f2fs=bytearray(4096);f2fs[1024:1028]=bytes.fromhex('1020f5f2')
+   s=root/'f2fs.img';s.write_bytes(f2fs);r=normalize(s,root/'f2fs-out')
+   self.assertEqual(r['filesystem_hint'],'f2fs')
+   self.assertEqual((root/'f2fs-out/system.img').read_bytes(),bytes(f2fs))
+   raw=root/'future.img';raw.write_bytes(b'future-format')
+   r2=normalize(raw,root/'future-out')
+   self.assertEqual(r2['filesystem_hint'],'unknown')
+   self.assertEqual((root/'future-out/system.img').read_bytes(),b'future-format')
  def test_duplicate_zip_member_rejected(self):
   with tempfile.TemporaryDirectory() as d:
    root=pathlib.Path(d);s=root/'dup.zip'
