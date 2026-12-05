@@ -28,6 +28,8 @@ class GsiWorkflowTests(unittest.TestCase):
   self.assertIn('mkfs.erofs -zlz4 "$OUT-lz4.img" sysroot',text)
   self.assertIn('verify-root-lz4',text)
   self.assertIn('dist/$OUT-lz4.img',text)
+  self.assertIn('https://${SRV}.gofile.io/contents/uploadfile',text)
+  self.assertNotIn('https://\\${SRV}.gofile.io',text)
  def test_image_sha256_summary_avoids_shell_command_substitution(self):
   text=WORKFLOW.read_text()
   self.assertIn('echo "SHA256: $SHA"',text)
