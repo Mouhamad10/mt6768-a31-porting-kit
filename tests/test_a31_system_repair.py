@@ -161,7 +161,7 @@ class RepairTests(unittest.TestCase):
    with patch.object(a31_system_repair.subprocess,'run',side_effect=fake_run):
     result=a31_system_repair.scan_apex_payloads(root)
    self.assertEqual(1,result['mounted_payloads'])
-   self.assertIn('libapexfixture.so',result['providers_by_abi']['64'])
+   self.assertIn('libapexfixture.so',result['providers_by_abi']['64-bit'])
    self.assertEqual('etc/ld.config.txt',result['linker_config_files'][0]['path'])
    self.assertEqual(1,len(result['runtime_linker_sections']))
    self.assertEqual(original,apex.read_bytes())
