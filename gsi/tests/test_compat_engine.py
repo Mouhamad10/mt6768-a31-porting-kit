@@ -143,7 +143,7 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(before,after,"audit stages must not mutate source files")
 
 
-    def test_workflow_has_eroFS_tree_processing_and_no_passthrough(self):
+    def test_workflow_keeps_eroFS_processing_and_accepts_passthrough(self):
         workflow=pathlib.Path(__file__).resolve().parents[2]/".github"/"workflows"/"gsi-port.yml"
         text=workflow.read_text()
         self.assertIn('mount -t erofs -o loop,ro system.raw sysroot',text)
@@ -151,6 +151,10 @@ class EngineTests(unittest.TestCase):
         self.assertIn('SRC=(mount|tree)',text)
         self.assertIn('mkfs.erofs -zlz4hc',text)
         self.assertNotIn('echo "SRC=image" > src.txt',text)
-        self.assertIn('No extracted source tree to repack',text)
+        self.assertIn('echo "SRC=passthrough" > src.txt',text)
+        self.assertIn('Passthrough SHA256 verified',text)
+        self.assertIn('No extracted source tree or passthrough payload',text)
+        extractor=pathlib.Path(__file__).resolve().parents[2]/"tools"/"gsi_extract.py"
+        self.assertIn('7z x -so',extractor.read_text())
 
 if __name__=="__main__": unittest.main()
