@@ -264,6 +264,19 @@ jobs:
           p.write_text(s.replace(old, new, 1))
           print("Rewrote linker-symbol comparison as explicit address comparison")
           PY
+          # This 4.14 tree uses the two-argument __vmalloc(size, gfp) API.
+          # The ALSA call was carried over from a newer vmalloc API and passed PAGE_KERNEL as arg 3.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("sound/core/pcm_memory.c")
+          s = p.read_text()
+          old = "__vmalloc(size, gfp_flags, PAGE_KERNEL)"
+          new = "__vmalloc(size, gfp_flags)"
+          if s.count(old) != 1:
+              raise SystemExit(f"ERROR: expected one legacy ALSA __vmalloc call, found {s.count(old)}")
+          p.write_text(s.replace(old, new, 1))
+          print("Adapted ALSA vmalloc call to this kernel's two-argument API")
+          PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
           # This A41 branch enables RustUH RKP/KDP in defconfig but ships no
           # corresponding implementation objects. Keep UH itself enabled;
