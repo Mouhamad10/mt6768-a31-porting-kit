@@ -470,7 +470,15 @@ jobs:
               if s.count(marker) != 1:
                   raise SystemExit("ERROR: donor random.h IRQ API marker not unique")
               s = s.replace(marker, marker + "\nbool rng_is_initialized(void);", 1)
-              p.write_text(s)
+          # The 4.14.186 donor random.h predates the hwrng core declaration,
+          # while its random.c still implements and exports this API. Restore
+          # the exact donor signature; do not stub or disable hardware RNG.
+          if "void add_hwgenerator_randomness(" not in s:
+              marker = "extern void add_interrupt_randomness(int irq, int irq_flags) __latent_entropy;"
+              if s.count(marker) != 1:
+                  raise SystemExit("ERROR: donor IRQ marker not unique for hwrng API")
+              s = s.replace(marker, marker + "\nvoid add_hwgenerator_randomness(const char *buffer, size_t count, size_t entropy);", 1)
+          p.write_text(s)
 
           p = Path("drivers/char/random.c")
           s = p.read_text()
