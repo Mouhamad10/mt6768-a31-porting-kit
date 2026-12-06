@@ -466,10 +466,10 @@ jobs:
           p = Path("include/linux/random.h")
           s = p.read_text()
           if "bool rng_is_initialized(void);" not in s:
-              marker = "void add_interrupt_randomness(int irq, int irq_flags);"
+              marker = "extern void add_interrupt_randomness(int irq, int irq_flags) __latent_entropy;"
               if s.count(marker) != 1:
                   raise SystemExit("ERROR: donor random.h IRQ API marker not unique")
-              s = s.replace(marker, marker + "\\nbool rng_is_initialized(void);", 1)
+              s = s.replace(marker, marker + "\nbool rng_is_initialized(void);", 1)
               p.write_text(s)
 
           p = Path("drivers/char/random.c")
