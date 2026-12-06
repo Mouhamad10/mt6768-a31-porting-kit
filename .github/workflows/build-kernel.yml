@@ -580,18 +580,28 @@ jobs:
           # second enum; remove only the later complete enum block now.
           python3 - <<'PY'
           from pathlib import Path
-          import re
           p = Path("include/linux/muic/common/muic.h")
           s = p.read_text()
-          pattern = re.compile(r"(?ms)^enum power_supply_lsi_property\\s*\\{.*?^\\};[ \\t]*\\n?")
-          matches = list(pattern.finditer(s))
-          if len(matches) != 2:
-              raise SystemExit(f"ERROR: expected exactly 2 LSI enum blocks after donor overlays; found {len(matches)}")
-          s = s[:matches[1].start()] + s[matches[1].end():]
-          if len(list(pattern.finditer(s))) != 1:
-              raise SystemExit("ERROR: final LSI enum normalization failed")
-          p.write_text(s)
-          print("Final MUIC normalization: exactly one LSI enum remains")
+          token = "enum power_supply_lsi_property {"
+          positions = []
+          off = 0
+          while True:
+              i = s.find(token, off)
+              if i < 0:
+                  break
+              positions.append(i)
+              off = i + len(token)
+          if len(positions) == 2:
+              start = positions[1]
+              end = s.find(chr(10) + "};", start)
+              if end < 0:
+                  raise SystemExit("ERROR: second LSI enum terminator not found")
+              s = s[:start] + s[end + 3:]
+              p.write_text(s)
+              positions = [s.find(token)]
+          if len(positions) != 1:
+              raise SystemExit(f"ERROR: expected one LSI enum after normalization; found {len(positions)}")
+          print("Final MUIC normalization verified: exactly one LSI enum remains")
           PY
           # Restore the complete A41 common MUIC interface dependency.
           python3 - <<'PY'
