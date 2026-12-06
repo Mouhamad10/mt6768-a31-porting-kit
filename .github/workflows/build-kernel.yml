@@ -105,7 +105,7 @@ jobs:
           p = Path("include/linux/compiler_types.h")
           s = p.read_text()
           marker = "#if __has_attribute(__fallthrough__)"
-          fallback = "#ifndef __has_attribute\n#define __has_attribute(x) 0\n#endif\n\n"
+          fallback = chr(10).join(["#ifndef __has_attribute", "#define __has_attribute(x) 0", "#endif", ""]) + chr(10)
           if marker not in s:
               raise SystemExit("ERROR: expected __has_attribute use not found")
           if "#ifndef __has_attribute" not in s:
