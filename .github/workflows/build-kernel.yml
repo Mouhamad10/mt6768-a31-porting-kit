@@ -374,6 +374,36 @@ jobs:
               raise SystemExit("ERROR: native A41 init/main.c random_init call missing")
           print("Verified A41-native BPF JIT/filter ABI and donor RNG headers")
           PY
+          # The A41 4.14.357 init path calls random_init(), but its matching
+          # 4.14.186 random.c uses rand_initialize() as an early_initcall and
+          # does not export random_init(). Keep the donor RNG implementation's
+          # initialization path; remove only the unmatched newer call.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("init/main.c")
+          s = p.read_text()
+          old = "\trandom_init(command_line);"
+          if s.count(old) != 1:
+              raise SystemExit(f"ERROR: expected one unmatched random_init call, found {s.count(old)}")
+          s = s.replace(old, "\t/* RNG is initialized by rand_initialize() early_initcall. */", 1)
+          p.write_text(s)
+          p = Path("include/linux/cryptohash.h")
+          s = p.read_text()
+          if "SHA1_BLOCK_SIZE" not in s:
+              marker = "#define SHA_WORKSPACE_WORDS 16"
+              if s.count(marker) != 1:
+                  raise SystemExit("ERROR: cryptohash SHA workspace marker not unique")
+              s = s.replace(marker, marker + "\\n#define SHA1_BLOCK_SIZE 64", 1)
+          p.write_text(s)
+          random_c = Path("drivers/char/random.c").read_text()
+          if "early_initcall(rand_initialize);" not in random_c:
+              raise SystemExit("ERROR: donor RNG early initializer missing")
+          if "random_init(command_line)" in p.read_text():
+              raise SystemExit("ERROR: unmatched random_init call remains")
+          if "#define SHA1_BLOCK_SIZE 64" not in p.read_text() and "#define SHA1_BLOCK_SIZE 64" not in Path("include/linux/cryptohash.h").read_text():
+              raise SystemExit("ERROR: SHA1_BLOCK_SIZE compatibility define missing")
+          print("Aligned init with donor RNG early_initcall and restored SHA1 block-size constant")
+          PY
           # This A41 downstream tree omits the generic ARM bugs stub even though
           # arch/arm64/include/asm/Kbuild requests the generated asm/bugs.h wrapper.
           # Restore the canonical Linux v4.14 generic no-op check_bugs() header.
