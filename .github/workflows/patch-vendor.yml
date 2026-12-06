@@ -22,17 +22,23 @@ on:
       vendor_url:
         description: "Direct URL to the vendor image (.img / .img.gz / .img.xz)"
         required: true
+        default: "https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz"
       optional_partitions:
         description: "Space-separated mount points to remove from fstab (partitions removed from your layout)"
         default: "product"
       mode:
-        description: "delete (default, recommended) removes the fstab line entirely; nofail keeps it but marks it optional - see crash-database.md#5 'nofail regression' before using nofail"
+        description: "delete removes the fstab line; nofail marks it optional. Choose only after proving product is absent from the flashed LP layout."
         type: choice
         options: [delete, nofail]
         default: "delete"
+      confirm_partition_absent:
+        description: "Explicit confirmation: exact super/LP metadata proves the selected partition is absent. Leave false to refuse all fstab edits."
+        type: boolean
+        required: true
+        default: false
       gsi_url:
         description: "Optional: direct URL to the target GSI/system image, to check sepolicy mapping compatibility (cause #1). Leave empty to skip."
-        default: ""
+        default: "https://pixeldrain.com/api/file/TsrGCVBL?download"
       mirror:
         description: "Also upload the patched vendor image to GoFile (anonymous, no login)? true/false"
         default: "true"
@@ -61,37 +67,53 @@ jobs:
         run: |
           set -e
           mkdir -p work && cd work
-          URL='${{ github.event.inputs.vendor_url }}'
+          URL='${{ github.event.inputs.vendor_url || 'https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz' }}'
           echo "Fetching (not printing the URL/token)..."
           wget --tries=3 --timeout=120 --no-verbose -O vendor.src "$URL"
           t="$(file -b vendor.src)"
           if echo "$t" | grep -qiE 'HTML|ASCII text'; then
             echo "::error::URL returned HTML/text, not an image - link may have expired."; exit 1
           fi
+          if [ "$URL" = "https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz" ]; then
+            echo "a4c0fa5756b62c7e4d55940aed2bdf33cd4077dd89c8fbc93b1365b73d0c76df  vendor.src" | sha256sum -c -
+          fi
           if echo "$t" | grep -qi 'XZ';   then xz   -dc vendor.src > vendor.img
           elif echo "$t" | grep -qi 'gzip'; then gzip -dc vendor.src > vendor.img
           else cp vendor.src vendor.img; fi
+          if [ "$URL" = "https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz" ]; then
+            echo "5b04a1d931a461ed946fa07e6f7aef771f127253b629ce499dfe92883b267ef0  vendor.img" | sha256sum -c -
+          fi
           rm -f vendor.src
           echo "vendor image: $(du -h vendor.img | cut -f1)  type: $(file -b vendor.img)"
 
-      - name: Patch fstab (nofail for removed partitions)
+      - name: Require exact partition-layout confirmation
+        run: |
+          set -e
+          if [ "${{ github.event.inputs.confirm_partition_absent }}" != "true" ]; then
+            echo "::error::Refusing vendor fstab edits: confirm_partition_absent must be true after exact target LP metadata proves the partition is absent."
+            exit 1
+          fi
+
+      - name: Patch fstab (only after LP absence is confirmed)
         run: |
           set -e
           cd work
-          sudo bash ../kit/tools/patch_vendor_fstab.sh vendor.img "${{ github.event.inputs.optional_partitions }}" --mode "${{ github.event.inputs.mode }}"
+          PARTITIONS='${{ github.event.inputs.optional_partitions || 'product' }}'
+          MODE='${{ github.event.inputs.mode || 'delete' }}'
+          sudo bash ../kit/tools/patch_vendor_fstab.sh vendor.img "$PARTITIONS" --mode "$MODE"
           sudo chown "$USER" vendor-patched.img vendor-sepolicy-report.txt
           echo "---- sepolicy report ----"
           cat vendor-sepolicy-report.txt
 
-      - name: Download GSI and check sepolicy mapping (optional)
-        if: ${{ github.event.inputs.gsi_url != '' }}
+      - name: Download GSI and check sepolicy mapping
+        if: ${{ github.event_name == 'push' || github.event.inputs.gsi_url != '' }}
         run: |
           # Deliberately NOT `set +e` for the final check: this step's own conclusion
           # (success/failure, visible via the Jobs API without needing log/artifact
           # access) is how cause #1 (crash-database.md#5) gets verified. Only the
           # download/extraction prep is best-effort.
           cd work
-          URL='${{ github.event.inputs.gsi_url }}'
+          URL='${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}'
           wget --tries=3 --timeout=180 --no-verbose -O gsi.src "$URL" || { echo "::error::download failed"; exit 1; }
           t="$(file -b gsi.src)"
           echo "downloaded type: $t"
@@ -132,8 +154,9 @@ jobs:
               echo '```'
             fi
             echo ""
-            echo "Flash \`vendor-patched.img\` as your vendor partition. This only changes fstab"
-            echo "nofail flags - everything else in the vendor image is untouched."
+            echo "This is the SM-A315G Lumi comparison vendor, not stock SM-A315F."
+            echo "A fstab change was permitted only after explicit confirmation that the selected partition is absent from the flashed LP layout."
+            echo "Do not flash as an SM-A315F stock vendor."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Mirror a direct link (GoFile)
@@ -163,7 +186,7 @@ jobs:
       - name: Upload patched vendor image + reports
         uses: actions/upload-artifact@v4
         with:
-          name: vendor-patched
+          name: a315g-lumi-vendor-patched-comparison-only
           path: |
             work/vendor-patched.img
             work/vendor-sepolicy-report.txt

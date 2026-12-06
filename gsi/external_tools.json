@@ -1,0 +1,16 @@
+{
+  "schema": "a31-gsi-external-tools-v1",
+  "tools": [
+    {
+      "name": "payload-dumper-go",
+      "version": "2.1.0",
+      "upstream": "ssut/payload-dumper-go",
+      "release_asset": "payload-dumper-go_2.1.0_linux_amd64.tar.gz",
+      "url": "https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz",
+      "sha256": "bbbb53a71955c69272afdef7bc7e83a1bb1770f453d0c21dcaf61a3ba0463c11",
+      "usage": "Extract selected system/system_a/system_b and optional system_ext partitions from Android OTA payload.bin or OTA ZIP.",
+      "verification": "SHA-256 checked before execution in the GSI workflow and Port Engine CI.",
+      "license": "Apache-2.0"
+    }
+  ]
+}

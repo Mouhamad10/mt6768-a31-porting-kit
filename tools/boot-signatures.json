@@ -2,19 +2,46 @@
   "_comment": "Boot-log signature database for the MT6768 / A31 porting kit. triage-bootlog.py scans a kernel log against these. 'severity': fatal = boot-blocking; intentional = deliberate, not a bug; warning = non-fatal but real; info = harmless/marker. 'fallback': true = a generic/collateral signature that is SUPPRESSED when a more specific cause is already identified (near a specific explainer, or anywhere once a non-fallback fatal is present) - keeps teardown noise and generic catchers from masquerading as the root cause. 'correlations' escalate a combination: when all listed ids fire in one log, the note is raised in the verdict. 'fix' points to a crash-database section or patch; it is \"\" when the problem is an old-kernel-vs-new-Android capability gap with NO source patch (the real fix is a newer kernel base). The triage NEVER invents a patch; for an unknown fatal it only flags that a human/AI must read the trace. Add new signatures as you find them.",
   "correlations": [
     {
-      "all": ["stale-partition-dm-status", "selinux-setup-abort"],
+      "all": [
+        "stale-partition-dm-status",
+        "selinux-setup-abort"
+      ],
       "note": "ROOT CAUSE = init::SetupSelinux() aborted while a REMOVED logical partition (e.g. product) is still listed in fstab/dynamic_partitions_info, so init still queries it via device-mapper, gets 'DM_DEV_STATUS failed for <partition>: No such device or address', and the split-sepolicy load that follows cannot find that partition's sepolicy/file_contexts/property_contexts pieces. InitAborter() kills PID1, the kernel cannot survive PID1 dying, and (on this platform) that panic is caught by Samsung's sec_debug/WDT path which forces sec_reboot(0, 'bootloader') - landing on a device with only fastbootd (no real interactive bootloader) in a hard bootloop with no easy way out. Deleting the partition image is NOT enough - every reference to it (fstab.<chip>, dynamic_partitions_info.txt / misc_info, the sepolicy manifest) must be removed together, or SetupSelinux keeps expecting files that no longer exist. This is independent of enforcing vs permissive: permissive only skips ENFORCING denials from an already-loaded policy, it does not help if the policy cannot be LOADED/merged at all."
     },
     {
-      "all": ["netbpf-load-fail", "bpfloader-reboot"],
+      "all": [
+        "netbpf-load-fail",
+        "bpfloader-reboot"
+      ],
       "note": "ROOT CAUSE = the kernel eBPF gap. netbpfload could not load the tethering BPF programs AND the bpfloader init service (reboot_on_failure) force-rebooted the device (reboot,bpfloader-failed). The old 4.14 kernel lacks BPF features this Android build's bpfloader requires, so the device bootloops every boot. Real fix: a newer kernel base (5.10+ GKI). Stopgap only: remove 'reboot_on_failure' from the bpfloader init .rc so a BPF failure degrades networking instead of bricking boot (that is how the working 4.14 ROM tolerates the identical warning)."
     },
     {
-      "all": ["netbpf-load-fail", "clat-coordinator-abort"],
+      "all": [
+        "netbpf-load-fail",
+        "clat-coordinator-abort"
+      ],
       "note": "The system_server ClatCoordinator SIGABRT is the user-space face of the SAME missing clat (464XLAT) BPF maps - a symptom of the eBPF gap, not an independent bug."
     }
   ],
   "signatures": [
+    {
+      "id": "selinux-policy-v29-ioctl-xperm",
+      "name": "SELinux policy v29 cannot encode ioctl extended permissions",
+      "regex": "policy version 29 does not support ioctl extendedpermissions",
+      "severity": "fatal",
+      "meaning": "secilc/libsepol failed while writing the binary policy because ioctl extended-permission rules were present but the requested output policy version was 29. This is a policy compilation/load failure, not an enforcing denial; permissive mode does not repair it.",
+      "fix": "",
+      "action": "Inspect the exact CIL inputs and secilc -c output version. Verify the target kernel's supported SELinux policy version before changing the version. If the kernel cannot load a newer version, identify and semantically adapt only the incompatible ioctl xperm rules, then rebuild and validate the merged policy. Do not blindly bump the policy version or globally remove allowxperm rules."
+    },
+    {
+      "id": "property-context-duplicate-wvkprov-prefix",
+      "name": "Duplicate init.svc property-context prefix for wvkprov_server_hal",
+      "regex": "Duplicate prefix match detected for .?init[.]svc[.]vendor[.]wvkprov_server_hal",
+      "severity": "fatal",
+      "meaning": "Android init could not serialize property contexts because the same init.svc.vendor.wvkprov_server_hal prefix was defined more than once. Property-area initialization then failed and PID 1 exited; a later kernel panic is consequential, not the originating fault.",
+      "fix": "",
+      "action": "Run the read-only property_contexts audit across system, system_ext, product, vendor and odm. Locate every definition of the exact prefix, compare match mode and SELinux context, and retain the definition owned by the correct partition/platform policy. Remove or reconcile only the proven duplicate, then rerun the target Android property's serializer/boot validation. Do not disable the HAL as a first-line fix."
+    },
     {
       "id": "bpfloader-reboot",
       "name": "bpfloader reboot_on_failure bootloop",

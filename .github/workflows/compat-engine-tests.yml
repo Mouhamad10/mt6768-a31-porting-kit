@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - a31-compat-engine-5-stages
+      - a31-erofs-forensic-audit
     paths:
       - "gsi/compat_engine.py"
       - "gsi/tests/test_compat_engine.py"

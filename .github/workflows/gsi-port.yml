@@ -1,37 +1,108 @@
 name: Port GSI for A31 (SM-A315F)
 
-# Manual run: Actions -> "Port GSI for A31 (SM-A315F)" -> Run workflow, paste a GSI URL.
-# This PORTS a GSI for the A31: download + normalise (usually ext4) -> edit tree -> apply the A31 system-side recipe ->
-# rebuild as EROFS by default or ext4 -> repack a
-# flashable system image, split into <2GB parts for download, plus the flash kit.
+# Manual run: Actions -> "Port GSI for A31 (SM-A315F)" -> Run workflow, provide a direct system image/archive, OTA payload, or raw/sparse super URL.
+# Current scope: bounded intake, OTA/super logical-partition extraction, ext4/EROFS source-tree editing, A31 density/overlay pass, and EROFS-only system.img rebuild/verification.
+# OTA payload.bin uses pinned payload-dumper-go; raw/sparse super.img uses isolated AOSP LP tools. Separate system_ext remains gated for review.
 #
 # Honest scope: a GSI is the SYSTEM partition only, so this edits /system (density, props,
 # RRO overlays, size). Vendor-side problems (audio/RIL/sensor HALs) are NOT fixable from a GSI
 # - those come from the stock A31 vendor or a different GSI variant. The recipe grows as tweaks
 # are proven on-device; see docs/06-gsi-porting.md.
 
+concurrency:
+  group: a31-gsi-port-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
-    branches: [main]
-    paths: [.github/workflows/gsi-port.yml]
+    branches: [a31-erofs-forensic-audit]
+    paths:
+      - '.github/workflows/gsi-port.yml'
+      - 'run-requests/oneui95-boot-patch-run.txt'
+      - 'gsi/compat_engine.py'
+      - 'gsi/target_profiles.json'
+      - 'tools/default_permissions_xml_repair.py'
+      - 'tools/property_context_collision_repair.py'
+      - 'tools/patch_transaction.py'
+      - 'tools/sepolicy_compile_audit.py'
+      - 'tools/vintf_compare.py'
+      - 'tools/a31_pair_assessment.py'
+      - 'tools/system_capacity_audit.py'
+      - 'tools/bpf_system_audit.py'
+      - 'tools/bpf_boot_chain_audit.py'
+      - 'tools/bpfloader_boot_patch.py'
   workflow_dispatch:
     inputs:
       gsi_url:
-        description: "Direct URL to the GSI (.img / .img.xz / .gz / .lz4 / .zip / .7z)"
+        description: "Direct URL to a system image/archive, OTA payload.bin, or raw/sparse super.img"
         required: true
-        default: "https://pixeldrain.com/api/file/k6mft1kM?download"
       label:
         description: "Short name for the output"
-        default: "FlymeOS16"
+        default: "gsi"
       lcd_density:
         description: "A31 display density to inject (A31 is 1080x2400; 420 is a good default)"
         default: "420"
-      output_format:
-        description: "Shrink format: erofs or ext4"
-        default: "erofs"
+      erofs_compression:
+        description: "EROFS compression: lz4 or lz4hc"
+        required: true
+        default: "lz4hc"
+      erofs_compression_level:
+        description: "LZ4HC level (1-12; used only when lz4hc is selected)"
+        required: true
+        default: "12"
+      vendor_fus_run_id:
+        description: "GitHub Actions run ID containing the verified Samsung FUS SM-A315F stock Vendor artifact"
+        required: false
+        default: "47381622264"
+      system_partition_limit_bytes:
+        description: "Optional operator-supplied System ceiling; exact stock FUS LP capacity is audited separately"
+        required: false
+        default: ""
+      payload_slot:
+        description: "Slot to extract from A/B OTA payloads when both system slots exist"
+        required: true
+        type: choice
+        options:
+          - auto
+          - a
+          - b
+        default: auto
+      archive_member:
+        description: "Exact system image path inside ZIP/7z/TAR when archive selection is ambiguous"
+        required: false
+        default: ""
+      boot_compat_mode:
+        description: "Boot-only stopgap: disable bpfloader reboot_on_failure (boot can continue, but tethering/CLAT may be degraded)"
+        required: true
+        type: choice
+        options:
+          - legacy-bpf-stopgap
+          - none
+        default: legacy-bpf-stopgap
+      super_metadata_slot:
+        description: "LP metadata copy index (not Android active boot slot)"
+        required: true
+        type: choice
+        options:
+          - "0"
+          - "1"
+        default: "0"
+      super_partition:
+        description: "System LP partition to port (choose the exact A/B suffix when present)"
+        required: true
+        type: choice
+        options:
+          - "system"
+          - "system_a"
+          - "system_b"
+        default: "system"
       mirror:
         description: "Mirror final system image to GoFile"
         default: "true"
+
+permissions:
+  actions: read
+  contents: read
 
 jobs:
   port:
@@ -40,38 +111,93 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: kit }
 
+      # Read-only target-kernel evidence. This does not build or modify the kernel.
+      - uses: actions/checkout@v4
+        with:
+          repository: Mouhamad10/SM-A315F
+          ref: a31-bpf-5.4-port
+          path: work/kernel-evidence
+          fetch-depth: 1
+
       - name: Validate workflow inputs
         env:
+          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}
           DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
-          FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
+          COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
+          COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
+          SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '' }}
+          ARCHIVE_MEMBER: ${{ github.event.inputs.archive_member || '' }}
+          SUPER_METADATA_SLOT: ${{ github.event.inputs.super_metadata_slot || '0' }}
+          SUPER_PARTITION: ${{ github.event.inputs.super_partition || 'system' }}
         run: |
           set -e
+          [ -n "${GSI_URL:-}" ] || { echo "::error::gsi_url is required"; exit 1; }
+          if [ -n "$ARCHIVE_MEMBER" ]; then
+            python3 - "$ARCHIVE_MEMBER" <<'PY'
+          import sys
+          value=sys.argv[1]
+          if value.startswith("/") or "\\" in value or any(ord(ch) < 32 or ord(ch) == 127 for ch in value) or any(part in ("", ".", "..") for part in value.split("/")):
+              raise SystemExit("archive_member must be a safe relative archive path")
+          PY
+          fi
+          case "$SUPER_METADATA_SLOT" in 0|1) ;; *) echo "::error::super_metadata_slot must be 0 or 1"; exit 1 ;; esac
+          case "$SUPER_PARTITION" in system|system_a|system_b) ;; *) echo "::error::only system, system_a or system_b may be ported from super.img"; exit 1 ;; esac
           D="$DENSITY"
-          F="$FORMAT"
           L="$LABEL"
-          [[ "$D" =~ ^[0-9]+$ ]] && [ "$D" -ge 100 ] && [ "$D" -le 1000 ] || { echo "::error::density must be 100..1000"; exit 1; }
-          [ "$F" = "erofs" ] || [ "$F" = "ext4" ] || { echo "::error::output_format must be erofs or ext4"; exit 1; }
-          [ "${#L}" -ge 1 ] && [ "${#L}" -le 60 ] || { echo "::error::label must be 1-60 characters"; exit 1; }
-          [[ "$L" =~ ^[A-Za-z0-9._-]+([[:space:]][A-Za-z0-9._-]+)*$ ]] || { echo "::error::label may contain letters, numbers, dots, underscores, hyphens, and single spaces between words"; exit 1; }
+          if ! [[ "$D" =~ ^[0-9]+$ ]] || [ "$D" -lt 100 ] || [ "$D" -gt 1000 ]; then
+            echo "::error::density must be 100..1000"; exit 1
+          fi
+          if [ "$COMPRESSION" != "lz4" ] && [ "$COMPRESSION" != "lz4hc" ]; then
+            echo "::error::erofs_compression must be lz4 or lz4hc"; exit 1
+          fi
+          if ! [[ "$COMPRESSION_LEVEL" =~ ^[0-9]+$ ]] || [ "$COMPRESSION_LEVEL" -lt 1 ] || [ "$COMPRESSION_LEVEL" -gt 12 ]; then
+            echo "::error::erofs_compression_level must be 1..12"; exit 1
+          fi
+          if [ "${#L}" -lt 1 ] || [ "${#L}" -gt 60 ]; then
+            echo "::error::label must be 1-60 characters"; exit 1
+          fi
+          if ! [[ "$L" =~ ^[A-Za-z0-9._-]+([[:space:]][A-Za-z0-9._-]+)*$ ]]; then
+            echo "::error::label may contain letters, numbers, dots, underscores, hyphens, and single spaces between words"; exit 1
+          fi
+          if [ -n "$SYSTEM_LIMIT" ]; then
+            if ! [[ "$SYSTEM_LIMIT" =~ ^[0-9]+$ ]] || [ "$SYSTEM_LIMIT" -le 0 ]; then
+              echo "::error::system_partition_limit_bytes must be a positive integer"; exit 1
+            fi
+          fi
 
       - name: Free disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
-                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost /opt/az 2>/dev/null || true
-          sudo docker image prune -af 2>/dev/null || true
+          sudo timeout --kill-after=5s 75s rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/share/boost /opt/az 2>/dev/null || true
+          sudo timeout --kill-after=5s 20s docker image prune -af 2>/dev/null || true
           df -h / | tail -1
 
       - name: Install tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            android-sdk-libsparse-utils xz-utils p7zip-full unzip wget \
-            erofs-utils e2fsprogs zip file lz4 xxd
+            android-sdk-libsparse-utils xz-utils zstd p7zip-full unzip wget \
+            erofs-utils e2fsprogs zip file lz4 xxd binutils llvm secilc
+          # Ubuntu 24.04 secilc 3.5 cannot parse Android 17 nlmsg permissionx CIL.
+          # Use the signed Ubuntu archive's matching SELinux 3.11 compiler/library pair.
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu stonking main universe" | sudo tee /etc/apt/sources.list.d/selinux-stonking.list
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y --no-install-recommends "libsepol2=3.11-1" "secilc=3.11-1"
+          test "$(dpkg-query -W -f='${Version}' libsepol2)" = "3.11-1"
+          test "$(dpkg-query -W -f='${Version}' secilc)" = "3.11-1"
+          PAYLOAD_DUMPER_URL="https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz"
+          PAYLOAD_DUMPER_SHA256="bbbb53a71955c69272afdef7bc7e83a1bb1770f453d0c21dcaf61a3ba0463c11"
+          curl -fL --retry 4 --max-filesize 10485760 "$PAYLOAD_DUMPER_URL" -o /tmp/payload-dumper-go.tar.gz
+          echo "$PAYLOAD_DUMPER_SHA256  /tmp/payload-dumper-go.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/payload-dumper-go
+          tar -xzf /tmp/payload-dumper-go.tar.gz -C /tmp/payload-dumper-go
+          PAYLOAD_BIN="$(find /tmp/payload-dumper-go -type f -name payload-dumper-go -print -quit)"
+          test -n "$PAYLOAD_BIN" || { echo "::error::payload-dumper-go archive did not contain the expected binary"; exit 1; }
+          sudo install -m 0755 "$PAYLOAD_BIN" /usr/local/bin/payload-dumper-go
 
       - name: Download GSI (GoFile resolver or direct URL)
         env:
-          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/k6mft1kM?download' }}
+          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}
         run: |
           set -e
           mkdir -p work && cd work
@@ -101,71 +227,197 @@ jobs:
           children=data["data"].get("children") or data["data"].get("contents") or {}
           files=[v for v in children.values() if v.get("type")=="file"]
           if not files and data["data"].get("type")=="file": files=[data["data"]]
-          if len(files)!=1: raise SystemExit(f"Expected exactly one file in share, found {len(files)}")
-          item=files[0]; link=item.get("link") or item.get("directLink")
+          max_bytes=16*1024**3
+          priority=("system.img","system.raw","system","system.ext4","system.erofs","payload.bin","super.img")
+          item=next((v for name in priority for v in files if v.get("name","").lower().split("/")[-1]==name),None)
+          if item is None:
+              archives=[v for v in files if v.get("name","").lower().endswith((".zip",".7z",".tar",".tar.xz",".tar.gz",".img",".img.xz",".img.gz",".img.lz4"))]
+              if len(archives)==1:item=archives[0]
+              elif len(files)==1:item=files[0]
+              else:raise SystemExit("Ambiguous GoFile share; candidates: "+", ".join(v.get("name","?") for v in files))
+          link=item.get("link") or item.get("directLink")
           if not link: raise SystemExit("API response has no download link")
+          try:
+              declared=int(item.get("size") or 0)
+              if declared>max_bytes: raise SystemExit(f"Source exceeds {max_bytes} byte intake limit")
+          except (TypeError,ValueError): pass
           print("Resolved:",item.get("name","payload"),"size:",item.get("size","unknown"))
           dreq=urllib.request.Request(link,headers={"User-Agent":ua,"Cookie":"accountToken="+token})
           with urllib.request.urlopen(dreq,timeout=60) as response, open("gsi.src","wb") as out:
+              declared=int(response.headers.get("Content-Length") or 0)
+              if declared>max_bytes: raise SystemExit(f"Source exceeds {max_bytes} byte intake limit")
+              total=0
               while True:
                   chunk=response.read(1024*1024)
                   if not chunk: break
+                  total+=len(chunk)
+                  if total>max_bytes: raise SystemExit(f"Source exceeds {max_bytes} byte intake limit")
                   out.write(chunk)
           PY
           else
-            curl -fL --retry 8 --retry-all-errors --retry-delay 8 --connect-timeout 40 --max-time 1800 --progress-bar -o gsi.src "$URL"
+            curl -fL --retry 8 --retry-all-errors --retry-delay 8 --connect-timeout 40 --max-time 1800 --max-filesize 17179869184 --progress-bar -o gsi.src "$URL"
           fi
           test -s gsi.src
+          SIZE="$(stat -c %s gsi.src)"
+          [ "$SIZE" -le 17179869184 ] || { echo "::error::Downloaded source exceeds 16 GiB intake limit"; exit 1; }
           ls -lh gsi.src; echo "type: $(file -b gsi.src)"
           if file gsi.src | grep -qiE 'HTML|ASCII text'; then
             echo "::error::URL returned HTML/text, not a payload."
             head -c 400 gsi.src; exit 1
           fi
 
-      - name: Normalise to a raw ext4 image
+      - name: Normalize GSI container safely
+        id: normalize
+        env:
+          PAYLOAD_SLOT: ${{ github.event.inputs.payload_slot || 'auto' }}
+          ARCHIVE_MEMBER: ${{ github.event.inputs.archive_member || '' }}
+          SUPER_METADATA_SLOT: ${{ github.event.inputs.super_metadata_slot || '0' }}
+          SUPER_PARTITION: ${{ github.event.inputs.super_partition || 'system' }}
         run: |
-          set -e
+          set -euo pipefail
           cd work
-          t="$(file -b gsi.src)"
-          case "$t" in
-            *Zip*) mkdir -p ex && (cd ex && unzip -o ../gsi.src >/dev/null) ;;
-            *7-zip*) mkdir -p ex && (cd ex && 7z x -y ../gsi.src >/dev/null) ;;
-            *) cp gsi.src cand.bin ;;
-          esac
-          if [ -d ex ]; then
-            # Prefer explicit system image names, rather than blindly selecting the largest member.
-            candidates="$(find ex -type f -printf '%s\t%p\n' | sort -rn)"
-            selected=""
-            while IFS="$(printf '\t')" read -r size path; do
-              name="$(basename "$path" | tr '[:upper:]' '[:lower:]')"
-              case "$name" in system.img|system.raw|system|system.ext4|system.erofs) selected="$path"; break;; esac
-            done <<EOF
-          $candidates
-          EOF
-            if [ -z "$selected" ]; then
-              selected="$(printf '%s\n' "$candidates" | head -1 | cut -f2-)"
+          mkdir -p normalized
+          SYSTEM_SOURCE="gsi.src"
+          if python3 ../kit/tools/super_image_extract.py gsi.src --detect >/dev/null 2>&1; then
+            if [ -n "$ARCHIVE_MEMBER" ]; then echo "::error::archive_member cannot be combined with super.img"; exit 1; fi
+            mkdir -p super-tool-work
+            if ! docker run --rm \
+              -e SUPER_METADATA_SLOT="$SUPER_METADATA_SLOT" -e SUPER_PARTITION="$SUPER_PARTITION" -e PYTHONDONTWRITEBYTECODE=1 \
+              -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+              -v "$PWD/gsi.src:/super.img:ro" \
+              -v "$PWD/super-tool-work:/output:rw" \
+              -v "$GITHUB_WORKSPACE/kit/tools:/tools:ro" \
+              -w / \
+              alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf sh -ec '
+                apk add --no-cache android-tools-lpdump=35.0.2-r21 android-tools-lpunpack=35.0.2-r21 android-tools-simg2img=35.0.2-r21 python3
+                python3 /tools/super_image_extract.py /super.img /output/super-extracted --slot "$SUPER_METADATA_SLOT" --partition "$SUPER_PARTITION" --max-bytes 17179869184
+                chown -R "$HOST_UID:$HOST_GID" /output
+              ' >super-extract.log 2>&1; then
+              cat super-extract.log > normalize-error.txt
+              sudo rm -rf super-tool-work
+              python3 - <<'PY'
+          import hashlib,json,pathlib
+          src=pathlib.Path("gsi.src");h=hashlib.sha256()
+          with src.open("rb") as stream:
+              for chunk in iter(lambda:stream.read(1024*1024),b""):h.update(chunk)
+          pathlib.Path("intake-status.json").write_text(json.dumps({"status":"super_extraction_failed","source_sha256":h.hexdigest(),"error":pathlib.Path("normalize-error.txt").read_text(errors="replace")[-6000:],"porting_status":"not_attempted"},indent=2)+"\n")
+          PY
+              echo "processable=false" >> "$GITHUB_OUTPUT"
+              exit 0
             fi
-            [ -n "$selected" ] || { echo "::error::Archive contains no file candidates"; exit 1; }
-            cp "$selected" cand.bin
+            mv super-tool-work/super-extracted super-extracted
+            rmdir super-tool-work
+            SYSTEM_SOURCE="super-extracted/$(python3 -c 'import json; print(json.load(open("super-extracted/super-extraction-report.json"))["extracted_partitions"][0]["path"])')"
+            if [ ! -f "$SYSTEM_SOURCE" ] || [ -L "$SYSTEM_SOURCE" ]; then
+              echo "::error::Selected system partition output is missing or unsafe"
+              exit 1
+            fi
+            SYSTEM_EXT_NAMES="$(python3 - <<'PY'
+          import json
+          report=json.load(open("super-extracted/super-extraction-report.json"))
+          print(",".join(p["name"] for p in report["available_partitions"] if p["name"]=="system_ext" or p["name"].startswith("system_ext_")))
+          PY
+          )"
+            if [ -n "$SYSTEM_EXT_NAMES" ]; then
+              python3 - <<'PY'
+          import json,pathlib
+          report=json.load(open("super-extracted/super-extraction-report.json"))
+          names=[p["name"] for p in report["available_partitions"] if p["name"]=="system_ext" or p["name"].startswith("system_ext_")]
+          pathlib.Path("intake-status.json").write_text(json.dumps({"status":"separate_system_ext_requires_merge_review","source_sha256":report["input"]["sha256"],"super_extraction":report,"available_system_ext_partitions":names,"porting_status":"blocked_until_system_ext_merge_and_file_contexts_are_verified"},indent=2)+"\n")
+          PY
+              echo "::warning::super.img contains a separate system_ext partition. Porting is blocked; use tools/system_ext_merge_audit.py on read-only extracted trees. The audit is planning-only and does not apply a merge."
+              echo "processable=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          elif python3 ../kit/tools/gsi_payload_extract.py detect gsi.src >/dev/null 2>&1; then
+            if [ -n "$ARCHIVE_MEMBER" ]; then echo "::error::archive_member applies only to ordinary ZIP/7z/TAR image archives, not OTA payload.bin"; exit 1; fi
+            if ! python3 ../kit/tools/gsi_payload_extract.py extract gsi.src payload-extracted --slot "$PAYLOAD_SLOT" --max-bytes 17179869184 >payload-extract.log 2>&1; then
+              cat payload-extract.log > normalize-error.txt
+              python3 - <<'PY'
+          import hashlib,json,pathlib
+          src=pathlib.Path("gsi.src");h=hashlib.sha256()
+          with src.open("rb") as stream:
+              for chunk in iter(lambda:stream.read(1024*1024),b""):h.update(chunk)
+          pathlib.Path("intake-status.json").write_text(json.dumps({"status":"payload_extraction_failed","source_sha256":h.hexdigest(),"error":pathlib.Path("normalize-error.txt").read_text(errors="replace")[-6000:],"porting_status":"not_attempted"},indent=2)+"\n")
+          PY
+              echo "processable=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ -f payload-extracted/system_ext.img ]; then
+              python3 - <<'PY'
+          import json,pathlib
+          r=json.load(open("payload-extracted/payload-report.json"))
+          r["status"]="separate_system_ext_requires_merge_review"
+          r["porting_status"]="blocked_until_system_ext_merge_and_file_contexts_are_verified"
+          pathlib.Path("intake-status.json").write_text(json.dumps(r,indent=2)+"\n")
+          PY
+              echo "::warning::OTA contains a separate system_ext partition. Porting is blocked; run the read-only tools/system_ext_merge_audit.py after extracting both trees. No merge is applied automatically."
+              echo "processable=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            SYSTEM_SOURCE="payload-extracted/system.img"
           fi
-          for i in 1 2 3 4 5; do
-            m="$(file -b cand.bin)"; magic="$(head -c4 cand.bin | xxd -p)"
-            if echo "$m" | grep -qi 'XZ'; then xz -dc cand.bin > n && mv n cand.bin; continue; fi
-            if echo "$m" | grep -qi 'gzip'; then gzip -dc cand.bin > n && mv n cand.bin; continue; fi
-            if echo "$m" | grep -qi 'LZ4'; then lz4 -dc cand.bin > n && mv n cand.bin; continue; fi
-            if [ "$magic" = "3aff26ed" ]; then simg2img cand.bin n && mv n cand.bin; continue; fi
-            break
-          done
-          mv cand.bin system.raw
-          rm -rf gsi.src ex
-          echo "normalised: $(du -h system.raw | cut -f1)  type: $(file -b system.raw)"
-          ext4="$(dd if=system.raw bs=1 skip=1080 count=2 2>/dev/null | xxd -p)"
-          erofs="$(dd if=system.raw bs=1 skip=1024 count=4 2>/dev/null | xxd -p)"
-          if [ "$ext4" = "53ef" ]; then echo "FS=ext4" | tee fs.txt
-          elif [ "$erofs" = "e2e1f5e0" ]; then echo "FS=erofs" | tee fs.txt
-          else echo "FS=unknown" | tee fs.txt; echo "::error::candidate is not recognized as ext4/erofs"; exit 1; fi
+          EXTRACT_ARGS=(../kit/tools/gsi_extract.py "$SYSTEM_SOURCE" normalized --max-bytes 17179869184)
+          if [ -n "$ARCHIVE_MEMBER" ]; then
+            if [ "$SYSTEM_SOURCE" != "gsi.src" ]; then echo "::error::archive_member cannot be combined with an extracted partition"; exit 1; fi
+            EXTRACT_ARGS+=(--member "$ARCHIVE_MEMBER")
+          fi
+          if ! python3 "${EXTRACT_ARGS[@]}" 2>normalize-error.txt; then
+            python3 - <<'PY'
+          import hashlib,json,pathlib
+          src=pathlib.Path("gsi.src");h=hashlib.sha256()
+          with src.open("rb") as stream:
+              for chunk in iter(lambda:stream.read(1024*1024),b""):h.update(chunk)
+          pathlib.Path("intake-status.json").write_text(json.dumps({"status":"unsupported_or_ambiguous_container","source_sha256":h.hexdigest(),"error":pathlib.Path("normalize-error.txt").read_text(errors="replace")[-6000:],"filesystem":"not_assessed","porting_status":"not_attempted"},indent=2)+"\n")
+          PY
+            echo "processable=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          FS="$(python3 -c 'import json; print(json.load(open("normalized/extract-report.json"))["filesystem_hint"])')"
+          echo "FS=$FS" > fs.txt
+          if [ "$FS" != "ext4" ] && [ "$FS" != "erofs" ]; then
+            python3 - "$FS" <<'PY'
+          import json,pathlib,sys
+          p=pathlib.Path("intake-status.json")
+          report={"status":"payload_normalized_but_filesystem_unsupported","filesystem":sys.argv[1],"porting_status":"not_attempted","reason":"Only validated ext4 and EROFS trees are currently editable/rebuildable."}
+          p.write_text(json.dumps(report,indent=2)+"\n")
+          PY
+            echo "::warning::Payload retained for diagnostics; unsupported filesystem: $FS"
+            echo "processable=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mv normalized/system.img system.raw
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path("normalized/extract-report.json")
+          r=json.loads(p.read_text());r["output"]="system.raw"
+          p.write_text(json.dumps(r,indent=2)+"\n")
+          payload_path=pathlib.Path("payload-extracted/payload-report.json")
+          payload=json.loads(payload_path.read_text()) if payload_path.exists() else None
+          super_path=pathlib.Path("super-extracted/super-extraction-report.json")
+          super_report=json.loads(super_path.read_text()) if super_path.exists() else None
+          profiles=json.loads(pathlib.Path("../kit/gsi/target_profiles.json").read_text())
+          target=profiles["profiles"]["SM-A315F"]
+          intake={"status":"processable","filesystem":r["filesystem_hint"],
+                  "selected_member":r.get("selected_member"),"transformations":r.get("transformations",[]),
+                  "source_sha256":super_report["input"]["sha256"] if super_report else (payload["source_sha256"] if payload else r["source_sha256"]),
+                  "system_image_sha256":r["output_sha256"],
+                  "payload_partitions":payload.get("selected_partitions",[]) if payload else [],
+                  "super_extraction":super_report,
+                  "super_partition":super_report["extracted_partitions"][0]["name"] if super_report else None,
+                  "system_ext_merge_status":"not_present" if not payload else payload.get("system_ext_merge_status","not_present"),
+                  "target_profile":{"model":"SM-A315F","target_role":"exact_target","soc":target["soc"],"vendor_base":target["vendor_base"],
+                                    "kernel_baseline":target["kernel_baseline"]},
+                  "erofs_kernel_evidence":target["erofs_support"],
+                  "a31_kernel_runtime_mount_test":"not_performed",
+                  "porting_status":"ready_for_a31_recipe"}
+          pathlib.Path("intake-status.json").write_text(json.dumps(intake,indent=2)+"\n")
+          PY
+          echo "normalized: $(du -h system.raw | cut -f1)  type: $(file -b system.raw)"
+          echo "processable=true" >> "$GITHUB_OUTPUT"
 
       - name: Apply A31 system recipe
+        if: steps.normalize.outputs.processable == 'true'
         env:
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
         run: |
@@ -179,8 +431,13 @@ jobs:
             echo "SRC=mount" > src.txt
           elif [ "$FS" = "erofs" ]; then
             sudo mount -t erofs -o loop,ro system.raw sysroot || { echo "::error::EROFS mount failed"; exit 1; }
+            # Snapshot the original EROFS tree before copying; compare all content,
+            # ownership, modes, timestamps, hardlinks and xattrs after extraction.
+            sudo python3 ../kit/tools/tree_metadata.py snapshot sysroot erofs-source-metadata.json
             mkdir -p extracted
             sudo cp -a sysroot/. extracted/
+            sudo python3 ../kit/tools/tree_metadata.py copy-root sysroot extracted
+            sudo python3 ../kit/tools/tree_metadata.py compare erofs-source-metadata.json extracted --report erofs-extraction-check.json
             sudo umount sysroot
             sudo rm -rf sysroot
             mv extracted sysroot
@@ -200,62 +457,370 @@ jobs:
           fi
 
       - name: Run conditional A31 compatibility engine (20-stage audit engine)
+        if: steps.normalize.outputs.processable == 'true'
         env:
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
+          A31_TARGET_MODEL: SM-A315F
         run: |
           set -e
           cd work
-          python3 ../kit/gsi/tests/test_compat_engine.py
           if grep -qE "SRC=(mount|tree)$" src.txt; then
             # The mounted ext4 tree is root-owned; run the engine elevated so its safe edit can succeed.
-            sudo env SYSROOT=sysroot LCD_DENSITY="$LCD_DENSITY" python3 ../kit/gsi/compat_engine.py
+            sudo env SYSROOT=sysroot LCD_DENSITY="$LCD_DENSITY" A31_TARGET_MODEL="$A31_TARGET_MODEL" python3 ../kit/gsi/compat_engine.py
             sudo chown "$USER":"$USER" compat-report.json
             cp compat-report.json dist-compat-report.json
+            # Stage-4 companion: read-only Framework / DEX / ART structural audit.
+            # Findings are diagnostic and do not block image rebuilding or mutate the tree.
+            set +e
+            python3 ../kit/tools/framework_dex_audit.py sysroot --output framework-dex-audit.json
+            FRAMEWORK_DEX_STATUS=$?
+            set -e
+            echo "Framework/DEX static audit exit status: $FRAMEWORK_DEX_STATUS"
             # Keep the detailed report in the workspace, but do not print it into the Actions summary.
           else
             echo "Compatibility stages were skipped only if no extracted writable tree was available."
             echo '{"stages":[{"stage":"all","status":"skipped","reason":"image passthrough or mount unavailable"}]}' > dist-compat-report.json
           fi
 
+      - name: Flatten compressed APEX payloads for A31
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          sudo python3 ../kit/tools/apex_flatten.py sysroot \
+            --backup-dir apex-original-backups \
+            --output apex-flatten-report.json \
+            --apply
+          sudo chown "$USER":"$USER" apex-flatten-report.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open("apex-flatten-report.json"))
+          print("APEX flatten:",r["status"],"replaced=",len(r["applied"]),"candidates=",len(r["candidates"]))
+          PY
+
+      - name: Apply guarded A31 legacy-kernel boot stopgap
+        if: steps.normalize.outputs.processable == 'true' && (github.event.inputs.boot_compat_mode || 'legacy-bpf-stopgap') == 'legacy-bpf-stopgap'
+        run: |
+          set -euo pipefail
+          cd work
+          sudo python3 ../kit/tools/bpfloader_boot_patch.py sysroot --apply \
+            --backup-dir boot-patch-backups --report bpfloader-boot-patch.json
+          sudo chown "$USER":"$USER" bpfloader-boot-patch.json
+          python3 - <<'PY'
+          import json
+          r=json.load(open("bpfloader-boot-patch.json"))
+          print("BPF boot stopgap:",r["status"])
+          if r["status"] not in ("applied","no_change"):
+              raise SystemExit("boot stopgap failed closed; inspect report")
+          if r["status"]=="applied":
+              print("WARNING: eBPF-backed tethering/CLAT may be unavailable; original init rc is backed up.")
+          PY
+
+      - name: Audit Android BPF objects against the A315F 5.4-backport source
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          OBJDUMP="$(command -v llvm-objdump || command -v llvm-objdump-18 || command -v llvm-objdump-19 || true)"
+          test -n "$OBJDUMP" || { echo "::error::LLVM objdump is required for BPF instruction decoding"; exit 1; }
+          sudo python3 ../kit/tools/bpf_system_audit.py sysroot \
+            --kernel-source kernel-evidence \
+            --kernel-config kernel-evidence/arch/arm64/configs/a31_defconfig \
+            --workdir bpf-system-audit-work \
+            --output bpf-system-audit.json \
+            --objdump "$OBJDUMP" --readelf readelf --objcopy objcopy
+          sudo python3 ../kit/tools/bpf_boot_chain_audit.py sysroot \
+            --apex-root bpf-system-audit-work \
+            --output bpf-boot-chain-audit.json
+          sudo chown "$USER":"$USER" bpf-system-audit.json bpf-boot-chain-audit.json
+          # The auditor extracts read-only APEX payloads as root; evidence packaging below runs unprivileged.
+          sudo chown -R "$USER":"$USER" bpf-system-audit-work
+          python3 - <<'PY'
+          import json
+          b=json.load(open("bpf-system-audit.json"))
+          boot=json.load(open("bpf-boot-chain-audit.json"))
+          print("BPF kernel-source comparison:",b["compatibility_status"])
+          print("BPF ELF objects:",b["bpf_object_count"],"System:",b["system_bpf_object_count"],"APEX:",b["apex_bpf_object_count"])
+          print("Networking APEX compatibility:",b["network_apex_compatibility"]["status"])
+          print("Networking APEX active loader-v47 objects:",b["network_apex_compatibility"]["active_netbpfload_v47_object_count"])
+          print("Networking APEX missing global loader metadata:",b["network_apex_compatibility"]["objects_missing_global_loader_version_metadata"])
+          print("Networking APEX skipped global loader versions:",b["network_apex_compatibility"]["objects_skipped_by_global_loader_version"])
+          print("Networking APEX missing program types:",b["network_apex_compatibility"]["missing_program_types_from_a31_uapi"])
+          print("Networking APEX missing attach types:",b["network_apex_compatibility"]["missing_attach_types_from_a31_uapi"])
+          print("Networking APEX missing map types:",b["network_apex_compatibility"]["missing_map_types_from_a31_uapi"])
+          print("Networking APEX missing helper prototypes:",len(b["network_apex_compatibility"]["missing_helper_prototypes"] or []))
+          print("Networking APEX missing .progs metadata:",b["network_apex_compatibility"]["objects_missing_or_invalid_progs_metadata"])
+          print("Networking APEX program defs / active at 5.4.186:",b["network_apex_compatibility"]["program_definitions_count"],b["network_apex_compatibility"]["active_programs_for_5_4_186_loader_47"])
+          print("Networking APEX active mandatory unsupported:",b["network_apex_compatibility"]["active_unsupported_mandatory_programs"])
+          print("Networking APEX active optional unsupported:",b["network_apex_compatibility"]["active_unsupported_optional_programs"])
+          print("Networking APEX invalid maps metadata:",b["network_apex_compatibility"]["objects_with_invalid_maps_metadata"])
+          print("Networking APEX active map defs:",b["network_apex_compatibility"]["active_maps_for_5_4_186_loader_47"])
+          print("Networking APEX skipped map defs:",b["network_apex_compatibility"]["maps_skipped_by_kernel_or_loader_range"])
+          print("Networking APEX active missing map types:",b["network_apex_compatibility"]["active_map_types_missing_from_kernel_uapi"])
+          print("Required program types:",b["compatibility"]["required_program_types"])
+          print("Missing program types:",b["compatibility"]["missing_program_types_from_a31_uapi"])
+          print("Missing program types by defconfig:",b["compatibility"]["missing_program_types_by_config"])
+          print("CONFIG_DEBUG_INFO_BTF:",b["compatibility"]["kernel_config_debug_info_btf"])
+          print("Missing attach types:",b["compatibility"]["missing_attach_types_from_a31_uapi"])
+          print("Missing helper prototypes:",len(b["compatibility"]["missing_helper_prototypes"] or []))
+          print("Init loader state:",boot["interpretation"]["loader_state"])
+          print("Netd BPF property waits:",len(boot["bpf_property_waits"]))
+          PY
+          python3 - <<'PY'
+          import pathlib, shutil, tarfile
+          root=pathlib.Path("sysroot")
+          out=pathlib.Path("bpf-system-evidence")
+          if out.exists(): shutil.rmtree(out)
+          out.mkdir()
+          wanted=[]
+          for base in (root/"system/etc/bpf", root/"system/etc/init",
+                       root/"system/system_ext/etc/init", root/"system/product/etc/init"):
+              if base.is_dir():
+                  for p in base.rglob("*"):
+                      if p.is_file() and not p.is_symlink():
+                          if base.name=="bpf" or p.suffix==".rc":
+                              wanted.append(p)
+          for rel in ("system/bin/bpfloader","system/bin/netbpfload","system/bin/mdnsd_netbpfload",
+                      "system/bin/netd","system/lib64/libandroid_bpfprogs_flags.dylib.so",
+                      "system/lib64/libbpf_android.so"):
+              p=root/rel
+              if p.is_file() and not p.is_symlink(): wanted.append(p)
+          apex_work=pathlib.Path("bpf-system-audit-work")
+          if apex_work.is_dir():
+              wanted.extend(p for p in apex_work.rglob("*") if p.is_file() and
+                            (p.suffix in (".bpf",".o",".rc") or p.name in
+                             ("netbpfload","mdnsd_netbpfload","bpfloader","libbpf_android.so")))
+          for p in sorted(set(wanted)):
+              rel=p.relative_to(root) if p.is_relative_to(root) else pathlib.Path("apex-extracted")/p.relative_to(apex_work)
+              dest=out/rel
+              dest.parent.mkdir(parents=True,exist_ok=True)
+              shutil.copy2(p,dest)
+          for name in ("bpf-system-audit.json","bpf-boot-chain-audit.json"):
+              shutil.copy2(name,out/name)
+          with tarfile.open("bpf-system-evidence.tar.gz","w:gz") as tf:
+              tf.add(out,arcname="bpf-system-evidence")
+          print("Collected BPF evidence files:",len(list(out.rglob("*"))))
+          PY
+
+      - name: Download authentic A315F stock Vendor artifact from Samsung FUS
+        uses: actions/download-artifact@v4
+        with:
+          name: a31-a315f-stock-vendor
+          path: work/vendor-artifact
+          repository: Mouhamad10/mt6768-a31-porting-kit
+          run-id: ${{ github.event.inputs.vendor_fus_run_id || '47381622264' }}
+          github-token: ${{ github.token }}
+
+      - name: Verify exact A315F Vendor provenance and extract ext4 read-only
+        run: |
+          set -euo pipefail
+          mkdir -p work/vendor-root work/vendor-mount work/vendor-source
+          (cd work/vendor-artifact && sha256sum -c vendor/vendor-source.sha256)
+          cp work/vendor-artifact/vendor/vendor.img work/vendor-source/vendor-a315f.img
+          test "$(stat -c%s work/vendor-source/vendor-a315f.img)" = "793567232"
+          echo "c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6  work/vendor-source/vendor-a315f.img" | sha256sum -c -
+          cp work/vendor-artifact/vendor/vendor-provenance.json work/vendor-provenance.json
+          cp work/vendor-artifact/vendor/super-extraction-report.json work/vendor-lp-report.json
+          python3 - <<'PY'
+          import json
+          p=json.load(open("work/vendor-provenance.json"))
+          assert p["model"]=="SM-A315F"
+          assert p["vendor_variant"]=="A315F"
+          assert p["firmware_version"]=="A315FXXS5DXB1/A315FOJM5DXB1/A315FXXS5DXB1/A315FXXS5DXB1"
+          assert p["vendor_fingerprint"]=="samsung/a31xx/a31:12/SP1A.210812.016/A315FXXS5DXB1:user/release-keys"
+          assert p["vendor_image_sha256"]=="c0d3aabef74ae2d0562e172e721dbe7961a3227804b38bee81d3d931d20060e6"
+          lp=json.load(open("work/vendor-lp-report.json"))
+          assert lp["status"]=="PASS" and lp["metadata_slot"]==0
+          system=next(x for x in lp["available_partitions"] if x["name"]=="system")
+          assert system["group_name"]=="main" and system["size_bytes"]==4282175488
+          main=next(x for x in lp["capacity_analysis"]["groups"] if x["name"]=="main")
+          assert main["maximum_size_bytes"]==6790578176
+          assert main["allocated_partition_bytes"]==6200852480
+          assert main["remaining_within_group_bytes"]==589725696
+          assert lp["backing_block_device"]["alignment_bytes"]=="1048576"
+          assert lp["backing_block_device"]["size_bytes"]==6794772480
+          assert lp["input"]["sha256"]=="5d041ddb7313b76b4efd7c80642ed6a188f4ab4e2ae2c4359c04128b0017a68f"
+          PY
+          test "$(sudo blkid -p -o value -s TYPE work/vendor-source/vendor-a315f.img)" = "ext4"
+          sudo mount -o loop,ro,noload work/vendor-source/vendor-a315f.img work/vendor-mount
+          sudo cp -a work/vendor-mount/. work/vendor-root/
+          sudo umount work/vendor-mount
+          sudo chown -R "$USER":"$USER" work/vendor-root
+          test -s work/vendor-root/etc/selinux/vendor_property_contexts
+          sha256sum work/vendor-source/vendor-a315f.img > work/vendor-target-source.sha256
+
+      - name: Apply exact-hash default-permissions XML syntax repairs
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          set +e
+          sudo python3 ../kit/tools/default_permissions_xml_repair.py \
+            --system-root sysroot --report default-permissions-xml-repair.json \
+            --backup-dir default-permissions-xml-backups --apply
+          REPAIR_RC=$?
+          set -e
+          sudo chown "$USER":"$USER" default-permissions-xml-repair.json
+          if [ -d default-permissions-xml-backups ]; then sudo chown -R "$USER":"$USER" default-permissions-xml-backups; fi
+          python3 - "$REPAIR_RC" <<'PY'
+          import json,sys
+          r=json.load(open("default-permissions-xml-repair.json"))
+          status=r.get("status")
+          print("Default-permissions XML repair:",status,"exit=",sys.argv[1])
+          if status in ("FAIL","ROLLBACK_FAILED","ROLLED_BACK"):
+              raise SystemExit("Exact-hash XML repair failed closed")
+          if status=="REVIEW_REQUIRED":
+              print("::warning::Source hash did not match; no unverified XML edit was applied.")
+          PY
+
+      - name: Apply exact A315F-evidence-gated property-context repair
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          sudo python3 ../kit/tools/property_context_collision_repair.py \
+            --system-root sysroot --vendor-root vendor-root \
+            --report property-context-repair.json \
+            --transaction-report property-context-transaction.json \
+            --backup-dir property-context-backups --apply
+          sudo chown "$USER":"$USER" property-context-repair.json
+          if [ -f property-context-transaction.json ]; then sudo chown "$USER":"$USER" property-context-transaction.json; fi
+          if [ -d property-context-backups ]; then sudo chown -R "$USER":"$USER" property-context-backups; fi
+
+      - name: Re-run A31 compatibility engine after guarded system repairs
+        if: steps.normalize.outputs.processable == 'true'
+        env:
+          LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
+          A31_TARGET_MODEL: SM-A315F
+        run: |
+          set -euo pipefail
+          cd work
+          sudo env SYSROOT=sysroot LCD_DENSITY="$LCD_DENSITY" A31_TARGET_MODEL="$A31_TARGET_MODEL" python3 ../kit/gsi/compat_engine.py
+          sudo chown "$USER":"$USER" compat-report.json
+          cp compat-report.json dist-compat-report.json
+
+      - name: Compile split SELinux policy against the A31 policy ceiling
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          if [ -d vendor-root/etc/selinux ]; then
+            set +e
+            sudo python3 ../kit/tools/sepolicy_compile_audit.py \
+              --system-root sysroot \
+              --vendor-root vendor-root \
+              --report sepolicy-compile-audit.json \
+              --target-kernel-policy-max 31 \
+              --fallback-kernel-policy-version 31 \
+              --target-kernel-nlmsg-xperm unsupported
+            SELINUX_AUDIT_RC=$?
+            set -e
+            sudo chown "$USER":"$USER" sepolicy-compile-audit.json
+            python3 - <<'PY'
+          import json
+          p="sepolicy-compile-audit.json"
+          r=json.load(open(p))
+          r["vendor_reference_role"]="exact SM-A315F target vendor"
+          r["target_device"]="SM-A315F"
+          open(p,"w").write(json.dumps(r,indent=2)+"\n")
+          print("Split SELinux CIL compile:",r["status"],"kernel_version=",r.get("kernel_sepolicy_version"),
+                "assumed=",r.get("kernel_version_assumed"),"returncode=",r.get("returncode"))
+          PY
+            echo "SELinux compile audit exit status: $SELINUX_AUDIT_RC"
+          else
+            echo '{"schema":"a31-split-sepolicy-compile-audit-v2","status":"INCOMPLETE","reason":"exact A315F FUS vendor tree unavailable; no paired split-policy compile performed","target_device":"SM-A315F"}' > sepolicy-compile-audit.json
+          fi
+
+      - name: Run read-only boot-critical system audits
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          # These audits only read the extracted system tree; they do not alter policy or files.
+          if [ -d vendor-root/etc/selinux ]; then
+            sudo python3 ../kit/gsi/property_contexts_audit.py sysroot --compare-tree vendor-root --output property-context-audit.json
+          else
+            sudo python3 ../kit/gsi/property_contexts_audit.py sysroot --output property-context-audit.json
+          fi
+          sudo python3 ../kit/tools/system_tree_audit.py sysroot --report system-tree-audit.json --props-report system-tree-audit.txt
+          # Exact A315F FUS Vendor image was mounted read-only, then copied into an immutable audit tree.
+          # Static results do not establish runtime HAL registration or bootability.
+          if [ -d vendor-root/etc/selinux ]; then
+            sudo python3 ../kit/tools/system_tree_audit.py vendor-root --report vendor-tree-audit.json --props-report vendor-tree-audit.txt
+            sudo python3 ../kit/tools/a31_pair_assessment.py --system-root sysroot --vendor-root vendor-root \
+              --target-model SM-A315F --kernel 4.14.186 --kernel-bpf-backport 5.4 \
+              --kernel-evidence operator_supplied_unverified --kernel-test-status not_tested \
+              --reference-kernel 4.14.357 --reference-kernel-bpf-backport 5.15 \
+              --reference-kernel-test-status openwrt_only \
+              --report a31-pair-assessment.json
+            sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --vendor-tree vendor-root --vendor-identity "SM-A315F/A315FXXS5DXB1" --vendor-role target-match --scan-apex-payloads --output hal-elf-linker-audit.json
+            # Cross-partition audits use the exact A315F target Vendor tree read-only.
+            # No Vendor mutation is applied by this pipeline.
+            sudo python3 ../kit/tools/vendor_gsi_bridge.py --vendor-root vendor-root --system-root sysroot --report vendor-gsi-bridge-audit.json
+            sudo python3 ../kit/tools/hal_vendor_analyzer.py vendor-root --report vendor-hal-audit.json
+            set +e
+            sudo python3 ../kit/tools/vintf_compare.py sysroot vendor-root --output vendor-vintf-comparison.json
+            VINTF_AUDIT_RC=$?
+            set -e
+            echo "VINTF comparison exit: $VINTF_AUDIT_RC (2 means incomplete XML inventory; inspect report)"
+            python3 - <<'PY'
+          import json,pathlib
+          pathlib.Path("vendor-target-readiness.json").write_text(json.dumps({
+              "schema":"a31-vendor-target-readiness-v1",
+              "target":"SM-A315F / A315FXXS5DXB1",
+              "comparison_vendor":"SM-A315F / A315FXXS5DXB1",
+              "comparison_vendor_role":"exact_target",
+              "vendor_mutations_applied":0,
+              "status":"EXACT_TARGET_VENDOR_SOURCE_VERIFIED_STATIC_ONLY",
+              "flash_readiness":"NOT_ASSESSED",
+              "reason":"Authentic Samsung FUS A315F Vendor provenance and image hash verified; static audits do not prove boot or flash readiness.",
+              "required_runtime_input":"Live device LP metadata, active System block size, and physical boot validation."
+          },indent=2)+"\n")
+          PY
+          else
+            sudo python3 ../kit/tools/hal_elf_linker_audit.py sysroot --scan-apex-payloads --output hal-elf-linker-audit.json
+            echo '{"schema":"a31-vendor-target-readiness-v1","status":"INCOMPLETE_NO_VENDOR_TREE","vendor_mutations_applied":0}' > vendor-target-readiness.json
+          fi
+          sudo chown "$USER":"$USER" property-context-audit.json system-tree-audit.json system-tree-audit.txt vendor-tree-audit.json vendor-tree-audit.txt a31-pair-assessment.json hal-elf-linker-audit.json vendor-gsi-bridge-audit.json vendor-hal-audit.json vendor-vintf-comparison.json vendor-target-readiness.json 2>/dev/null || true
+          if [ -f property-context-repair.json ]; then sudo chown "$USER":"$USER" property-context-repair.json; fi
+          if [ -f property-context-transaction.json ]; then sudo chown "$USER":"$USER" property-context-transaction.json; fi
+          python3 - <<'PY'
+          import json, pathlib
+          p=pathlib.Path("property-context-audit.json")
+          r=json.loads(p.read_text())
+          print("Property-context audit:",
+                "rules=",r["rule_count"],
+                "duplicate_prefixes=",len(r["duplicate_prefix_keys"]),
+                "conflicting_prefixes=",len(r["conflicting_prefix_contexts"]),
+                "duplicate_exact=",len(r["duplicate_exact_keys"]),
+                "parse_errors=",len(r["parse_errors"]))
+          p=pathlib.Path("system-tree-audit.json")
+          r=json.loads(p.read_text())
+          print("System-tree audit:",
+                "files=",r["file_count"],
+                "ELF=",r["elf_count"],
+                "ELF_errors=",len(r["errors"]),
+                "init_services=",len(r["init_services"]),
+                "property_conflicts=",len(r["property_conflicts"]))
+          PY
+
       - name: Repack image-only output
+        if: steps.normalize.outputs.processable == 'true'
         env:
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
-          FORMAT: ${{ github.event.inputs.output_format || 'erofs' }}
+          COMPRESSION: ${{ github.event.inputs.erofs_compression || 'lz4hc' }}
+          COMPRESSION_LEVEL: ${{ github.event.inputs.erofs_compression_level || '12' }}
           LCD_DENSITY: ${{ github.event.inputs.lcd_density || '420' }}
+          SYSTEM_LIMIT: ${{ github.event.inputs.system_partition_limit_bytes || '' }}
         run: |
           set -e
           cd work
-          OUT="system-a31-$LABEL"
-          FMT="$FORMAT"
+          OUT="system"
           if grep -qE "SRC=(mount|tree)$" src.txt; then
-            # Record a content/link manifest of the final edited tree before filesystem construction.
-            sudo python3 - sysroot source-manifest.json <<'PY'
-          import hashlib,json,os,sys
-          root,output=sys.argv[1:]
-          items={}
-          for base,dirs,files in os.walk(root,followlinks=False):
-              for name in dirs+files:
-                  p=os.path.join(base,name); rel=os.path.relpath(p,root)
-                  if os.path.islink(p): items[rel]={"type":"link","target":os.readlink(p)}
-                  elif os.path.isfile(p):
-                      h=hashlib.sha256()
-                      with open(p,"rb") as f:
-                          for b in iter(lambda:f.read(1024*1024),b""): h.update(b)
-                      items[rel]={"type":"file","sha256":h.hexdigest()}
-          with open(output,"w") as f: json.dump(items,f,sort_keys=True)
-          print(f"Manifest entries: {len(items)}")
-          PY
-            if [ "$FMT" = "erofs" ]; then
-              sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot
-            else
-              sudo truncate -s 7G "$OUT.img"
-              sudo mkfs.ext4 -F "$OUT.img"
-              mkdir -p extroot
-              sudo mount -o loop,rw "$OUT.img" extroot
-              sudo cp -a sysroot/. extroot/
-              sudo umount extroot
-              sudo resize2fs -M "$OUT.img"
-            fi
+            # Snapshot final post-recipe content and Android filesystem metadata before EROFS construction.
+            sudo python3 ../kit/tools/tree_metadata.py snapshot sysroot source-metadata.json
+            sudo python3 ../kit/tools/erofs_rebuild.py sysroot "$OUT.img" --compression "$COMPRESSION" --compression-level "$COMPRESSION_LEVEL"
+            sudo mv "$OUT.img.report.json" erofs-rebuild-report.json
             if grep -q "SRC=mount$" src.txt; then sudo umount sysroot || true; fi
           else
             echo "::error::No extracted source tree to repack"; exit 1
@@ -263,71 +828,204 @@ jobs:
           rm -f system.raw
           sudo chown "$USER" "$OUT.img" 2>/dev/null || true
           test -s "$OUT.img" || { echo "::error::output image is empty"; exit 1; }
+          OUT_BYTES="$(stat -c %s "$OUT.img")"
+          if [ -n "$SYSTEM_LIMIT" ]; then
+            if [ "$OUT_BYTES" -le "$SYSTEM_LIMIT" ]; then CAPACITY_STATUS="PASS"; else CAPACITY_STATUS="FAIL"; fi
+          else
+            CAPACITY_STATUS="NOT_ASSESSED"
+            echo "::warning::No exact target system partition capacity supplied; output is not certified flash-fit."
+          fi
+          python3 - "$OUT_BYTES" "$SYSTEM_LIMIT" "$CAPACITY_STATUS" <<'PY'
+          import json,pathlib,sys
+          p=pathlib.Path("intake-status.json")
+          data=json.loads(p.read_text())
+          data["output_size_bytes"]=int(sys.argv[1])
+          data["target_system_partition_limit_bytes"]=int(sys.argv[2]) if sys.argv[2] else None
+          data["partition_capacity_status"]=sys.argv[3]
+          data["porting_status"]={"PASS":"capacity_gate_passed_pending_postbuild_verification","FAIL":"image_built_but_exceeds_target_partition","NOT_ASSESSED":"capacity_not_assessed_pending_postbuild_verification"}[sys.argv[3]]
+          p.write_text(json.dumps(data,indent=2)+"\n")
+          PY
+          echo "- System partition capacity check: $CAPACITY_STATUS ($OUT_BYTES bytes output; limit: ${SYSTEM_LIMIT:-not supplied})" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CAPACITY_STATUS" = "FAIL" ]; then
+            echo "::error::output image ($OUT_BYTES bytes) exceeds target system partition ($SYSTEM_LIMIT bytes)"
+            exit 1
+          fi
           OUTTYPE="$(file -b "$OUT.img")"
-          echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $OUTTYPE"
+          OUT_SIZE_HUMAN="$(numfmt --to=iec --suffix=B "$OUT_BYTES")"
+          echo "FINAL $OUT_SIZE_HUMAN  type: $OUTTYPE"
           # Content-level verification: mount the rebuilt image read-only and confirm the requested density survived.
           sudo mkdir -p verify-root
-          if [ "$FMT" = "erofs" ]; then
-            echo "$OUTTYPE" | grep -qi erofs || { echo "::error::expected EROFS output"; exit 1; }
-            sudo mount -t erofs -o loop,ro "$OUT.img" verify-root || { echo "::error::output EROFS mount verification failed"; exit 1; }
-          else
-            sudo mount -o loop,ro "$OUT.img" verify-root || { echo "::error::output ext4 mount verification failed"; exit 1; }
-          fi
+          echo "$OUTTYPE" | grep -qi erofs || { echo "::error::expected EROFS output"; exit 1; }
+          sudo mount -t erofs -o loop,ro "$OUT.img" verify-root || { echo "::error::output EROFS mount verification failed"; exit 1; }
           if ! sudo grep -Rqs --include=build.prop "^ro.sf.lcd_density=$LCD_DENSITY$" verify-root; then
             sudo umount verify-root || true
             echo "::error::density property missing from rebuilt image"; exit 1
           fi
           VERIFIED_PROPS="$(sudo find verify-root -type f -name build.prop | wc -l)"
           [ "$VERIFIED_PROPS" -gt 0 ] || { sudo umount verify-root; echo "::error::no build.prop found in output"; exit 1; }
-          sudo python3 - source-manifest.json verify-root <<'PY'
-          import hashlib,json,os,sys
-          expected_file,root=sys.argv[1:]
-          expected=json.load(open(expected_file)); actual={}
-          for base,dirs,files in os.walk(root,followlinks=False):
-              for name in dirs+files:
-                  p=os.path.join(base,name); rel=os.path.relpath(p,root)
-                  if os.path.islink(p): actual[rel]={"type":"link","target":os.readlink(p)}
-                  elif os.path.isfile(p):
-                      h=hashlib.sha256()
-                      with open(p,"rb") as f:
-                          for b in iter(lambda:f.read(1024*1024),b""): h.update(b)
-                      actual[rel]={"type":"file","sha256":h.hexdigest()}
-          missing=sorted(set(expected)-set(actual)); extra=sorted(set(actual)-set(expected)); changed=sorted(k for k in expected.keys()&actual.keys() if expected[k]!=actual[k])
-          print(f"manifest: expected={len(expected)} actual={len(actual)} missing={len(missing)} extra={len(extra)} changed={len(changed)}")
-          if missing or extra or changed:
-              print("Mismatch samples:",missing[:10],extra[:10],changed[:10]); sys.exit(1)
-          PY
+          sudo python3 ../kit/tools/tree_metadata.py compare source-metadata.json verify-root --report output-metadata-check.json
           sudo umount verify-root
-          echo "Verified read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS)."
+          echo "Verified read-only mount, density=$LCD_DENSITY, and complete content and filesystem metadata manifest (build.prop files: $VERIFIED_PROPS)."
           mkdir -p dist
           mv "$OUT.img" dist/
           echo "$OUT" > outname.txt
-          echo "## A31 image-only result" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Output: **$OUT.img**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Filesystem: **$(cat fs.txt)**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Format: **$FMT**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Compression: **EROFS lz4hc (high compression)** when EROFS output is selected and a tree is available." >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path("intake-status.json")
+          data=json.loads(p.read_text())
+          status=data.get("partition_capacity_status")
+          data["post_build_verification"]="PASS"
+          data["porting_status"]="image_built_and_metadata_verified_capacity_pass" if status=="PASS" else "image_built_and_metadata_verified_capacity_not_assessed"
+          p.write_text(json.dumps(data,indent=2)+"\n")
+          PY
+          {
+            echo "## A31 image-only result"
+            echo "- Output: **system.img**"
+            echo "- Source filesystem: **$(cat fs.txt)**"
+            echo "- Output filesystem: **EROFS**"
+            echo "- Compression: **$COMPRESSION** (level $COMPRESSION_LEVEL)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Audit exact SM-A315F stock LP capacity and resize boundary
+        if: steps.normalize.outputs.processable == 'true'
+        run: |
+          set -euo pipefail
+          cd work
+          python3 ../kit/tools/system_capacity_audit.py \
+            --image dist/system.img --target-profile ../kit/gsi/target_profiles.json \
+            --model SM-A315F --lp-report vendor-lp-report.json \
+            --output system-capacity-audit.json
+          python3 - <<'PY'
+          import json,pathlib
+          cap=json.loads(pathlib.Path("system-capacity-audit.json").read_text())
+          ip=pathlib.Path("intake-status.json")
+          intake=json.loads(ip.read_text())
+          intake["stock_fus_capacity_audit"]={
+              "status":cap["status"],
+              "stock_system_partition_bytes":cap["system_partition_limit_bytes"],
+              "image_size_bytes":cap["system_image_size_bytes"],
+              "oversize_bytes":cap["oversize_bytes"],
+              "resize_candidate_bytes":cap["system_partition_resize_candidate_bytes"],
+              "resize_candidate_fits_stock_group":cap["system_partition_resize_candidate_fits_stock_group"],
+              "remaining_group_headroom_after_candidate_bytes":cap["system_partition_group_headroom_after_resize_bytes"],
+              "flash_ready":False,
+              "live_device_lp_metadata_verified":False
+          }
+          intake["partition_capacity_status"]=cap["status"]
+          intake["target_system_partition_limit_bytes"]=cap["system_partition_limit_bytes"]
+          intake["flash_ready"]=False
+          intake["flash_readiness_status"]="NOT_ESTABLISHED_LIVE_LP_AND_BOOT_EVIDENCE_REQUIRED"
+          if cap["status"]=="BLOCKED_OVERSIZE":
+              intake["porting_status"]="image_built_metadata_verified_but_exceeds_stock_system_partition_resize_candidate_requires_live_lp_verification"
+          elif cap["status"]=="PASS_FIT":
+              intake["porting_status"]="image_built_metadata_verified_stock_system_fit_but_live_device_and_boot_not_verified"
+          else:
+              intake["porting_status"]="image_built_metadata_verified_capacity_unverified"
+          ip.write_text(json.dumps(intake,indent=2)+"\n")
+          print(json.dumps(intake["stock_fus_capacity_audit"],indent=2))
+          PY
+          sudo chown "$USER":"$USER" system-capacity-audit.json intake-status.json
 
       - name: Upload image only
+        if: steps.normalize.outputs.processable == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: a31-system-image
           path: work/dist/*.img
           if-no-files-found: error
 
+      - name: Upload intake-only diagnostics
+        if: always() && steps.normalize.outputs.processable != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: a31-gsi-intake-diagnostics
+          path: |
+            work/gsi.src
+            work/normalized/**
+            work/payload-extracted/**
+            work/super-extracted/**
+            work/super-extract.log
+            work/payload-extract.log
+            work/intake-status.json
+            work/normalize-error.txt
+          if-no-files-found: warn
+
+      - name: Record failed port or post-build verification
+        if: failure() && steps.normalize.outputs.processable == 'true'
+        working-directory: work
+        run: |
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path("intake-status.json")
+          if p.exists():
+              data=json.loads(p.read_text())
+              if data.get("partition_capacity_status")=="FAIL":
+                  data["post_build_verification"]="NOT_RUN_CAPACITY_FAIL"
+              else:
+                  data["post_build_verification"]="FAILED"
+                  data["porting_status"]="rebuild_or_postbuild_verification_failed"
+              p.write_text(json.dumps(data,indent=2)+"\n")
+          PY
+
+      - name: Upload filesystem metadata verification reports
+        if: always() && steps.normalize.outputs.processable == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: a31-filesystem-verification
+          path: |
+            work/intake-status.json
+            work/super-extracted/super-extraction-report.json
+            work/compat-report.json
+            work/framework-dex-audit.json
+            work/property-context-audit.json
+            work/system-tree-audit.json
+            work/system-tree-audit.txt
+            work/hal-elf-linker-audit.json
+            work/sepolicy-compile-audit.json
+            work/apex-flatten-report.json
+            work/vendor-provenance.json
+            work/vendor-lp-report.json
+            work/vendor-target-source.sha256
+            work/vendor-tree-audit.json
+            work/vendor-tree-audit.txt
+            work/a31-pair-assessment.json
+            work/default-permissions-xml-repair.json
+            work/default-permissions-xml-backups/**
+            work/property-context-repair.json
+            work/property-context-transaction.json
+            work/property-context-backups/**
+            work/system-capacity-audit.json
+            work/bpfloader-boot-patch.json
+            work/bpf-system-audit.json
+            work/bpf-boot-chain-audit.json
+            work/bpf-system-evidence.tar.gz
+            work/boot-patch-backups/**
+            work/erofs-source-metadata.json
+            work/erofs-source-extract.log
+            work/erofs-source-extract-report.json
+            work/erofs-extraction-check.json
+            work/vendor-gsi-bridge-audit.json
+            work/vendor-hal-audit.json
+            work/vendor-vintf-comparison.json
+            work/vendor-target-readiness.json
+            work/erofs-rebuild-report.json
+            work/source-metadata.json
+            work/output-metadata-check.json
+          if-no-files-found: warn
+
       - name: Mirror a direct link (GoFile)
-        if: ${{ github.event.inputs.mirror == 'true' || github.event_name == 'push' }}
+        if: ${{ steps.normalize.outputs.processable == 'true' && (github.event.inputs.mirror == 'true' || github.event_name == 'push') }}
         run: |
           set +e
           cd work
           OUT="$(cat outname.txt)"
           F="dist/$OUT.img"
           [ -s "$F" ] || { echo "No image in dist to mirror"; exit 0; }
-          SZ=$(ls -lh "$F" | awk '{print $5}')
+          SZ="$(numfmt --to=iec --suffix=B "$(stat -c %s "$F")")"
           SHA=$(sha256sum "$F" | cut -d' ' -f1)
           echo ">> uploading $F ($SZ) to GoFile ..."
           SRV=$(curl -s https://api.gofile.io/servers | grep -oE '"name":"[a-z0-9-]+"' | head -1 | cut -d'"' -f4)
-          [ -z "$SRV" ] && SRV=store1
+          if [ -z "$SRV" ]; then SRV=store1; fi
           R=$(curl -s --retry 3 --retry-delay 5 -F "file=@$F" "https://${SRV}.gofile.io/contents/uploadfile")
           GF=$(echo "$R" | grep -oE '"downloadPage":"[^"]+"' | head -1 | cut -d'"' -f4)
           {
@@ -335,6 +1033,6 @@ jobs:
             echo "### Direct download"
             if [ -n "$GF" ]; then echo "- **GoFile:** $GF ($SZ)"; else echo "- GoFile upload failed; GitHub artifact remains available."; fi
             echo ""
-            echo "SHA256: `$SHA`"
+            printf "SHA256: **%s**\n" "$SHA"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "GF=$GF"

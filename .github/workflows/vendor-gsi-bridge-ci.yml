@@ -1,0 +1,23 @@
+name: Vendor GSI bridge tests
+
+on:
+  push:
+    branches: [vendor-lumi-gsi-bridge]
+    paths:
+      - "tools/vendor_gsi_bridge.py"
+      - "tests/test_vendor_gsi_bridge.py"
+      - ".github/workflows/vendor-gsi-bridge-ci.yml"
+  pull_request:
+    paths:
+      - "tools/vendor_gsi_bridge.py"
+      - "tests/test_vendor_gsi_bridge.py"
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python syntax and unit tests
+        run: |
+          python3 -m py_compile tools/vendor_gsi_bridge.py tests/test_vendor_gsi_bridge.py
+          python3 -m unittest discover -s tests -p "test_vendor_gsi_bridge.py" -v

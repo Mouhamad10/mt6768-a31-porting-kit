@@ -1,32 +1,8 @@
 #!/usr/bin/env python3
-"""Check whether a GSI/system image still ships the sepolicy mapping .cil file a vendor needs.
+"""Check whether a GSI/system image contains the SELinux mapping required by vendor.
 
-This is the OTHER half of bring-up/crash-database.md#5 (cause #1, unconfirmed/compounding):
-a vendor declares its platform sepolicy API level in /vendor/etc/selinux/plat_sepolicy_vers.txt.
-The system side must ship a matching /system/etc/selinux/mapping/<that version>.0.cil to
-translate the vendor's (older) policy into the platform's (newer) policy. If the GSI dropped
-that mapping file (common when pairing an old vendor with a much newer GSI), init::SetupSelinux()
-aborts during policy LOAD - independent of enforcing/permissive and independent of the
-"stale partition" cause (cause #2), which tools/patch_vendor_fstab.sh handles.
-
-This script does NOT patch anything - it only tells you whether the pairing can work, since
-there is no safe automatic fix (pulling an old mapping file into a newer GSI is a manual,
-per-case decision, not something to script blindly).
-
-Usage:
-  python3 tools/check_sepolicy_mapping.py <vendor_plat_sepolicy_vers e.g. 31.0> <system_image_or_mounted_dir>
-
-For a system.img (ext4 or erofs), the image's OWN root is the content of /system (true for every
-modern GSI - "system-as-root"), so this looks for ./etc/selinux/mapping at the image's root, not
-system/etc/selinux/mapping.
-
-Extraction support:
-  - ext4   : via debugfs (no mount/root needed)
-  - erofs  : via `fsck.erofs --extract=<tmp> --path=/etc/selinux/mapping <img>` (needs a
-             reasonably recent erofs-utils; the gsi-port.yml workflow already installs it).
-             If your erofs-utils is too old for --path, extract the image yourself and pass
-             the extracted directory instead.
-  - a directory : used as-is (e.g. you already mounted or extracted the image).
+Read-only diagnostic. Inspection failures are reported separately from a genuinely
+missing mapping: an unreadable image must never be reported as a compatibility gap.
 """
 import re
 import shutil
@@ -48,86 +24,137 @@ def detect_fs(img: Path) -> str:
     return "unknown"
 
 
+def _run_debugfs(command: str, img: Path) -> str:
+    if not shutil.which("debugfs"):
+        raise RuntimeError("debugfs not found; install e2fsprogs")
+    try:
+        result = subprocess.run(
+            ["debugfs", "-R", command, str(img)],
+            capture_output=True, text=True, timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"debugfs failed while running {command!r}: {exc}") from exc
+    output = (result.stdout or "") + (result.stderr or "")
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"debugfs command {command!r} failed (exit {result.returncode}): "
+            f"{output.strip()}"
+        )
+    return output
+
+
 def list_mapping_ext4(img: Path) -> list[str]:
-    out = subprocess.run(
-        ["debugfs", "-R", "ls -l /etc/selinux/mapping", str(img)],
-        capture_output=True, text=True,
-    )
+    # Validate that debugfs can read the image before interpreting a missing
+    # mapping directory as a real compatibility finding.
+    stats = _run_debugfs("stats", img)
+    if "Filesystem UUID:" not in stats:
+        raise RuntimeError(
+            "debugfs did not return valid ext4 filesystem statistics; "
+            "refusing to classify the mapping as missing"
+        )
+
+    stat = _run_debugfs("stat /etc/selinux/mapping", img)
+    if "File not found by ext2_lookup" in stat or "No such file or directory" in stat:
+        return []
+    if "Inode:" not in stat:
+        raise RuntimeError(
+            "could not determine whether /etc/selinux/mapping exists: " + stat.strip()
+        )
+    if not re.search(r"Type:\s+directory", stat):
+        raise RuntimeError("/etc/selinux/mapping exists but is not a directory")
+
+    listing = _run_debugfs("ls -l /etc/selinux/mapping", img)
     names = []
-    for line in out.stdout.splitlines():
+    for line in listing.splitlines():
         parts = line.split()
         if parts and MAPPING_RE.match(parts[-1]):
             names.append(parts[-1])
-    return names
+    return sorted(set(names))
 
 
 def list_mapping_erofs(img: Path) -> list[str]:
     if not shutil.which("fsck.erofs"):
-        print("fsck.erofs not found (install erofs-utils) - cannot auto-extract an erofs image.",
-              file=sys.stderr)
-        return []
-    with tempfile.TemporaryDirectory() as tmp:
-        r = subprocess.run(
-            ["fsck.erofs", f"--extract={tmp}", "--path=/etc/selinux/mapping", str(img)],
-            capture_output=True, text=True,
-        )
+        raise RuntimeError("fsck.erofs not found; install erofs-utils")
+    with tempfile.TemporaryDirectory(prefix="a31-sepolicy-") as tmp:
+        try:
+            result = subprocess.run(
+                ["fsck.erofs", f"--extract={tmp}",
+                 "--path=/etc/selinux/mapping", str(img)],
+                capture_output=True, text=True, timeout=120,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError(f"fsck.erofs extraction failed: {exc}") from exc
+        if result.returncode != 0:
+            raise RuntimeError(
+                "fsck.erofs could not inspect /etc/selinux/mapping "
+                f"(exit {result.returncode}): {(result.stderr or result.stdout).strip()}"
+            )
         mapping_dir = Path(tmp) / "etc" / "selinux" / "mapping"
-        if not mapping_dir.is_dir():
-            print("could not extract /etc/selinux/mapping from this erofs image - your "
-                  "erofs-utils may be too old for --path. stderr:\n" + r.stderr, file=sys.stderr)
+        if not mapping_dir.exists():
+            # A successful extraction with no output path means the directory
+            # is absent; a failed extraction is handled above as an error.
             return []
-        return [p.name for p in mapping_dir.iterdir() if MAPPING_RE.match(p.name)]
+        if not mapping_dir.is_dir():
+            raise RuntimeError("extracted /etc/selinux/mapping is not a directory")
+        return sorted(p.name for p in mapping_dir.iterdir()
+                      if p.is_file() and MAPPING_RE.match(p.name))
 
 
-def list_mapping_dir(d: Path) -> list[str]:
-    mapping_dir = d / "etc" / "selinux" / "mapping"
-    if not mapping_dir.is_dir():
+def list_mapping_dir(root: Path) -> list[str]:
+    mapping_dir = root / "etc" / "selinux" / "mapping"
+    if not mapping_dir.exists():
         return []
-    return [p.name for p in mapping_dir.iterdir() if MAPPING_RE.match(p.name)]
+    if not mapping_dir.is_dir():
+        raise RuntimeError(f"mapping path is not a directory: {mapping_dir}")
+    try:
+        return sorted(p.name for p in mapping_dir.iterdir()
+                      if p.is_file() and MAPPING_RE.match(p.name))
+    except OSError as exc:
+        raise RuntimeError(f"cannot read mapping directory {mapping_dir}: {exc}") from exc
 
 
-def main():
+def main() -> None:
     if len(sys.argv) != 3:
         print(__doc__)
-        sys.exit(1)
+        raise SystemExit(1)
     vendor_vers = sys.argv[1].strip()
-    if not re.match(r"^\d+(\.0)?$", vendor_vers):
+    if not re.fullmatch(r"\d+(?:\.0)?", vendor_vers):
         print(f"'{vendor_vers}' does not look like a plat_sepolicy_vers.txt value (e.g. 31.0)")
-        sys.exit(1)
-    major = vendor_vers.split(".")[0]
-    needed = f"{major}.0.cil"
-
+        raise SystemExit(1)
+    needed = f"{vendor_vers.split('.')[0]}.0.cil"
     target = Path(sys.argv[2])
     if not target.exists():
         print(f"not found: {target}")
-        sys.exit(1)
+        raise SystemExit(1)
 
-    if target.is_dir():
-        found = list_mapping_dir(target)
-    else:
-        fs = detect_fs(target)
-        print(f"detected image type: {fs}")
-        if fs == "ext4":
-            found = list_mapping_ext4(target)
-        elif fs == "erofs":
-            found = list_mapping_erofs(target)
+    try:
+        if target.is_dir():
+            found = list_mapping_dir(target)
         else:
-            print("could not identify filesystem (not ext4/erofs) - pass an extracted directory instead")
-            sys.exit(1)
+            fs = detect_fs(target)
+            print(f"detected image type: {fs}")
+            if fs == "ext4":
+                found = list_mapping_ext4(target)
+            elif fs == "erofs":
+                found = list_mapping_erofs(target)
+            else:
+                print("could not identify filesystem (not ext4/erofs) - pass an extracted directory instead")
+                raise SystemExit(1)
+    except (OSError, RuntimeError) as exc:
+        print(f"ERROR: unable to inspect SELinux mapping: {exc}", file=sys.stderr)
+        raise SystemExit(3) from exc
 
     print(f"vendor needs mapping file: {needed}")
-    print(f"mapping files found on target ({len(found)}): {', '.join(sorted(found)) or '(none found)'}")
+    print(f"mapping files found on target ({len(found)}): {', '.join(found) or '(none found)'}")
     if needed in found:
-        print(f"OK: {needed} is present - this is not the (cause #1) sepolicy mapping gap.")
-        sys.exit(0)
-    else:
-        print(f"MISSING: {needed} is NOT present on the target. This GSI/system cannot translate "
-              f"this vendor's sepolicy API level {vendor_vers} - init::SetupSelinux() will fail to "
-              f"load the merged policy regardless of enforcing/permissive "
-              f"(crash-database.md#5, cause #1). Options: pull {needed} forward from an older "
-              f"system image into this GSI's /etc/selinux/mapping/, or use a GSI build that still "
-              f"ships it, or move the vendor forward if a newer vendor exists for this device.")
-        sys.exit(2)
+        print(f"OK: {needed} is present - this is not a sepolicy mapping gap.")
+        raise SystemExit(0)
+    print(
+        f"MISSING: {needed} is NOT present on the target. The inspected system tree "
+        "does not contain the mapping declared by this vendor. Confirm the exact "
+        "split-policy inputs and Android release before deciding on a manual remedy."
+    )
+    raise SystemExit(2)
 
 
 if __name__ == "__main__":

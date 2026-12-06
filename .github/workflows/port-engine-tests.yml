@@ -1,7 +1,7 @@
 name: A31 GSI Port Engine validation
 on:
   push:
-    branches: [main]
+    branches: [main, a31-erofs-forensic-audit]
   pull_request:
   workflow_dispatch:
 jobs:
@@ -12,10 +12,140 @@ jobs:
       - name: Install image tooling
         run: |
           sudo find /etc/apt/sources.list.d -type f -exec grep -l 'packages.microsoft.com' {} + | while read -r f; do sudo mv "$f" "$f.disabled"; done
-          sudo apt-get update
-          sudo apt-get install -y android-sdk-libsparse-utils xz-utils lz4 p7zip-full file e2fsprogs erofs-utils f2fs-tools
+          sudo timeout 240s apt-get update -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+          sudo timeout 240s apt-get install -y android-sdk-libsparse-utils xz-utils zstd lz4 p7zip-full file e2fsprogs erofs-utils f2fs-tools shellcheck
+      - name: Validate workflow syntax with pinned actionlint
+        run: |
+          URL="https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
+          SHA="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+          curl -fL --retry 3 --max-filesize 10485760 "$URL" -o /tmp/actionlint.tar.gz
+          echo "$SHA  /tmp/actionlint.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/actionlint
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp/actionlint
+          /tmp/actionlint/actionlint .github/workflows/gsi-port.yml .github/workflows/port-engine-tests.yml .github/workflows/compat-engine-tests.yml
+      - name: Verify pinned OTA payload extractor
+        run: |
+          URL="https://github.com/ssut/payload-dumper-go/releases/download/2.1.0/payload-dumper-go_2.1.0_linux_amd64.tar.gz"
+          SHA="bbbb53a71955c69272afdef7bc7e83a1bb1770f453d0c21dcaf61a3ba0463c11"
+          curl -fL --retry 3 --max-filesize 10485760 "$URL" -o /tmp/payload-dumper-go.tar.gz
+          echo "$SHA  /tmp/payload-dumper-go.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/payload-dumper-go
+          tar -xzf /tmp/payload-dumper-go.tar.gz -C /tmp/payload-dumper-go
+          BIN="$(find /tmp/payload-dumper-go -type f -name payload-dumper-go -print -quit)"
+          test -n "$BIN"
+          "$BIN" -h >/dev/null 2>&1
       - name: Unit tests
         run: python3 -m unittest discover -s tests -v
+      - name: Legacy bpfloader boot stopgap tests
+        run: |
+          python3 -m py_compile tools/bpfloader_boot_patch.py
+          python3 -m unittest discover -s tests -p 'test_bpfloader_boot_patch.py' -v
+          python3 tools/bpfloader_boot_patch.py --help >/dev/null
+
+      - name: BPF source and init-chain audit tests
+        run: |
+          python3 -m py_compile tools/bpf_system_audit.py tools/bpf_boot_chain_audit.py
+          python3 -m unittest discover -s tests -p 'test_bpf_system_audit.py' -v
+          python3 -m unittest discover -s tests -p 'test_bpf_boot_chain_audit.py' -v
+          python3 tools/bpf_system_audit.py --help >/dev/null
+          python3 tools/bpf_boot_chain_audit.py --help >/dev/null
+      - name: Compressed APEX and DEX 041 repair tests
+        run: |
+          python3 -m py_compile tools/apex_flatten.py tools/framework_dex_audit.py
+          python3 -m unittest discover -s tools/tests -p 'test_apex_flatten.py' -v
+          python3 -m unittest discover -s tools/tests -p 'test_framework_dex_audit.py' -v
+
+      - name: Verify guarded patch apply, post-image hashes and rollback
+        run: |
+          python3 -m unittest discover -s tests -p 'test_system_patch.py' -v
+          python3 -m unittest discover -s tests -p 'test_platform_xml_gid_patch.py' -v
+          python3 -m py_compile tools/platform_xml_gid_patch.py
+          python3 tools/platform_xml_gid_patch.py --help >/dev/null
+          python3 tools/system_patch.py --help >/dev/null
+      - name: System-ext merge audit CLI smoke tests
+        run: |
+          python3 -m py_compile tools/system_ext_merge_audit.py
+          python3 tools/system_ext_merge_audit.py --help >/dev/null
+          python3 -m unittest discover -s tests -p 'test_system_ext_merge_audit.py' -v
+
+      - name: Real 7z inventory and exact-member extraction smoke test
+        run: |
+          set -euo pipefail
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          mkdir -p "$TMP/images"
+          dd if=/dev/zero of="$TMP/images/system.img" bs=4096 count=1 status=none
+          printf '\123\357' | dd of="$TMP/images/system.img" bs=1 seek=1080 conv=notrunc status=none
+          (cd "$TMP" && 7z a -t7z donor.7z images/system.img >/dev/null)
+          python3 tools/gsi_archive_inventory.py "$TMP/donor.7z" --json "$TMP/inventory.json" >/dev/null
+          grep -q 'images/system.img' "$TMP/inventory.json"
+          python3 tools/gsi_extract.py "$TMP/donor.7z" "$TMP/out" --member images/system.img
+          cmp "$TMP/images/system.img" "$TMP/out/system.img"
+
+      - name: Dynamic super extraction adapter CLI smoke test
+        run: |
+          python3 -m py_compile tools/super_image_extract.py
+          python3 tools/super_image_extract.py --help >/dev/null
+          python3 -m unittest discover -s tests -p 'test_super_image_extract.py' -v
+
+      - name: Real AOSP dynamic super round-trip (sparse LP image, both slots)
+        run: |
+          set -euo pipefail
+          TMP="$(mktemp -d)"
+          trap 'sudo rm -rf "$TMP"' EXIT
+          docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$GITHUB_WORKSPACE/tools:/tools:ro" -v "$TMP:/tmp/a31-super" -w /tmp/a31-super alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf sh -ec '
+            apk add --no-cache android-tools-lpdump=35.0.2-r21 android-tools-lpunpack=35.0.2-r21 android-tools-lpmake=35.0.2-r21 android-tools-img2simg=35.0.2-r21 android-tools-simg2img=35.0.2-r21 python3
+            printf "A31-SUPER-SLOT-A-TEST" > /tmp/a31-super/system_a.raw.img
+            printf "A31-SUPER-SLOT-B-TEST" > /tmp/a31-super/system_b.raw.img
+            truncate -s 4096 /tmp/a31-super/system_a.raw.img
+            truncate -s 4096 /tmp/a31-super/system_b.raw.img
+            img2simg /tmp/a31-super/system_a.raw.img /tmp/a31-super/system_a.img
+            img2simg /tmp/a31-super/system_b.raw.img /tmp/a31-super/system_b.img
+            lpmake --metadata-size=65536 --metadata-slots=2 --device-size=16777216 --alignment=4096 \
+              --group=main:8192 \
+              --partition=system_a:readonly:4096:main \
+              --partition=system_b:readonly:4096:main \
+              --image=system_a=/tmp/a31-super/system_a.img \
+              --image=system_b=/tmp/a31-super/system_b.img \
+              --sparse --output=/tmp/a31-super/super.img
+            python3 /tools/super_image_extract.py /tmp/a31-super/super.img /tmp/a31-super/out-a --partition system_a --slot 0
+            python3 /tools/super_image_extract.py /tmp/a31-super/super.img /tmp/a31-super/out-b --partition system_b --slot 1
+            grep -q system_a /tmp/a31-super/out-a/super-extraction-report.json
+            grep -q system_b /tmp/a31-super/out-b/super-extraction-report.json
+            cmp /tmp/a31-super/system_a.raw.img /tmp/a31-super/out-a/system_a.img
+            cmp /tmp/a31-super/system_b.raw.img /tmp/a31-super/out-b/system_b.img
+          '
+
+      - name: EROFS LZ4 and LZ4HC build/extract smoke test
+        run: |
+          set -euo pipefail
+          TMP="$(mktemp -d)"
+          cleanup() { sudo umount "$TMP/lz4-out" 2>/dev/null || true; sudo umount "$TMP/lz4hc-out" 2>/dev/null || true; rm -rf "$TMP"; }
+          trap cleanup EXIT
+          mkdir -p "$TMP/source/sub"
+          python3 - "$TMP/source" <<'PY'
+          import os,pathlib,sys
+          root=pathlib.Path(sys.argv[1])
+          (root/"build.prop").write_text("ro.sf.lcd_density=420\n")
+          (root/"sub"/"payload.bin").write_bytes((b"A31-EROFS-LZ4-ROUNDTRIP-"*32768))
+          os.symlink("../build.prop",root/"sub"/"build-link")
+          PY
+          for MODE in lz4 lz4hc; do
+            python3 tools/erofs_rebuild.py "$TMP/source" "$TMP/$MODE.img" --compression "$MODE" --compression-level 12
+            mkdir "$TMP/$MODE-out"
+            sudo mount -t erofs -o loop,ro "$TMP/$MODE.img" "$TMP/$MODE-out"
+            cmp "$TMP/source/build.prop" "$TMP/$MODE-out/build.prop"
+            cmp "$TMP/source/sub/payload.bin" "$TMP/$MODE-out/sub/payload.bin"
+            test "$(readlink "$TMP/$MODE-out/sub/build-link")" = "../build.prop"
+            sudo umount "$TMP/$MODE-out"
+            python3 - "$TMP/$MODE.img.report.json" <<'PY'
+          import json,pathlib,sys
+          report=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          assert report["fsck_erofs"]["performed"] is True
+          assert report["fsck_erofs"]["returncode"] == 0
+          PY
+          done
+
       - name: Filesystem inspector smoke test
         run: |
           python3 - <<'PY'
