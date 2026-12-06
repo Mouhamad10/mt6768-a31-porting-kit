@@ -162,13 +162,13 @@ jobs:
           count = 0
           for line in lines:
               stripped = line.rstrip()
-              if line.lstrip().startswith("//") and stripped.endswith("\\\\"):
+              if line.lstrip().startswith("//") and stripped.endswith("\\"):
                   line = stripped[:-1]
                   count += 1
               fixed.append(line)
           if count < 5:
               raise SystemExit(f"ERROR: expected at least 5 disabled freezer comment continuations, found {count}")
-          p.write_text("\\n".join(fixed) + "\\n")
+          p.write_text("\n".join(fixed) + "\n")
           print(f"Removed {count} disabled freezer comment continuations")
           PY
           # The A41 tree's OOM diagnostic references compressed-swap accounting helpers
