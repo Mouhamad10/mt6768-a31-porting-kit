@@ -723,6 +723,10 @@ jobs:
               raise SystemExit("ERROR: duplicate muic_op_mode declaration remains in interface header")
           print("Guarded duplicate LSI enum and removed redundant MUIC op-mode declaration")
           PY
+          # Guard against the A41 blk-crypto inline-linkage defect fixed in the kernel branch.
+          grep -Fq "void blk_crypto_flock(struct keyslot_manager *ksm, unsigned int flags);" include/linux/blk-crypto.h
+          ! grep -Fq "inline void blk_crypto_flock(struct keyslot_manager *ksm, unsigned int flags);" include/linux/blk-crypto.h
+          grep -Fq "void blk_crypto_flock(struct keyslot_manager *ksm, unsigned int flags)" block/blk-crypto.c
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
           ls -l out/arch/arm64/boot/Image.gz
 
