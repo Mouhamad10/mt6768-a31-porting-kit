@@ -399,9 +399,25 @@ jobs:
               raise SystemExit("ERROR: donor RNG early initializer missing")
           if "random_init(command_line)" in init.read_text():
               raise SystemExit("ERROR: unmatched random_init call remains")
-          if "#define SHA1_BLOCK_SIZE 64" not in header.read_text():
-              raise SystemExit("ERROR: SHA1_BLOCK_SIZE compatibility define missing")
-          print("Aligned init with donor RNG early_initcall and restored SHA1 block-size constant")
+          # BPF core in 4.14.357 uses the legacy low-level SHA-1 API.
+          # The donor cryptohash.h predates these declarations, but lib/sha1.c
+          # is present and built into vmlinux. Restore the complete API contract.
+          crypto = header.read_text()
+          compat = """#define SHA1_DIGEST_WORDS 5
+          #define SHA1_WORKSPACE_WORDS 16
+          void sha1_init(__u32 *buf);
+          void sha1_transform(__u32 *digest, const char *data, __u32 *W);"""
+          if "SHA1_DIGEST_WORDS" not in crypto:
+              marker = "#define SHA1_BLOCK_SIZE 64"
+              if crypto.count(marker) != 1:
+                  raise SystemExit("ERROR: SHA1 block-size marker not unique")
+              crypto = crypto.replace(marker, marker + "\\n" + compat, 1)
+              header.write_text(crypto)
+          if any(x not in header.read_text() for x in ("SHA1_DIGEST_WORDS", "SHA1_WORKSPACE_WORDS", "void sha1_init(", "void sha1_transform(")):
+              raise SystemExit("ERROR: legacy SHA1 API declaration set incomplete")
+          if "sha1_transform" not in Path("lib/sha1.c").read_text() or "sha1_init" not in Path("lib/sha1.c").read_text():
+              raise SystemExit("ERROR: SHA1 implementation missing from lib/sha1.c")
+          print("Aligned init and restored complete legacy SHA1 API declarations for BPF")
           PY
           # The 4.14.357 cpu-hotplug tables reference RNG callbacks introduced
           # with a later random.c implementation. The matched A41 4.14.186 RNG
