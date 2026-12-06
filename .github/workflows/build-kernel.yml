@@ -176,12 +176,12 @@ jobs:
           from pathlib import Path
           p = Path("include/linux/swap.h")
           s = p.read_text()
-          declarations = "extern unsigned long get_swap_orig_data_nrpages(void);\\nextern unsigned long get_swap_comp_pool_nrpages(void);\\n"
+          declarations = chr(10).join(["extern unsigned long get_swap_orig_data_nrpages(void);", "extern unsigned long get_swap_comp_pool_nrpages(void);"])
           if "get_swap_orig_data_nrpages" not in s:
               marker = "extern unsigned long total_swapcache_pages(void);"
               if s.count(marker) != 1:
                   raise SystemExit("ERROR: swap.h declaration insertion point not unique")
-              s = s.replace(marker, marker + "\\n" + declarations.rstrip(), 1)
+              s = s.replace(marker, marker + chr(10) + declarations, 1)
           p.write_text(s)
           print("Added prototypes for existing swap accounting functions")
           PY
