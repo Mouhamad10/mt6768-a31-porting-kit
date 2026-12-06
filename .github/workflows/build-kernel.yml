@@ -65,10 +65,10 @@ jobs:
       - name: Build Image.gz
         run: |
           cd kernel
-          export ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CC=clang CLANG_TRIPLE=aarch64-linux-gnu-
+          export ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu-
           export KCFLAGS="-Werror=implicit-function-declaration -Werror=int-conversion -Werror=incompatible-pointer-types -Werror=return-type -Wno-unused-variable -Wno-unused-function -Wno-format"
-          make O=out "${{ github.event.inputs.defconfig }}"
-          make O=out -j"$(nproc)" Image.gz
+          make O=out CC=clang CLANG_TRIPLE=aarch64-linux-gnu- "a41_defconfig"
+          make O=out CC=clang CLANG_TRIPLE=aarch64-linux-gnu- -j"$(nproc)" Image.gz
           ls -l out/arch/arm64/boot/Image.gz
 
       - name: Package with AnyKernel3
