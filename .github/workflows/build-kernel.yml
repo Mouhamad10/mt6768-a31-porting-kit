@@ -348,6 +348,15 @@ jobs:
           print(f"Applied direct PRNG dependencies; neutralized {reads} reads and {writes} write for optional Samsung booster mode")
           PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
+          # The A41 branch has no hall notifier public header/implementation API.
+          # Keep the Hall IC driver available, but disable its optional notifier extension.
+          scripts/config --file out/.config -d HALL_NOTIFIER
+          make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc olddefconfig
+          if grep -q '^CONFIG_HALL_NOTIFIER=y' out/.config; then
+            echo 'ERROR: HALL_NOTIFIER remained enabled after olddefconfig' >&2
+            exit 1
+          fi
+          echo 'Verified optional HALL_NOTIFIER is disabled; core A41 Hall IC remains configured independently.'
           # The A41 tree may already contain one canonical LSI enum. Remove a
           # duplicate only if the source actually contains two declarations.
           python3 - <<'PY'
