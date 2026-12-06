@@ -202,6 +202,36 @@ jobs:
               raise SystemExit("ERROR: out-of-line need_memory_boosting implementation not found")
           print("Changed need_memory_boosting to a normal external prototype; implementation verified")
           PY
+          # Restore the Samsung DEFEX public API header omitted from this source branch.
+          # These declarations match the implementations present in defex_main.c.
+          cat > include/linux/defex.h <<'EOF'
+          /* Samsung DEFEX public kernel API */
+          #ifndef __CONFIG_SECURITY_DEFEX_H
+          #define __CONFIG_SECURITY_DEFEX_H
+          struct task_struct;
+          struct file;
+          int task_defex_enforce(struct task_struct *p, struct file *f, int syscall);
+          int task_defex_zero_creds(struct task_struct *tsk);
+          #endif /* __CONFIG_SECURITY_DEFEX_H */
+          EOF
+          python3 - <<'PY'
+          from pathlib import Path
+          h = Path("include/linux/defex.h").read_text()
+          main = Path("security/samsung/defex_lsm/core/defex_main.c").read_text()
+          for symbol in ("task_defex_enforce", "task_defex_zero_creds"):
+              if symbol not in h or symbol not in main:
+                  raise SystemExit(f"ERROR: DEFEX declaration/implementation mismatch: {symbol}")
+          print("Verified DEFEX public prototypes against A41 implementations")
+          # GCC 13 diagnoses relational comparison of linker-symbol arrays.
+          p = Path("mm/memblock.c")
+          s = p.read_text()
+          old = "if (__start_rodata < _etext)"
+          new = "if (&__start_rodata[0] < &_etext[0])"
+          if s.count(old) != 1:
+              raise SystemExit(f"ERROR: expected one linker-array comparison, found {s.count(old)}")
+          p.write_text(s.replace(old, new, 1))
+          print("Rewrote linker-symbol comparison as explicit address comparison")
+          PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
           # This A41 branch enables RustUH RKP/KDP in defconfig but ships no
           # corresponding implementation objects. Keep UH itself enabled;
