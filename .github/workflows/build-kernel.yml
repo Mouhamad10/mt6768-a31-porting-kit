@@ -96,7 +96,7 @@ jobs:
         run: |
           cd kernel
           export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
-          export KCFLAGS="-Werror=implicit-function-declaration -Werror=int-conversion -Werror=incompatible-pointer-types -Werror=return-type -Wno-unused-variable -Wno-unused-function -Wno-format -Wno-error"
+          export KCFLAGS="-Werror=implicit-function-declaration -Werror=int-conversion -Werror=incompatible-pointer-types -Werror=return-type -Wno-unused-variable -Wno-unused-function -Wno-format -Wno-error -Wno-error=comment"
           # Build this legacy 4.14 tree with the installed AArch64 GCC toolchain.
           # Its compiler_types.h assumes __has_attribute exists; GCC does not define it
           # on this runner, so provide the standard false fallback before preprocessing.
@@ -151,6 +151,41 @@ jobs:
               s = s[:pos] + "#undef struct_size\n" + s[pos:]
           p.write_text(s)
           print(f"Applied targeted header fixes; removed {count} commented continuations")
+          PY
+          # Fix all disabled //-comment continuations in freezer.h. A trailing backslash
+          # splices the next physical line before comment removal and triggers GCC -Wcomment.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("include/linux/freezer.h")
+          lines = p.read_text().splitlines()
+          fixed = []
+          count = 0
+          for line in lines:
+              stripped = line.rstrip()
+              if line.lstrip().startswith("//") and stripped.endswith("\\\\"):
+                  line = stripped[:-1]
+                  count += 1
+              fixed.append(line)
+          if count < 5:
+              raise SystemExit(f"ERROR: expected at least 5 disabled freezer comment continuations, found {count}")
+          p.write_text("\\n".join(fixed) + "\\n")
+          print(f"Removed {count} disabled freezer comment continuations")
+          PY
+          # The A41 tree's OOM diagnostic references compressed-swap accounting helpers
+          # that are absent from this branch. Use the kernel's standard MM_SWAPENTS count
+          # directly (ratio 1:1); this changes diagnostic formatting only, not swap logic.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("mm/oom_kill.c")
+          s = p.read_text()
+          old1 = "swap_orig_nrpages = get_swap_orig_data_nrpages();"
+          old2 = "swap_comp_nrpages = get_swap_comp_pool_nrpages();"
+          if s.count(old1) != 1 or s.count(old2) != 1:
+              raise SystemExit("ERROR: expected OOM compressed-swap helper calls not found exactly once")
+          s = s.replace(old1, "swap_orig_nrpages = 1;", 1)
+          s = s.replace(old2, "swap_comp_nrpages = 1;", 1)
+          p.write_text(s)
+          print("Replaced unavailable OOM-only compressed-swap counters with 1:1 MM_SWAPENTS reporting")
           PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
           # This A41 branch enables RustUH RKP/KDP in defconfig but ships no
