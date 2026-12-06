@@ -202,6 +202,32 @@ jobs:
               raise SystemExit("ERROR: out-of-line need_memory_boosting implementation not found")
           print("Changed need_memory_boosting to a normal external prototype; implementation verified")
           PY
+          # Repair two genuine C type/linkage defects exposed by the first full compile.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("crypto/tcrypt_procfs.c")
+          s = p.read_text()
+          old = "\tchar *p = NULL;"
+          new = "\tconst char *p = NULL;"
+          if s.count(old) != 1:
+              raise SystemExit(f"ERROR: expected one tcrypt status pointer, found {s.count(old)}")
+          p.write_text(s.replace(old, new, 1))
+          p = Path("include/linux/keyslot-manager.h")
+          s = p.read_text()
+          old = "inline void ksm_flock(struct keyslot_manager *ksm, unsigned int flags);"
+          new = "void ksm_flock(struct keyslot_manager *ksm, unsigned int flags);"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: expected one ksm_flock header declaration")
+          p.write_text(s.replace(old, new, 1))
+          p = Path("block/keyslot-manager.c")
+          s = p.read_text()
+          old = "inline void ksm_flock(struct keyslot_manager *ksm, unsigned int flags)"
+          new = "void ksm_flock(struct keyslot_manager *ksm, unsigned int flags)"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: expected one ksm_flock implementation")
+          p.write_text(s.replace(old, new, 1))
+          print("Fixed const-correct tcrypt status string and external ksm_flock linkage")
+          PY
           # Restore the Samsung DEFEX public API header omitted from this source branch.
           # These declarations match the implementations present in defex_main.c.
           cat > include/linux/defex.h <<'EOF'
