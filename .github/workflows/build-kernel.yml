@@ -44,13 +44,41 @@ jobs:
           df -h /
 
       - name: Fetch kernel source
+        env:
+          KERNEL_REPO_INPUT: ${{ github.event.inputs.kernel_repo }}
+          KERNEL_REF_INPUT: ${{ github.event.inputs.kernel_ref }}
         run: |
-          git clone --depth 1 "${{ github.event.inputs.kernel_repo }}" kernel || {
-            git clone "${{ github.event.inputs.kernel_repo }}" kernel
-          }
-          cd kernel
-          git fetch --depth 1 origin "${{ github.event.inputs.kernel_ref }}" || true
-          git checkout -f "${{ github.event.inputs.kernel_ref }}" || git checkout -f FETCH_HEAD
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, subprocess
+          from urllib.parse import urlparse, unquote
+          raw = os.environ["KERNEL_REPO_INPUT"].strip()
+          ref = os.environ["KERNEL_REF_INPUT"].strip()
+          # Accept a clone URL OR GitHub browser URLs such as /tree/BRANCH
+          # and the invalid-for-git /pull/new/BRANCH form.
+          u = urlparse(raw)
+          if u.hostname not in ("github.com", "www.github.com"):
+              raise SystemExit(f"Unsupported kernel repository host: {u.hostname}")
+          parts = [unquote(x) for x in u.path.strip("/").split("/") if x]
+          if len(parts) >= 4 and parts[2] in ("tree", "pull", "pulls", "commit", "releases"):
+              if parts[2] == "tree" and not ref:
+                  ref = parts[3]
+              elif parts[2] == "pull" and len(parts) >= 5 and parts[3] == "new" and not ref:
+                  ref = parts[4]
+              parts = parts[:2]
+          if len(parts) != 2:
+              raise SystemExit("kernel_repo must identify exactly OWNER/REPO")
+          clone_url = f"https://github.com/{parts[0]}/{parts[1]}.git"
+          if not ref:
+              raise SystemExit("kernel_ref is required")
+          print(f"Cloning normalized repository: {clone_url}")
+          print(f"Checking out requested ref: {ref}")
+          subprocess.run(["git", "clone", "--no-tags", clone_url, "kernel"], check=True)
+          subprocess.run(["git", "-C", "kernel", "fetch", "--no-tags", "origin", ref], check=True)
+          subprocess.run(["git", "-C", "kernel", "checkout", "--detach", "FETCH_HEAD"], check=True)
+          print("Resolved kernel source:")
+          subprocess.run(["git", "-C", "kernel", "log", "-1", "--oneline", "--decorate"], check=True)
+          PY
 
       - name: Apply A31 patch stack
         if: ${{ github.event.inputs.apply_kit_patches == 'true' }}
