@@ -344,9 +344,7 @@ jobs:
           files = {
               "include/linux/random.h": "include/linux/random.h",
               "include/linux/cryptohash.h": "include/linux/cryptohash.h",
-              "include/linux/filter.h": "include/linux/filter.h",
               "include/trace/events/random.h": "include/trace/events/random.h",
-              "init/main.c": "init/main.c",
           }
           for dst, src in files.items():
               data = urlopen(base + src, timeout=45).read()
@@ -357,23 +355,24 @@ jobs:
               print(f"Restored A41 donor file: {dst} ({len(data)} bytes)")
           random_h = Path("include/linux/random.h").read_text()
           crypto_h = Path("include/linux/cryptohash.h").read_text()
+          # Keep the 4.14.357 branch's own filter.h and init/main.c.
+          # Replacing them with the 4.14.186 donor versions caused duplicate xdp_buff,
+          # missing pidmap_init(), and BPF JIT/header ABI mismatches.
           filter_h = Path("include/linux/filter.h").read_text()
           init_c = Path("init/main.c").read_text()
           required = {
               "random.h": ("struct random_ready_callback", "add_random_ready_callback", "add_interrupt_randomness(int irq, int irq_flags)", "get_random_bytes(void *buf, int nbytes)"),
               "cryptohash.h": ("SHA_WORKSPACE_WORDS", "sha_init", "sha_transform"),
-              "filter.h": ("bpf_prog_tag_scratch_size",),
+              "filter.h": ("struct bpf_prog", "jit_requested", "is_func", "BPF_NOSPEC", "bpf_prog_tag_scratch_size"),
           }
           for label, symbols in required.items():
               data = {"random.h": random_h, "cryptohash.h": crypto_h, "filter.h": filter_h}[label]
               for symbol in symbols:
                   if symbol not in data:
-                      raise SystemExit(f"ERROR: donor {label} missing {symbol}")
-          if "random_init(command_line)" in init_c:
-              raise SystemExit("ERROR: donor init/main.c unexpectedly retains random_init call")
-          if "SHA1_BLOCK_SIZE" in filter_h:
-              raise SystemExit("ERROR: donor filter.h still requires newer SHA1_BLOCK_SIZE API")
-          print("Verified internally consistent A41 donor RNG + BPF headers/init")
+                      raise SystemExit(f"ERROR: active A41 {label} missing {symbol}")
+          if "random_init(command_line)" not in init_c:
+              raise SystemExit("ERROR: native A41 init/main.c random_init call missing")
+          print("Verified A41-native BPF JIT/filter ABI and donor RNG headers")
           PY
           # This A41 downstream tree omits the generic ARM bugs stub even though
           # arch/arm64/include/asm/Kbuild requests the generated asm/bugs.h wrapper.
