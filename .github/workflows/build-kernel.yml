@@ -632,13 +632,13 @@ jobs:
                   raise SystemExit(f"ERROR: required MUIC header missing: {p}")
           def guard_enum(path, enum_name, macro):
               s = path.read_text()
-              pattern = rf"enum {re.escape(enum_name)}\\s*\\{{.*?\\n\\}};"
+              pattern = rf"enum {re.escape(enum_name)}\s*\{{.*?\n\}};"
               matches = list(re.finditer(pattern, s, re.S))
               if len(matches) != 1:
                   raise SystemExit(f"ERROR: expected one {enum_name} in {path}, found {len(matches)}")
               block = matches[0].group(0)
               if macro not in s:
-                  wrapped = f"#ifndef {macro}\\n#define {macro}\\n" + block + f"\\n#endif /* {macro} */"
+                  wrapped = f"#ifndef {macro}\n#define {macro}\n" + block + f"\n#endif /* {macro} */"
                   s = s[:matches[0].start()] + wrapped + s[matches[0].end():]
                   path.write_text(s)
           guard_enum(mfd, "power_supply_lsi_property", "A41_POWER_SUPPLY_LSI_PROPERTY_DEFINED")
@@ -646,7 +646,7 @@ jobs:
           # Keep the newer MUIC op-mode enum from common/muic.h; donor interface
           # redundantly redeclares it after including muic.h.
           s = interface.read_text()
-          opmode = re.compile(r"enum\\s+muic_op_mode\\s*\\{.*?\\n\\};\\s*", re.S)
+          opmode = re.compile(r"enum\s+muic_op_mode\s*\{.*?\n\};\s*", re.S)
           s2, n = opmode.subn("", s)
           if n != 1:
               raise SystemExit(f"ERROR: expected one duplicate muic_op_mode enum in interface header, found {n}")
