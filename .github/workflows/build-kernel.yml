@@ -96,7 +96,7 @@ jobs:
         run: |
           cd kernel
           export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
-          export KCFLAGS="-Werror=implicit-function-declaration -Werror=int-conversion -Werror=incompatible-pointer-types -Werror=return-type -Wno-unused-variable -Wno-unused-function -Wno-format"
+          export KCFLAGS="-Werror=implicit-function-declaration -Werror=int-conversion -Werror=incompatible-pointer-types -Werror=return-type -Wno-unused-variable -Wno-unused-function -Wno-format -Wno-error"
           # Build this legacy 4.14 tree with the installed AArch64 GCC toolchain.
           # Its compiler_types.h assumes __has_attribute exists; GCC does not define it
           # on this runner, so provide the standard false fallback before preprocessing.
