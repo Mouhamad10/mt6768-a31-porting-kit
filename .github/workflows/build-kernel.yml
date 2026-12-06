@@ -185,6 +185,23 @@ jobs:
           p.write_text(s)
           print("Added prototypes for existing swap accounting functions")
           PY
+          # The header's extern-inline declaration forces GCC to inline a body
+          # that is defined only in mm/vmscan.c; use a normal external prototype.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("include/linux/mm.h")
+          s = p.read_text()
+          old = "extern inline bool need_memory_boosting(void);"
+          new = "extern bool need_memory_boosting(void);"
+          if s.count(old) != 1:
+              raise SystemExit(f"ERROR: expected one need_memory_boosting extern-inline declaration, found {s.count(old)}")
+          s = s.replace(old, new, 1)
+          p.write_text(s)
+          v = Path("mm/vmscan.c").read_text()
+          if "inline bool need_memory_boosting(void)" not in v:
+              raise SystemExit("ERROR: out-of-line need_memory_boosting implementation not found")
+          print("Changed need_memory_boosting to a normal external prototype; implementation verified")
+          PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
           # This A41 branch enables RustUH RKP/KDP in defconfig but ships no
           # corresponding implementation objects. Keep UH itself enabled;
