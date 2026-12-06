@@ -122,25 +122,29 @@ jobs:
           from pathlib import Path
           p = Path("include/linux/printk.h")
           s = p.read_text()
-          old = "//#define printk_ratelimited(fmt, ...)\\\\"
-          if old in s:
-              s = s.replace(old, "//#define printk_ratelimited(fmt, ...)", 1)
-          elif "//#define printk_ratelimited(fmt, ...)" not in s:
-              raise SystemExit("ERROR: expected disabled printk_ratelimited macro not found")
+          import re
+          start = s.find("//#ifdef CONFIG_PRINTK")
+          end = s.find("//#endif", start)
+          if start < 0 or end < 0:
+              raise SystemExit("ERROR: disabled printk block not found")
+          end += len("//#endif")
+          block = s[start:end]
+          block, count = re.subn(r"(?m)^(//[^\\n]*?)\\\\[ \\t]*$", r"\\1", block)
+          if count == 0:
+              raise SystemExit("ERROR: no continued comment lines found in printk block")
+          s = s[:start] + block + s[end:]
           p.write_text(s)
 
           p = Path("include/linux/overflow.h")
           s = p.read_text()
           marker = "#define struct_size(p, member, count)"
-          if s.count(marker) == 1:
-              raise SystemExit("ERROR: duplicate struct_size definition no longer present; inspect source")
-          if s.count(marker) != 2:
-              raise SystemExit(f"ERROR: expected exactly two struct_size definitions, found {s.count(marker)}")
-          first = s.find(marker)
-          second = s.find(marker, first + len(marker))
-          if s[second-32:second].find("#undef struct_size") < 0:
-              s = s[:second] + "#undef struct_size\\n" + s[second:]
+          if s.count(marker) != 1:
+              raise SystemExit(f"ERROR: expected one flexible struct_size definition, found {s.count(marker)}")
+          pos = s.index(marker)
+          if "#undef struct_size" not in s[max(0, pos-80):pos]:
+              s = s[:pos] + "#undef struct_size\\n" + s[pos:]
           p.write_text(s)
+          print(f"Applied targeted header fixes; removed {count} commented continuations")
           print("Applied verified legacy printk/overflow header fixes")
           PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
