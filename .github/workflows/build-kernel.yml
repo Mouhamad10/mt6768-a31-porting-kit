@@ -320,16 +320,18 @@ jobs:
           # MTK input booster remains active; mode reads use neutral mode 0.
           p = Path("include/linux/input/input_booster.h")
           s = p.read_text()
-          old_read = "if (IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_MODE)) " + bs + nl + tab*4 + "ib_mode_state = u_ib_mode;"
-          if s.count(old_read) != 2:
-              raise SystemExit("ERROR: expected two optional booster-mode reads")
-          s = s.replace(old_read, "ib_mode_state = 0;")
-          old_write = "if (IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_MODE)) " + bs + nl + tab*3 + "u_ib_mode = ib_mode_state[0];"
-          if s.count(old_write) != 1:
-              raise SystemExit("ERROR: expected one optional booster-mode write")
-          s = s.replace(old_write, "/* Optional Samsung booster mode is disabled on MTK A41. */")
+          import re
+          # Match the actual macro indentation rather than assuming a fixed tab depth.
+          read_pattern = r"(?m)^([ \\t]*)if \\(IS_ENABLED\\(CONFIG_SEC_INPUT_BOOSTER_MODE\\)\\) \\\\\\s*\\n[ \\t]*ib_mode_state = u_ib_mode;"
+          s, reads = re.subn(read_pattern, r"\\1ib_mode_state = 0;", s)
+          if reads != 2:
+              raise SystemExit(f"ERROR: expected two optional booster-mode reads, found {reads}")
+          write_pattern = r"(?m)^([ \\t]*)if \\(IS_ENABLED\\(CONFIG_SEC_INPUT_BOOSTER_MODE\\)\\) \\\\\\s*\\n[ \\t]*u_ib_mode = ib_mode_state\\[0\\];"
+          s, writes = re.subn(write_pattern, r"\\1/* Optional Samsung booster mode is disabled on MTK A41. */", s)
+          if writes != 1:
+              raise SystemExit(f"ERROR: expected one optional booster-mode write, found {writes}")
           p.write_text(s)
-          print("Applied direct PRNG dependencies; disabled only unavailable Samsung booster-mode control")
+          print(f"Applied direct PRNG dependencies; neutralized {reads} reads and {writes} write for optional Samsung booster mode")
           PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
           # The A41 tree may already contain one canonical LSI enum. Remove a
