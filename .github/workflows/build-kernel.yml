@@ -100,13 +100,23 @@ jobs:
           # Build this legacy 4.14 tree with the installed AArch64 GCC toolchain.
           # Its compiler_types.h assumes __has_attribute exists; GCC does not define it
           # on this runner, so provide the standard false fallback before preprocessing.
-          if ! grep -q '^#ifndef __has_attribute' include/linux/compiler_types.h; then
-            sed -i '/^#if __has_attribute(__fallthrough__)/i\\
-          #ifndef __has_attribute\\
-          #define __has_attribute(x) 0\\
-          #endif\\
-          ' include/linux/compiler_types.h
-          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("include/linux/compiler_types.h")
+          s = p.read_text()
+          marker = "#if __has_attribute(__fallthrough__)"
+          fallback = "#ifndef __has_attribute\n#define __has_attribute(x) 0\n#endif\n\n"
+          if marker not in s:
+              raise SystemExit("ERROR: expected __has_attribute use not found")
+          if "#ifndef __has_attribute" not in s:
+              s = s.replace(marker, fallback + marker, 1)
+          p.write_text(s)
+          # Fail early unless the fallback is physically before its first use.
+          s = p.read_text()
+          if s.index("#ifndef __has_attribute") > s.index(marker):
+              raise SystemExit("ERROR: __has_attribute fallback is after use")
+          print("Verified __has_attribute fallback before first use")
+          PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
           ls -l out/arch/arm64/boot/Image.gz
