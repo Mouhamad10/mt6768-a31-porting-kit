@@ -1,6 +1,6 @@
 name: Build MT6768 kernel -> flashable ZIP
 
-# Manual run: Actions tab -> "Build MT6768 kernel -> flashable ZIP" -> Run workflow.
+# Build trigger: pushes to this workflow file run the validated A41 4.14.357 source fetch/build path.
 # Builds Image.gz from any MT6768 kernel source and packages it with AnyKernel3 into a
 # TWRP-flashable ZIP (uploaded as an artifact). AnyKernel3 swaps only the kernel into the
 # existing boot image on-device, so no stock boot.img is needed.
