@@ -25,7 +25,7 @@ on:
         description: "Apply this repo's patches/ stack (true/false)"
         default: "true"
       stock_boot_url:
-        description: "Direct URL to the exact SM-A415F stock boot.img (unpacked image, not firmware ZIP)"
+        description: "Direct URL to the exact SM-A415F stock boot.img or ZIP containing boot.img"
         required: false
         default: ""
 
@@ -637,9 +637,38 @@ jobs:
           set -euo pipefail
           mkdir -p boot-repack
           cd boot-repack
-          curl -fL --retry 3 --retry-all-errors "$STOCK_BOOT_URL" -o stock-boot.img
-          test -s stock-boot.img
-          file stock-boot.img
+          curl -fL --retry 3 --retry-all-errors "$STOCK_BOOT_URL" -o stock-download
+          test -s stock-download
+          file stock-download
+          # Accept either a raw Android boot image or a ZIP containing exactly one boot.img.
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          src = Path("stock-download")
+          data = src.read_bytes()
+          if data.startswith(b"ANDROID!"):
+              Path("stock-boot.img").write_bytes(data)
+              print(f"Downloaded raw Android boot image ({len(data)} bytes)")
+          elif zipfile.is_zipfile(src):
+              with zipfile.ZipFile(src) as z:
+                  matches = [n for n in z.namelist()
+                             if not n.endswith("/") and Path(n).name.lower() == "boot.img"]
+                  if len(matches) != 1:
+                      raise SystemExit(f"ERROR: ZIP must contain exactly one boot.img; found {len(matches)}")
+                  info = z.getinfo(matches[0])
+                  if info.file_size <= 0 or info.file_size > 32 * 1024 * 1024:
+                      raise SystemExit(f"ERROR: invalid boot.img size in ZIP: {info.file_size}")
+                  image = z.read(matches[0])
+                  if not image.startswith(b"ANDROID!"):
+                      raise SystemExit("ERROR: ZIP entry boot.img does not have Android boot magic")
+                  Path("stock-boot.img").write_bytes(image)
+                  print(f"Extracted {matches[0]} from ZIP ({len(image)} bytes)")
+          else:
+              raise SystemExit("ERROR: downloaded file is neither Android boot.img nor ZIP")
+          image = Path("stock-boot.img").read_bytes()
+          if not image.startswith(b"ANDROID!"):
+              raise SystemExit("ERROR: stock boot image validation failed")
+          PY
           git clone --depth 1 https://github.com/osm0sis/Android-Image-Kitchen.git aik
           cp stock-boot.img aik/boot.img
           cd aik
