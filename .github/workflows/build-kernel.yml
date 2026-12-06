@@ -209,7 +209,7 @@ jobs:
           s = p.read_text()
           # ENOENT is an integer errno; the status text table uses ERR_NOENT.
           old_status = "\t\t\tp = ENOENT; break;"
-          new_status = "\\t\\t\\tp = ERR_NOENT; break;"
+          new_status = "\t\t\tp = ERR_NOENT; break;"
           if s.count(old_status) != 1:
               raise SystemExit("ERROR: expected one ENOENT status-string typo")
           s = s.replace(old_status, new_status, 1)
