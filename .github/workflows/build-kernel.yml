@@ -411,7 +411,7 @@ jobs:
               marker = "#define SHA1_BLOCK_SIZE 64"
               if crypto.count(marker) != 1:
                   raise SystemExit("ERROR: SHA1 block-size marker not unique")
-              crypto = crypto.replace(marker, marker + "\\n" + compat, 1)
+              crypto = crypto.replace(marker, marker + "\n" + compat, 1)
               header.write_text(crypto)
           if any(x not in header.read_text() for x in ("SHA1_DIGEST_WORDS", "SHA1_WORKSPACE_WORDS", "void sha1_init(", "void sha1_transform(")):
               raise SystemExit("ERROR: legacy SHA1 API declaration set incomplete")
