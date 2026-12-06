@@ -293,8 +293,8 @@ jobs:
           print("Adapted ALSA vmalloc call to this kernel's two-argument API")
           PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
-          # The A41 branch's common MUIC header contains the same LSI enum twice.
-          # Keep the first declaration and remove only the later duplicate.
+          # The A41 tree may already contain one canonical LSI enum. Remove a
+          # duplicate only if the source actually contains two declarations.
           python3 - <<'PY'
           from pathlib import Path
           p = Path("include/linux/muic/common/muic.h")
@@ -308,20 +308,22 @@ jobs:
                   break
               positions.append(i)
               off = i + len(token)
-          if len(positions) != 2:
-              raise SystemExit(f"ERROR: expected exactly two LSI enum declarations, found {len(positions)}")
-          start = positions[1]
-          end = s.find("\\n};", start)
-          if end < 0:
-              raise SystemExit("ERROR: second LSI enum terminator not found")
-          s = s[:start] + s[end + 3:]
-          if s.count(token) != 1:
-              raise SystemExit("ERROR: duplicate LSI enum removal verification failed")
-          p.write_text(s)
-          print("Removed the second duplicate LSI enum; retained the original A41 definition")
+          if len(positions) not in (1, 2):
+              raise SystemExit(f"ERROR: unexpected LSI enum declaration count: {len(positions)}")
+          if len(positions) == 2:
+              start = positions[1]
+              end = s.find(chr(10) + "};", start)
+              if end < 0:
+                  raise SystemExit("ERROR: second LSI enum terminator not found")
+              s = s[:start] + s[end + 3:]
+              if s.count(token) != 1:
+                  raise SystemExit("ERROR: duplicate LSI enum removal verification failed")
+              p.write_text(s)
+              print("Removed second LSI enum; first declaration retained")
+          else:
+              print("One LSI enum already present; left it unchanged")
           PY
-          # Restore the two omitted S2MU106 MUIC public headers from the matching
-          # A41 donor tree. The charger remains enabled; do not disable its MUIC path.
+          # Restore the A41 S2MU106 MUIC public headers from the matching donor.
           python3 - <<'PY'
           from pathlib import Path
           from urllib.request import urlopen
@@ -335,11 +337,9 @@ jobs:
                   raise SystemExit(f"ERROR: invalid A41 donor header: {name}")
               (out / name).write_bytes(data)
               print(f"Restored A41 MUIC header: {name} ({len(data)} bytes)")
-          required = ("#ifndef __S2MU106_MUIC_H__", "s2mu106-muic-hv.h")
           text = (out / "s2mu106-muic.h").read_text()
-          for item in required:
-              if item not in text:
-                  raise SystemExit(f"ERROR: donor MUIC header missing marker: {item}")
+          if "#ifndef __S2MU106_MUIC_H__" not in text or "s2mu106-muic-hv.h" not in text:
+              raise SystemExit("ERROR: donor MUIC header validation failed")
           PY
           # This A41 branch enables RustUH RKP/KDP in defconfig but ships no
           # corresponding implementation objects. Keep UH itself enabled;
