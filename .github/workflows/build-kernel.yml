@@ -152,8 +152,7 @@ jobs:
           p.write_text(s)
           print(f"Applied targeted header fixes; removed {count} commented continuations")
           PY
-          # Fix all disabled //-comment continuations in freezer.h. A trailing backslash
-          # splices the next physical line before comment removal and triggers GCC -Wcomment.
+          # Fix disabled //-comment continuations in freezer.h (C phase-2 line splicing).
           python3 - <<'PY'
           from pathlib import Path
           p = Path("include/linux/freezer.h")
@@ -162,13 +161,13 @@ jobs:
           count = 0
           for line in lines:
               stripped = line.rstrip()
-              if line.lstrip().startswith("//") and stripped.endswith("\\"):
+              if line.lstrip().startswith("//") and stripped.endswith(chr(92)):
                   line = stripped[:-1]
                   count += 1
               fixed.append(line)
-          if count < 5:
-              raise SystemExit(f"ERROR: expected at least 5 disabled freezer comment continuations, found {count}")
-          p.write_text("\n".join(fixed) + "\n")
+          if count != 5:
+              raise SystemExit(f"ERROR: expected 5 known freezer comment continuations, found {count}")
+          p.write_text(chr(10).join(fixed) + chr(10))
           print(f"Removed {count} disabled freezer comment continuations")
           PY
           # The A41 tree's OOM diagnostic references compressed-swap accounting helpers
