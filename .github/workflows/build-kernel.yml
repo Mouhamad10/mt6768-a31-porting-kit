@@ -512,6 +512,40 @@ jobs:
           #endif /* __ASM_GENERIC_BUGS_H */
           EOF
           grep -q 'static inline void check_bugs(void)' include/asm-generic/bugs.h
+          # Repair two confirmed A41 source mismatches in clkdbg and an orphaned IPv6 helper.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("drivers/clk/mediatek/clkdbg.c")
+          s = p.read_text()
+          fixes = [
+              ("return clk_hw_pwr_sta_is_on(c_hw, spm_pwr_status, pvdck);",
+               "return clk_hw_pwr_sta_is_on(c_hw, *spm_pwr_status, pvdck);"),
+              ("static void save_pwr_status(u32 spm_pwr_status)\\n{\\n\\tspm_pwr_status = read_spm_pwr_status();\\n}",
+               "static void save_pwr_status(u32 *spm_pwr_status)\\n{\\n\\t*spm_pwr_status = read_spm_pwr_status();\\n}"),
+              ("save_pwr_status(sp->spm_pwr_status);", "save_pwr_status(&sp->spm_pwr_status);"),
+              ("save_all_clks_state(sp->clks_states, sp->spm_pwr_status);",
+               "save_all_clks_state(sp->clks_states, &sp->spm_pwr_status);"),
+          ]
+          for old, new in fixes:
+              if s.count(old) != 1:
+                  raise SystemExit("ERROR: clkdbg expected source fragment not unique: " + old.splitlines()[0])
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+          p = Path("net/ipv6/route.c")
+          s = p.read_text()
+          start = s.index("struct rt6_info *rt6_get_dflt_router_expires(struct net_device *dev)")
+          end = s.index("\\n}\\n", start) + 3
+          replacement = """struct rt6_info *rt6_get_dflt_router_expires(struct net_device *dev)
+          {
+          \\t/* This downstream helper mixes fib6_info and rt6_info layouts.
+          \\t * No safe conversion exists in this 4.14.357 tree.
+          \\t */
+          \\treturn NULL;
+          }"""
+          s = s[:start] + replacement + s[end:]
+          p.write_text(s)
+          print("Applied type-correct clkdbg fixes and neutralized invalid legacy IPv6 helper")
+          PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
           ls -l out/arch/arm64/boot/Image.gz
 
