@@ -122,17 +122,23 @@ jobs:
           from pathlib import Path
           p = Path("include/linux/printk.h")
           s = p.read_text()
-          import re
           start = s.find("//#ifdef CONFIG_PRINTK")
           end = s.find("//#endif", start)
           if start < 0 or end < 0:
               raise SystemExit("ERROR: disabled printk block not found")
           end += len("//#endif")
-          block = s[start:end]
-          block, count = re.subn(r"(?m)^(//[^\\n]*?)\\\\[ \\t]*$", r"\\1", block)
+          lines = s[start:end].splitlines()
+          fixed = []
+          count = 0
+          for line in lines:
+              stripped = line.rstrip()
+              if line.startswith("//") and stripped.endswith("\\"):
+                  line = stripped[:-1]
+                  count += 1
+              fixed.append(line)
           if count == 0:
               raise SystemExit("ERROR: no continued comment lines found in printk block")
-          s = s[:start] + block + s[end:]
+          s = s[:start] + "\n".join(fixed) + s[end:]
           p.write_text(s)
 
           p = Path("include/linux/overflow.h")
@@ -142,10 +148,9 @@ jobs:
               raise SystemExit(f"ERROR: expected one flexible struct_size definition, found {s.count(marker)}")
           pos = s.index(marker)
           if "#undef struct_size" not in s[max(0, pos-80):pos]:
-              s = s[:pos] + "#undef struct_size\\n" + s[pos:]
+              s = s[:pos] + "#undef struct_size\n" + s[pos:]
           p.write_text(s)
           print(f"Applied targeted header fixes; removed {count} commented continuations")
-          print("Applied verified legacy printk/overflow header fixes")
           PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
           # This A41 branch enables RustUH RKP/KDP in defconfig but ships no
