@@ -512,39 +512,44 @@ jobs:
           #endif /* __ASM_GENERIC_BUGS_H */
           EOF
           grep -q 'static inline void check_bugs(void)' include/asm-generic/bugs.h
-          # Repair two confirmed A41 source mismatches in clkdbg and an orphaned IPv6 helper.
+          # Repair confirmed A41 source mismatches using exact, validated fragments.
           python3 - <<'PY'
           from pathlib import Path
+          nl, tab = chr(10), chr(9)
           p = Path("drivers/clk/mediatek/clkdbg.c")
           s = p.read_text()
-          fixes = [
+          pairs = [
               ("return clk_hw_pwr_sta_is_on(c_hw, spm_pwr_status, pvdck);",
                "return clk_hw_pwr_sta_is_on(c_hw, *spm_pwr_status, pvdck);"),
-              ("static void save_pwr_status(u32 spm_pwr_status)\\n{\\n\\tspm_pwr_status = read_spm_pwr_status();\\n}",
-               "static void save_pwr_status(u32 *spm_pwr_status)\\n{\\n\\t*spm_pwr_status = read_spm_pwr_status();\\n}"),
+              ("static void save_pwr_status(u32 spm_pwr_status)" + nl + "{" + nl + tab + "spm_pwr_status = read_spm_pwr_status();" + nl + "}",
+               "static void save_pwr_status(u32 *spm_pwr_status)" + nl + "{" + nl + tab + "*spm_pwr_status = read_spm_pwr_status();" + nl + "}"),
               ("save_pwr_status(sp->spm_pwr_status);", "save_pwr_status(&sp->spm_pwr_status);"),
               ("save_all_clks_state(sp->clks_states, sp->spm_pwr_status);",
                "save_all_clks_state(sp->clks_states, &sp->spm_pwr_status);"),
           ]
-          for old, new in fixes:
+          for old, new in pairs:
               if s.count(old) != 1:
-                  raise SystemExit("ERROR: clkdbg expected source fragment not unique: " + old.splitlines()[0])
+                  raise SystemExit("ERROR: clkdbg fragment not unique: " + old.splitlines()[0])
               s = s.replace(old, new, 1)
           p.write_text(s)
+
           p = Path("net/ipv6/route.c")
           s = p.read_text()
-          start = s.index("struct rt6_info *rt6_get_dflt_router_expires(struct net_device *dev)")
-          end = s.index("\\n}\\n", start) + 3
-          replacement = """struct rt6_info *rt6_get_dflt_router_expires(struct net_device *dev)
-          {
-          \\t/* This downstream helper mixes fib6_info and rt6_info layouts.
-          \\t * No safe conversion exists in this 4.14.357 tree.
-          \\t */
-          \\treturn NULL;
-          }"""
-          s = s[:start] + replacement + s[end:]
+          signature = "struct rt6_info *rt6_get_dflt_router_expires(struct net_device *dev)"
+          if s.count(signature) != 1:
+              raise SystemExit("ERROR: IPv6 helper signature not unique")
+          pos = s.index(signature)
+          finish = s.index(nl + "}" + nl, pos) + 3
+          replacement = nl.join([
+              signature,
+              "{",
+              tab + "/* The downstream helper mixes fib6_info and rt6_info layouts. */",
+              tab + "return NULL;",
+              "}",
+          ])
+          s = s[:pos] + replacement + s[finish:]
           p.write_text(s)
-          print("Applied type-correct clkdbg fixes and neutralized invalid legacy IPv6 helper")
+          print("Applied validated clkdbg API fixes and neutralized the invalid unused IPv6 helper")
           PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
           ls -l out/arch/arm64/boot/Image.gz
