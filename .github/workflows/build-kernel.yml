@@ -95,10 +95,12 @@ jobs:
       - name: Build Image.gz
         run: |
           cd kernel
-          export ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu-
+          export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
           export KCFLAGS="-Werror=implicit-function-declaration -Werror=int-conversion -Werror=incompatible-pointer-types -Werror=return-type -Wno-unused-variable -Wno-unused-function -Wno-format"
-          make O=out CC=clang CLANG_TRIPLE=aarch64-linux-gnu- "a41_defconfig"
-          make O=out CC=clang CLANG_TRIPLE=aarch64-linux-gnu- -j"$(nproc)" Image.gz
+          # This 4.14 tree's compiler gate rejects the hosted Clang stack-protector probe.
+          # Use the installed AArch64 GCC toolchain, which supports -fstack-protector-strong.
+          make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
+          make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
           ls -l out/arch/arm64/boot/Image.gz
 
       - name: Package with AnyKernel3
