@@ -6,6 +6,10 @@ name: Build MT6768 kernel -> flashable ZIP
 # existing boot image on-device, so no stock boot.img is needed.
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-kernel.yml'
   workflow_dispatch:
     inputs:
       kernel_repo:
