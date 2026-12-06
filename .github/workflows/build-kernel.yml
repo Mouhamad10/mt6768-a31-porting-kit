@@ -293,6 +293,30 @@ jobs:
           print("Adapted ALSA vmalloc call to this kernel's two-argument API")
           PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
+          # This source tree defines the S2MU106 LSI property enum in the MFD
+          # public header. The common MUIC header redundantly defines it again.
+          # Keep the MFD definition authoritative when that chip is enabled.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("include/linux/muic/common/muic.h")
+          s = p.read_text()
+          start = s.index("enum power_supply_lsi_property {")
+          end = s.index("\n};", start) + 3
+          block = s[start:end]
+          guard = "#if !IS_ENABLED(CONFIG_MFD_S2MU106) && !IS_ENABLED(CONFIG_MFD_S2MF301) && !defined(CONFIG_BATTERY_GKI)\n"
+          if not s[max(0, start-200):start].endswith(guard):
+              s = s[:start] + guard + block + "\n#endif /* no MFD-owned LSI property enum */" + s[end:]
+          p.write_text(s)
+          print("Guarded duplicate MUIC LSI enum; MFD header remains canonical")
+          PY
+          # The A41 branch lacks the S2MU106 MUIC companion header. Disable
+          # only that optional MUIC child; retain the charger and MFD drivers.
+          scripts/config --file out/.config --disable MUIC_S2MU106
+          make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc olddefconfig
+          if grep -q '^CONFIG_MUIC_S2MU106=y' out/.config; then
+            echo "ERROR: unavailable S2MU106 MUIC child remained enabled"
+            exit 1
+          fi
           # This A41 branch enables RustUH RKP/KDP in defconfig but ships no
           # corresponding implementation objects. Keep UH itself enabled;
           # disable only the orphaned RKP/KDP feature switches for this build.
