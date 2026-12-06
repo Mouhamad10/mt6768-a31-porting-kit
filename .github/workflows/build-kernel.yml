@@ -24,6 +24,10 @@ on:
       apply_kit_patches:
         description: "Apply this repo's patches/ stack (true/false)"
         default: "true"
+      stock_boot_url:
+        description: "Direct URL to the exact SM-A415F stock boot.img (unpacked image, not firmware ZIP)"
+        required: false
+        default: ""
 
 jobs:
   build:
@@ -313,6 +317,52 @@ jobs:
         with:
           name: a31-kernel-flashable-zip
           path: "*.zip"
+
+      - name: Repack A41 boot.img using matching stock ramdisk
+        if: ${{ github.event.inputs.stock_boot_url != '' }}
+        env:
+          STOCK_BOOT_URL: ${{ github.event.inputs.stock_boot_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p boot-repack
+          cd boot-repack
+          curl -fL --retry 3 --retry-all-errors "$STOCK_BOOT_URL" -o stock-boot.img
+          test -s stock-boot.img
+          file stock-boot.img
+          git clone --depth 1 https://github.com/osm0sis/Android-Image-Kitchen.git aik
+          cp stock-boot.img aik/boot.img
+          cd aik
+          chmod +x *.sh
+          ./unpackimg.sh boot.img
+          test -d split_img
+          test -s ramdisk.cpio
+          test -s split_img/boot.img-kernel
+          # Replace only the kernel; preserve the matching A41 ramdisk and boot metadata.
+          cp ../../kernel/out/arch/arm64/boot/Image.gz split_img/boot.img-kernel
+          ./repackimg.sh
+          test -s image-new.img
+          mv image-new.img ../../boot.img
+          cd ../..
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("boot.img")
+          b = p.read_bytes()
+          if not b.startswith(b"ANDROID!"):
+              raise SystemExit("ERROR: repacked image is not an Android boot image")
+          if len(b) > 32 * 1024 * 1024:
+              raise SystemExit(f"ERROR: boot.img exceeds A41 boot partition size: {len(b)} bytes")
+          if b"SEANDROIDENFORCE" not in b[-64:]:
+              raise SystemExit("ERROR: Samsung SEANDROIDENFORCE footer was not preserved")
+          print(f"Validated SM-A415F boot.img: {len(b)} bytes")
+          PY
+
+      - name: Upload A41 boot.img
+        if: ${{ github.event.inputs.stock_boot_url != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: a41-boot-img
+          path: boot.img
+
 
       - name: Upload raw Image.gz
         uses: actions/upload-artifact@v4
