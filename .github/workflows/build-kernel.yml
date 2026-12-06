@@ -335,7 +335,10 @@ jobs:
           chmod +x *.sh
           ./unpackimg.sh boot.img
           test -d split_img
-          test -s ramdisk.cpio
+          if [ ! -d ramdisk ] && [ ! -s ramdisk.cpio ]; then
+            echo "ERROR: stock boot image has no unpacked ramdisk; refusing to synthesize one"
+            exit 1
+          fi
           test -s split_img/boot.img-kernel
           # Replace only the kernel; preserve the matching A41 ramdisk and boot metadata.
           cp ../../kernel/out/arch/arm64/boot/Image.gz split_img/boot.img-kernel
