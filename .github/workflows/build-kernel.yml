@@ -375,6 +375,19 @@ jobs:
               raise SystemExit("ERROR: donor filter.h still requires newer SHA1_BLOCK_SIZE API")
           print("Verified internally consistent A41 donor RNG + BPF headers/init")
           PY
+          # This A41 downstream tree omits the generic ARM bugs stub even though
+          # arch/arm64/include/asm/Kbuild requests the generated asm/bugs.h wrapper.
+          # Restore the canonical Linux v4.14 generic no-op check_bugs() header.
+          mkdir -p include/asm-generic
+          cat > include/asm-generic/bugs.h <<'EOF'
+          /* SPDX-License-Identifier: GPL-2.0 */
+          #ifndef __ASM_GENERIC_BUGS_H
+          #define __ASM_GENERIC_BUGS_H
+          /* Included by init/main.c for architecture-dependent bug checks. */
+          static inline void check_bugs(void) { }
+          #endif /* __ASM_GENERIC_BUGS_H */
+          EOF
+          grep -q 'static inline void check_bugs(void)' include/asm-generic/bugs.h
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
           ls -l out/arch/arm64/boot/Image.gz
 
