@@ -292,6 +292,60 @@ jobs:
           p.write_text(s.replace(old, new, 1))
           print("Adapted ALSA vmalloc call to this kernel's two-argument API")
           PY
+          # A41 compatibility replacements for two non-core Samsung/backport build breaks.
+          python3 - <<'PY'
+          from pathlib import Path
+
+          # Keep the A41 kernel's existing SipHash PRNG, but make its actual
+          # dependencies explicit for this mixed 4.14/vendor header set.
+          p = Path("lib/random32.c")
+          s = p.read_text()
+          anchor = "#include <linux/random.h>"
+          if s.count(anchor) != 1:
+              raise SystemExit("ERROR: random32 include anchor is not unique")
+          additions = "#include <linux/prandom.h>\\n#include <linux/siphash.h>"
+          if "#include <linux/prandom.h>" not in s:
+              s = s.replace(anchor, anchor + "\\n" + additions, 1)
+          if "register_random_ready_notifier(struct notifier_block *nb);" not in s:
+              anchor = "#include <linux/notifier.h>"
+              if anchor not in s:
+                  s = s.replace("#include <linux/random.h>", "#include <linux/random.h>\\n" + anchor, 1)
+              s = s.replace(anchor, anchor + "\\nextern int register_random_ready_notifier(struct notifier_block *nb);", 1)
+          p.write_text(s)
+
+          # CONFIG_SEC_INPUT_BOOSTER_MODE is absent on this MTK A41 target.
+          # The vendor SYSFS macro used a runtime if(), which still compiles
+          # references to u_ib_mode when the option is disabled. Replace it
+          # with compile-time-safe accessors; MTK touch booster stays enabled.
+          p = Path("include/linux/input/input_booster.h")
+          s = p.read_text()
+          anchor = "#define USE_HMP_BOOST     (IS_ENABLED(CONFIG_SCHED_WALT))"
+          helpers = """#define USE_HMP_BOOST     (IS_ENABLED(CONFIG_SCHED_WALT))
+          #if IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_MODE)
+          #define INPUT_BOOSTER_MODE_READ() (u_ib_mode)
+          #define INPUT_BOOSTER_MODE_WRITE(v) do { u_ib_mode = (v); } while (0)
+          #else
+          #define INPUT_BOOSTER_MODE_READ() 0U
+          #define INPUT_BOOSTER_MODE_WRITE(v) do { } while (0)
+          #endif"""
+          if s.count(anchor) != 1:
+              raise SystemExit("ERROR: input booster helper insertion point is not unique")
+          if "INPUT_BOOSTER_MODE_READ()" not in s:
+              s = s.replace(anchor, helpers, 1)
+          old_read = """if (IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_MODE)) \\
+				ib_mode_state = u_ib_mode;"""
+          new_read = "ib_mode_state = INPUT_BOOSTER_MODE_READ();"
+          if s.count(old_read) != 2:
+              raise SystemExit(f"ERROR: expected two unsafe mode reads, found {s.count(old_read)}")
+          s = s.replace(old_read, new_read)
+          old_write = """if (IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_MODE)) \\
+				u_ib_mode = ib_mode_state[0];"""
+          if s.count(old_write) != 1:
+              raise SystemExit(f"ERROR: expected one unsafe mode write, found {s.count(old_write)}")
+          s = s.replace(old_write, "INPUT_BOOSTER_MODE_WRITE(ib_mode_state[0]);")
+          p.write_text(s)
+          print("Applied A41 PRNG include/API compatibility and compile-time-safe MTK booster mode fallback")
+          PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
           # The A41 tree may already contain one canonical LSI enum. Remove a
           # duplicate only if the source actually contains two declarations.
