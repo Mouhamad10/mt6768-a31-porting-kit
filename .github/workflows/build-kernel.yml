@@ -450,6 +450,47 @@ jobs:
           p.write_text(s)
           print("Removed only two unsupported newer RNG CPU-hotplug hooks; retained legacy RNG initialization")
           PY
+          # Reconcile two remaining consumers of the 4.14.186 RNG API with the
+          # 4.14.357 A41 call sites. Preserve IRQ entropy flags and expose the
+          # donor RNG's actual CRNG-ready state (not a fabricated always-ready stub).
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("kernel/irq/handle.c")
+          s = p.read_text()
+          old = "add_interrupt_randomness(desc->irq_data.irq);"
+          new = "add_interrupt_randomness(desc->irq_data.irq, flags);"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: expected one A41 IRQ entropy call site")
+          p.write_text(s.replace(old, new, 1))
+
+          p = Path("include/linux/random.h")
+          s = p.read_text()
+          if "bool rng_is_initialized(void);" not in s:
+              marker = "void add_interrupt_randomness(int irq, int irq_flags);"
+              if s.count(marker) != 1:
+                  raise SystemExit("ERROR: donor random.h IRQ API marker not unique")
+              s = s.replace(marker, marker + "\\nbool rng_is_initialized(void);", 1)
+              p.write_text(s)
+
+          p = Path("drivers/char/random.c")
+          s = p.read_text()
+          marker = "#define crng_ready() (likely(crng_init > 1))"
+          implementation = """#define crng_ready() (likely(crng_init > 1))
+
+          bool rng_is_initialized(void)
+          {
+          \treturn crng_ready();
+          }
+          EXPORT_SYMBOL_GPL(rng_is_initialized);"""
+          if "bool rng_is_initialized(void)" not in s:
+              if s.count(marker) != 1:
+                  raise SystemExit("ERROR: CRNG readiness marker not unique")
+              s = s.replace(marker, implementation, 1)
+              p.write_text(s)
+          if "return crng_ready();" not in p.read_text():
+              raise SystemExit("ERROR: RNG readiness implementation validation failed")
+          print("Aligned IRQ entropy flags and exported the real CRNG readiness state")
+          PY
           # This A41 downstream tree omits the generic ARM bugs stub even though
           # arch/arm64/include/asm/Kbuild requests the generated asm/bugs.h wrapper.
           # Restore the canonical Linux v4.14 generic no-op check_bugs() header.
