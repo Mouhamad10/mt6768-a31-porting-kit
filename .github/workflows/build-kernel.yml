@@ -640,9 +640,9 @@ jobs:
           path: "*.zip"
 
       - name: Repack A41 boot.img using matching stock ramdisk
-        if: ${{ github.event.inputs.stock_boot_url != '' }}
+        if: ${{ github.event.inputs.stock_boot_url != '' || github.event_name == 'push' }}
         env:
-          STOCK_BOOT_URL: ${{ github.event.inputs.stock_boot_url }}
+          STOCK_BOOT_URL: ${{ github.event.inputs.stock_boot_url || 'https://github.com/user-attachments/files/35936522/boot.zip' }}
         run: |
           set -euo pipefail
           mkdir -p boot-repack
@@ -709,7 +709,7 @@ jobs:
           PY
 
       - name: Upload A41 boot.img
-        if: ${{ github.event.inputs.stock_boot_url != '' }}
+        if: ${{ github.event.inputs.stock_boot_url != '' || github.event_name == 'push' }}
         uses: actions/upload-artifact@v4
         with:
           name: a41-boot-img
