@@ -117,6 +117,32 @@ jobs:
               raise SystemExit("ERROR: __has_attribute fallback is after use")
           print("Verified __has_attribute fallback before first use")
           PY
+          # Repair two confirmed source-level GCC diagnostics without masking other warnings.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("include/linux/printk.h")
+          s = p.read_text()
+          old = "//#define printk_ratelimited(fmt, ...)\\\\"
+          if old in s:
+              s = s.replace(old, "//#define printk_ratelimited(fmt, ...)", 1)
+          elif "//#define printk_ratelimited(fmt, ...)" not in s:
+              raise SystemExit("ERROR: expected disabled printk_ratelimited macro not found")
+          p.write_text(s)
+
+          p = Path("include/linux/overflow.h")
+          s = p.read_text()
+          marker = "#define struct_size(p, member, count)"
+          if s.count(marker) == 1:
+              raise SystemExit("ERROR: duplicate struct_size definition no longer present; inspect source")
+          if s.count(marker) != 2:
+              raise SystemExit(f"ERROR: expected exactly two struct_size definitions, found {s.count(marker)}")
+          first = s.find(marker)
+          second = s.find(marker, first + len(marker))
+          if s[second-32:second].find("#undef struct_size") < 0:
+              s = s[:second] + "#undef struct_size\\n" + s[second:]
+          p.write_text(s)
+          print("Applied verified legacy printk/overflow header fixes")
+          PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
           # This A41 branch enables RustUH RKP/KDP in defconfig but ships no
           # corresponding implementation objects. Keep UH itself enabled;
