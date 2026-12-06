@@ -326,24 +326,23 @@ jobs:
           i = 0
           while i < len(lines):
               line = lines[i]
-              if ("if (IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_MODE))" in line
-                      and line.rstrip().endswith(chr(92)) and i + 1 < len(lines)):
+              if "if (IS_ENABLED(CONFIG_SEC_INPUT_BOOSTER_MODE))" in line and i + 1 < len(lines):
                   indent = line[:len(line) - len(line.lstrip())]
                   following = lines[i + 1].strip()
-                  if following == "ib_mode_state = u_ib_mode;":
-                      out.append(indent + "ib_mode_state = 0;")
+                  if following in ("ib_mode_state = u_ib_mode; \\", "ib_mode_state[0] = u_ib_mode; \\"):
+                      out.append(indent + ("ib_mode_state = 0; \\" if following.startswith("ib_mode_state =") else "ib_mode_state[0] = 0; \\"))
                       reads += 1
                       i += 2
                       continue
-                  if following == "u_ib_mode = ib_mode_state[0];":
-                      out.append(indent + "/* Optional Samsung booster mode is disabled on MTK A41. */")
+                  if following == "u_ib_mode = ib_mode_state[0]; \\":
+                      out.append(indent + "/* Optional Samsung booster mode is disabled on MTK A41. */ \\")
                       writes += 1
                       i += 2
                       continue
               out.append(line)
               i += 1
           if reads != 2 or writes != 1:
-              raise SystemExit(f"ERROR: expected 2 booster reads and 1 write; found {reads} reads, {writes} writes")
+              raise SystemExit(f"ERROR: expected 2 booster-mode reads and 1 write; found {reads} reads, {writes} writes")
           s = chr(10).join(out) + chr(10)
           p.write_text(s)
           print(f"Applied direct PRNG dependencies; neutralized {reads} reads and {writes} write for optional Samsung booster mode")
