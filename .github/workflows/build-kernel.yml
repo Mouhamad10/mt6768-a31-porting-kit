@@ -10,13 +10,13 @@ on:
     inputs:
       kernel_repo:
         description: "Kernel git URL"
-        default: "https://github.com/mt6768-dev/android_kernel_xiaomi_fire"
+        default: "https://github.com/Mouhamad10/SM-A415F.git"
       kernel_ref:
         description: "Branch, tag or commit"
-        default: "9937de9f6e23641ffaae60b57fcaf7f5b610b202"
+        default: "ebpf-357-port"
       defconfig:
         description: "defconfig name (must exist in arch/arm64/configs after patches)"
-        default: "a31_defconfig"
+        default: "a41_defconfig"
       apply_kit_patches:
         description: "Apply this repo's patches/ stack (true/false)"
         default: "true"
@@ -44,13 +44,38 @@ jobs:
           df -h /
 
       - name: Fetch kernel source
+        env:
+          KERNEL_REPO_INPUT: ${{ github.event.inputs.kernel_repo }}
+          KERNEL_REF_INPUT: ${{ github.event.inputs.kernel_ref }}
         run: |
-          git clone --depth 1 "${{ github.event.inputs.kernel_repo }}" kernel || {
-            git clone "${{ github.event.inputs.kernel_repo }}" kernel
-          }
-          cd kernel
-          git fetch --depth 1 origin "${{ github.event.inputs.kernel_ref }}" || true
-          git checkout -f "${{ github.event.inputs.kernel_ref }}" || git checkout -f FETCH_HEAD
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, subprocess
+          from urllib.parse import urlparse, unquote
+          raw = os.environ["KERNEL_REPO_INPUT"].strip()
+          ref = os.environ["KERNEL_REF_INPUT"].strip()
+          u = urlparse(raw)
+          if u.hostname not in ("github.com", "www.github.com"):
+              raise SystemExit(f"Unsupported kernel repository host: {u.hostname}")
+          parts = [unquote(x) for x in u.path.strip("/").split("/") if x]
+          if len(parts) >= 4 and parts[2] in ("tree", "pull", "pulls", "commit", "releases"):
+              if parts[2] == "tree" and not ref:
+                  ref = parts[3]
+              elif parts[2] == "pull" and len(parts) >= 5 and parts[3] == "new" and not ref:
+                  ref = parts[4]
+              parts = parts[:2]
+          if len(parts) != 2:
+              raise SystemExit("kernel_repo must identify exactly OWNER/REPO")
+          if not ref:
+              raise SystemExit("kernel_ref is required")
+          clone_url = f"https://github.com/{parts[0]}/{parts[1]}.git"
+          print(f"Fetching {clone_url} @ {ref}")
+          subprocess.run(["git", "init", "kernel"], check=True)
+          subprocess.run(["git", "-C", "kernel", "remote", "add", "origin", clone_url], check=True)
+          subprocess.run(["git", "-C", "kernel", "fetch", "--depth", "1", "origin", ref], check=True)
+          subprocess.run(["git", "-C", "kernel", "checkout", "--detach", "FETCH_HEAD"], check=True)
+          subprocess.run(["git", "-C", "kernel", "log", "-1", "--oneline", "--decorate"], check=True)
+          PY
 
       - name: Apply A31 patch stack
         if: ${{ github.event.inputs.apply_kit_patches == 'true' }}
