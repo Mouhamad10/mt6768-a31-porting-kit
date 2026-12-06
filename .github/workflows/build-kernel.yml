@@ -657,6 +657,32 @@ jobs:
           grep -q 'TRACE_EVENT(add_device_randomness' include/trace/events/random.h
           grep -q 'TRACE_EVENT(urandom_read' include/trace/events/random.h
           echo "Restored upstream Linux v4.14 random tracepoint definitions"
+          # random.c in this A41 4.14.357 branch still uses the original 4.14 RNG ABI.
+          # Its random.h and cryptohash.h had been replaced by newer incompatible APIs.
+          # Restore both matching v4.14 public headers; do not modify random.c or stub APIs.
+          python3 - <<'PY'
+          from pathlib import Path
+          from urllib.request import urlopen
+          files = {
+              "include/linux/random.h": "https://raw.githubusercontent.com/torvalds/linux/v4.14/include/linux/random.h",
+              "include/linux/cryptohash.h": "https://raw.githubusercontent.com/torvalds/linux/v4.14/include/linux/cryptohash.h",
+          }
+          for name, url in files.items():
+              data = urlopen(url, timeout=30).read()
+              if not data.startswith(b"/* SPDX-License-Identifier: GPL-2.0 */"):
+                  raise SystemExit(f"ERROR: unexpected upstream header content: {name}")
+              Path(name).write_bytes(data)
+              print(f"Restored matching Linux v4.14 API header: {name} ({len(data)} bytes)")
+          random_h = Path("include/linux/random.h").read_text()
+          crypto_h = Path("include/linux/cryptohash.h").read_text()
+          for symbol in ("struct random_ready_callback", "add_random_ready_callback", "add_interrupt_randomness(int irq, int irq_flags)", "get_random_bytes(void *buf, int nbytes)"):
+              if symbol not in random_h:
+                  raise SystemExit(f"ERROR: missing legacy RNG API: {symbol}")
+          for symbol in ("SHA_WORKSPACE_WORDS", "sha_init", "sha_transform"):
+              if symbol not in crypto_h:
+                  raise SystemExit(f"ERROR: missing legacy SHA API: {symbol}")
+          print("Verified random.c API compatibility against Linux v4.14 headers")
+          PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
           ls -l out/arch/arm64/boot/Image.gz
 
