@@ -655,8 +655,8 @@ jobs:
           for p in (mfd, muic):
               if "A41_POWER_SUPPLY_LSI_PROPERTY_DEFINED" not in p.read_text():
                   raise SystemExit(f"ERROR: LSI enum guard missing from {p}")
-          if "enum muic_op_mode" in interface.read_text():
-              raise SystemExit("ERROR: duplicate muic_op_mode remains in interface header")
+          if re.search(r"\benum\s+muic_op_mode\s*\{", interface.read_text()):
+              raise SystemExit("ERROR: duplicate muic_op_mode declaration remains in interface header")
           print("Guarded duplicate LSI enum and removed redundant MUIC op-mode declaration")
           PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
