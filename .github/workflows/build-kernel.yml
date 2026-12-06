@@ -170,21 +170,20 @@ jobs:
           p.write_text(chr(10).join(fixed) + chr(10))
           print(f"Removed {count} disabled freezer comment continuations")
           PY
-          # The A41 tree's OOM diagnostic references compressed-swap accounting helpers
-          # that are absent from this branch. Use the kernel's standard MM_SWAPENTS count
-          # directly (ratio 1:1); this changes diagnostic formatting only, not swap logic.
+          # The swap accounting implementations exist in mm/swapfile.c;
+          # expose their missing declarations to mm/oom_kill.c rather than changing semantics.
           python3 - <<'PY'
           from pathlib import Path
-          p = Path("mm/oom_kill.c")
+          p = Path("include/linux/swap.h")
           s = p.read_text()
-          old1 = "swap_orig_nrpages = get_swap_orig_data_nrpages();"
-          old2 = "swap_comp_nrpages = get_swap_comp_pool_nrpages();"
-          if s.count(old1) != 1 or s.count(old2) != 1:
-              raise SystemExit("ERROR: expected OOM compressed-swap helper calls not found exactly once")
-          s = s.replace(old1, "swap_orig_nrpages = 1;", 1)
-          s = s.replace(old2, "swap_comp_nrpages = 1;", 1)
+          declarations = "extern unsigned long get_swap_orig_data_nrpages(void);\\nextern unsigned long get_swap_comp_pool_nrpages(void);\\n"
+          if "get_swap_orig_data_nrpages" not in s:
+              marker = "extern unsigned long total_swapcache_pages(void);"
+              if s.count(marker) != 1:
+                  raise SystemExit("ERROR: swap.h declaration insertion point not unique")
+              s = s.replace(marker, marker + "\\n" + declarations.rstrip(), 1)
           p.write_text(s)
-          print("Replaced unavailable OOM-only compressed-swap counters with 1:1 MM_SWAPENTS reporting")
+          print("Added prototypes for existing swap accounting functions")
           PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
           # This A41 branch enables RustUH RKP/KDP in defconfig but ships no
