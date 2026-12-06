@@ -97,8 +97,16 @@ jobs:
           cd kernel
           export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
           export KCFLAGS="-Werror=implicit-function-declaration -Werror=int-conversion -Werror=incompatible-pointer-types -Werror=return-type -Wno-unused-variable -Wno-unused-function -Wno-format"
-          # This 4.14 tree's compiler gate rejects the hosted Clang stack-protector probe.
-          # Use the installed AArch64 GCC toolchain, which supports -fstack-protector-strong.
+          # Build this legacy 4.14 tree with the installed AArch64 GCC toolchain.
+          # Its compiler_types.h assumes __has_attribute exists; GCC does not define it
+          # on this runner, so provide the standard false fallback before preprocessing.
+          if ! grep -q '^#ifndef __has_attribute' include/linux/compiler_types.h; then
+            sed -i '/^#if __has_attribute(__fallthrough__)/i\\
+          #ifndef __has_attribute\\
+          #define __has_attribute(x) 0\\
+          #endif\\
+          ' include/linux/compiler_types.h
+          fi
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
           ls -l out/arch/arm64/boot/Image.gz
