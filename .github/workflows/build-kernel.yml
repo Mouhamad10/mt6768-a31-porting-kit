@@ -575,6 +575,39 @@ jobs:
           p.write_text(s)
           print("Applied validated clkdbg API fixes and neutralized the invalid unused IPv6 helper")
           PY
+          # Final MUIC normalization must run AFTER all donor-header overlays.
+          # The earlier one-pass check ran before the donor overlay added the
+          # second enum; remove only the later complete enum block now.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("include/linux/muic/common/muic.h")
+          s = p.read_text()
+          pattern = re.compile(r"(?ms)^enum power_supply_lsi_property\\s*\\{.*?^\\};[ \\t]*\\n?")
+          matches = list(pattern.finditer(s))
+          if len(matches) != 2:
+              raise SystemExit(f"ERROR: expected exactly 2 LSI enum blocks after donor overlays; found {len(matches)}")
+          s = s[:matches[1].start()] + s[matches[1].end():]
+          if len(list(pattern.finditer(s))) != 1:
+              raise SystemExit("ERROR: final LSI enum normalization failed")
+          p.write_text(s)
+          print("Final MUIC normalization: exactly one LSI enum remains")
+          PY
+          # Restore the complete A41 common MUIC interface dependency.
+          python3 - <<'PY'
+          from pathlib import Path
+          from urllib.request import urlopen
+          url = "https://raw.githubusercontent.com/akhil1999/android_kernel_samsung_a41xx/main/include/linux/muic/common/muic_interface.h"
+          data = urlopen(url, timeout=45).read()
+          if len(data) < 1000 or b"404: Not Found" in data[:100]:
+              raise SystemExit("ERROR: invalid A41 muic_interface.h donor")
+          p = Path("include/linux/muic/common/muic_interface.h")
+          p.parent.mkdir(parents=True, exist_ok=True)
+          p.write_bytes(data)
+          if not p.exists() or p.stat().st_size < 1000:
+              raise SystemExit("ERROR: muic_interface.h restoration failed")
+          print(f"Restored A41 muic_interface.h ({len(data)} bytes)")
+          PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
           ls -l out/arch/arm64/boot/Image.gz
 
