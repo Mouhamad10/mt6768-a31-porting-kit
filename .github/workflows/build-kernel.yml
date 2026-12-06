@@ -293,30 +293,54 @@ jobs:
           print("Adapted ALSA vmalloc call to this kernel's two-argument API")
           PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
-          # This source tree defines the S2MU106 LSI property enum in the MFD
-          # public header. The common MUIC header redundantly defines it again.
-          # Keep the MFD definition authoritative when that chip is enabled.
+          # The A41 branch's common MUIC header contains the same LSI enum twice.
+          # Keep the first declaration and remove only the later duplicate.
           python3 - <<'PY'
           from pathlib import Path
           p = Path("include/linux/muic/common/muic.h")
           s = p.read_text()
-          start = s.index("enum power_supply_lsi_property {")
-          end = s.index("\n};", start) + 3
-          block = s[start:end]
-          guard = "#if !IS_ENABLED(CONFIG_MFD_S2MU106) && !IS_ENABLED(CONFIG_MFD_S2MF301) && !defined(CONFIG_BATTERY_GKI)\n"
-          if not s[max(0, start-200):start].endswith(guard):
-              s = s[:start] + guard + block + "\n#endif /* no MFD-owned LSI property enum */" + s[end:]
+          token = "enum power_supply_lsi_property {"
+          positions = []
+          off = 0
+          while True:
+              i = s.find(token, off)
+              if i < 0:
+                  break
+              positions.append(i)
+              off = i + len(token)
+          if len(positions) != 2:
+              raise SystemExit(f"ERROR: expected exactly two LSI enum declarations, found {len(positions)}")
+          start = positions[1]
+          end = s.find("\\n};", start)
+          if end < 0:
+              raise SystemExit("ERROR: second LSI enum terminator not found")
+          s = s[:start] + s[end + 3:]
+          if s.count(token) != 1:
+              raise SystemExit("ERROR: duplicate LSI enum removal verification failed")
           p.write_text(s)
-          print("Guarded duplicate MUIC LSI enum; MFD header remains canonical")
+          print("Removed the second duplicate LSI enum; retained the original A41 definition")
           PY
-          # The A41 branch lacks the S2MU106 MUIC companion header. Disable
-          # only that optional MUIC child; retain the charger and MFD drivers.
-          scripts/config --file out/.config --disable MUIC_S2MU106
-          make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc olddefconfig
-          if grep -q '^CONFIG_MUIC_S2MU106=y' out/.config; then
-            echo "ERROR: unavailable S2MU106 MUIC child remained enabled"
-            exit 1
-          fi
+          # Restore the two omitted S2MU106 MUIC public headers from the matching
+          # A41 donor tree. The charger remains enabled; do not disable its MUIC path.
+          python3 - <<'PY'
+          from pathlib import Path
+          from urllib.request import urlopen
+          base = "https://raw.githubusercontent.com/akhil1999/android_kernel_samsung_a41xx/main/include/linux/muic/slsi/s2mu106/"
+          names = ("s2mu106-muic.h", "s2mu106-muic-hv.h")
+          out = Path("include/linux/muic/slsi/s2mu106")
+          out.mkdir(parents=True, exist_ok=True)
+          for name in names:
+              data = urlopen(base + name, timeout=45).read()
+              if len(data) < 1000 or b"404: Not Found" in data[:100]:
+                  raise SystemExit(f"ERROR: invalid A41 donor header: {name}")
+              (out / name).write_bytes(data)
+              print(f"Restored A41 MUIC header: {name} ({len(data)} bytes)")
+          required = ("#ifndef __S2MU106_MUIC_H__", "s2mu106-muic-hv.h")
+          text = (out / "s2mu106-muic.h").read_text()
+          for item in required:
+              if item not in text:
+                  raise SystemExit(f"ERROR: donor MUIC header missing marker: {item}")
+          PY
           # This A41 branch enables RustUH RKP/KDP in defconfig but ships no
           # corresponding implementation objects. Keep UH itself enabled;
           # disable only the orphaned RKP/KDP feature switches for this build.
