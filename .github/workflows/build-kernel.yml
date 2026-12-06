@@ -403,6 +403,37 @@ jobs:
               raise SystemExit("ERROR: SHA1_BLOCK_SIZE compatibility define missing")
           print("Aligned init with donor RNG early_initcall and restored SHA1 block-size constant")
           PY
+          # The 4.14.357 cpu-hotplug tables reference RNG callbacks introduced
+          # with a later random.c implementation. The matched A41 4.14.186 RNG
+          # has no per-CPU CRNG/batched-entropy reset API; do not leave dangling
+          # callback pointers or fabricate no-op implementations.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("kernel/cpu.c")
+          s = p.read_text()
+          entries = [
+              """\t[CPUHP_RANDOM_PREPARE] = {
+          \t\t.name\t\t\t= "random:prepare",
+          \t\t.startup.single\t\t= random_prepare_cpu,
+          \t\t.teardown.single\t= NULL,
+          \t},
+          """,
+              """\t[CPUHP_AP_RANDOM_ONLINE] = {
+          \t\t.name\t\t\t= "random:online",
+          \t\t.startup.single\t\t= random_online_cpu,
+          \t\t.teardown.single\t= NULL,
+          \t},
+          """
+          ]
+          for entry in entries:
+              if s.count(entry) != 1:
+                  raise SystemExit("ERROR: expected exactly one unmatched RNG CPU-hotplug entry")
+              s = s.replace(entry, "", 1)
+          if "random_prepare_cpu" in s or "random_online_cpu" in s:
+              raise SystemExit("ERROR: unmatched RNG CPU-hotplug callback reference remains")
+          p.write_text(s)
+          print("Removed only two unsupported newer RNG CPU-hotplug hooks; retained legacy RNG initialization")
+          PY
           # This A41 downstream tree omits the generic ARM bugs stub even though
           # arch/arm64/include/asm/Kbuild requests the generated asm/bugs.h wrapper.
           # Restore the canonical Linux v4.14 generic no-op check_bugs() header.
