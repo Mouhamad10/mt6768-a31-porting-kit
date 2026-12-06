@@ -65,7 +65,7 @@ jobs:
       - name: Build Image.gz
         run: |
           cd kernel
-          export ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu-
+          export ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CC=clang CLANG_TRIPLE=aarch64-linux-gnu-
           export KCFLAGS="-Werror=implicit-function-declaration -Werror=int-conversion -Werror=incompatible-pointer-types -Werror=return-type -Wno-unused-variable -Wno-unused-function -Wno-format"
           make O=out "${{ github.event.inputs.defconfig }}"
           make O=out -j"$(nproc)" Image.gz
