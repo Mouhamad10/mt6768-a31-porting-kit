@@ -127,6 +127,11 @@ jobs:
             --disable RUSTUH_KDP_CRED \
             --disable RUSTUH_KDP_NS
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc olddefconfig
+          # This downstream 4.14 tree has legacy comments/macros that GCC 13 diagnoses as errors under CONFIG_WERROR.
+          # Keep the explicit type/API KCFLAGS above, but do not promote unrelated legacy warnings to fatal errors.
+          scripts/config --file out/.config --disable WERROR
+          make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc olddefconfig
+          grep -E "^CONFIG_WERROR=" out/.config || true
           grep -E '^(CONFIG_UH=|CONFIG_RUSTUH_RKP=|CONFIG_RUSTUH_KDP=)' out/.config || true
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
           ls -l out/arch/arm64/boot/Image.gz
