@@ -118,6 +118,16 @@ jobs:
           print("Verified __has_attribute fallback before first use")
           PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
+          # This A41 branch enables RustUH RKP/KDP in defconfig but ships no
+          # corresponding implementation objects. Keep UH itself enabled;
+          # disable only the orphaned RKP/KDP feature switches for this build.
+          scripts/config --file out/.config \
+            --disable RUSTUH_RKP \
+            --disable RUSTUH_KDP \
+            --disable RUSTUH_KDP_CRED \
+            --disable RUSTUH_KDP_NS
+          make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc olddefconfig
+          grep -E '^(CONFIG_UH=|CONFIG_RUSTUH_RKP=|CONFIG_RUSTUH_KDP=)' out/.config || true
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
           ls -l out/arch/arm64/boot/Image.gz
 
