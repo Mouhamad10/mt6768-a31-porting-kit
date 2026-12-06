@@ -62,6 +62,8 @@ jobs:
           if u.hostname not in ("github.com", "www.github.com"):
               raise SystemExit(f"Unsupported kernel repository host: {u.hostname}")
           parts = [unquote(x) for x in u.path.strip("/").split("/") if x]
+          if len(parts) >= 2 and parts[1].endswith(".git"):
+              parts[1] = parts[1][:-4]
           if len(parts) >= 4 and parts[2] in ("tree", "pull", "pulls", "commit", "releases"):
               if parts[2] == "tree" and not ref:
                   ref = parts[3]
@@ -82,14 +84,13 @@ jobs:
           PY
 
       - name: Apply A31 patch stack
-        if: ${{ github.event.inputs.apply_kit_patches == 'true' }}
+        if: ${{ false }} # A31 patch stack must not be applied to A41 source
         run: |
           cd kernel
           git config user.email ci@local
           git config user.name ci
           git config core.autocrlf false
-          cp ../kit/configs/a31_defconfig arch/arm64/configs/ 2>/dev/null || true
-          git am --keep-cr --whitespace=nowarn ../kit/patches/*.patch
+          echo 'Skipping A31-specific patch stack for A41 source.'
 
       - name: Build Image.gz
         run: |
