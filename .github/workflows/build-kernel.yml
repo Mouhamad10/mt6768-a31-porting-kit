@@ -380,27 +380,26 @@ jobs:
           # initialization path; remove only the unmatched newer call.
           python3 - <<'PY'
           from pathlib import Path
-          p = Path("init/main.c")
-          s = p.read_text()
+          init = Path("init/main.c")
+          main = init.read_text()
           old = "\trandom_init(command_line);"
-          if s.count(old) != 1:
-              raise SystemExit(f"ERROR: expected one unmatched random_init call, found {s.count(old)}")
-          s = s.replace(old, "\t/* RNG is initialized by rand_initialize() early_initcall. */", 1)
-          p.write_text(s)
-          p = Path("include/linux/cryptohash.h")
-          s = p.read_text()
-          if "SHA1_BLOCK_SIZE" not in s:
+          if main.count(old) != 1:
+              raise SystemExit(f"ERROR: expected one unmatched random_init call, found {main.count(old)}")
+          init.write_text(main.replace(old, "\t/* RNG is initialized by rand_initialize() early_initcall. */", 1))
+          header = Path("include/linux/cryptohash.h")
+          crypto = header.read_text()
+          if "SHA1_BLOCK_SIZE" not in crypto:
               marker = "#define SHA_WORKSPACE_WORDS 16"
-              if s.count(marker) != 1:
+              if crypto.count(marker) != 1:
                   raise SystemExit("ERROR: cryptohash SHA workspace marker not unique")
-              s = s.replace(marker, marker + "\\n#define SHA1_BLOCK_SIZE 64", 1)
-          p.write_text(s)
+              crypto = crypto.replace(marker, marker + "\n#define SHA1_BLOCK_SIZE 64", 1)
+          header.write_text(crypto)
           random_c = Path("drivers/char/random.c").read_text()
           if "early_initcall(rand_initialize);" not in random_c:
               raise SystemExit("ERROR: donor RNG early initializer missing")
-          if "random_init(command_line)" in p.read_text():
+          if "random_init(command_line)" in init.read_text():
               raise SystemExit("ERROR: unmatched random_init call remains")
-          if "#define SHA1_BLOCK_SIZE 64" not in p.read_text() and "#define SHA1_BLOCK_SIZE 64" not in Path("include/linux/cryptohash.h").read_text():
+          if "#define SHA1_BLOCK_SIZE 64" not in header.read_text():
               raise SystemExit("ERROR: SHA1_BLOCK_SIZE compatibility define missing")
           print("Aligned init with donor RNG early_initcall and restored SHA1 block-size constant")
           PY
