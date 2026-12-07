@@ -1372,16 +1372,21 @@ jobs:
           p = Path("drivers/samsung/debug/sec_debug_softdog.c")
           s = p.read_text()
           old = "secdbg_softdog_find_key_suspect()"
-          if s.count(old) != 1:
-              raise SystemExit("ERROR: softdog helper signature is not unique")
-          p.write_text(s.replace(old, "secdbg_softdog_find_key_suspect(void)", 1))
+          new = "secdbg_softdog_find_key_suspect(void)"
+          if s.count(old) == 1:
+              s = s.replace(old, new, 1)
+          elif s.count(new) != 1:
+              raise SystemExit("ERROR: softdog helper signature is neither old nor corrected")
+          p.write_text(s)
 
           p = Path("drivers/misc/mediatek/flashlight/flashlights-s2mu106.c")
           s = p.read_text()
           old = "static void s2mu106_adjust_voltage()"
-          if s.count(old) != 1:
-              raise SystemExit("ERROR: S2MU106 voltage helper signature is not unique")
-          s = s.replace(old, "static void s2mu106_adjust_voltage(void)", 1)
+          new = "static void s2mu106_adjust_voltage(void)"
+          if s.count(old) == 1:
+              s = s.replace(old, new, 1)
+          elif s.count(new) != 1:
+              raise SystemExit("ERROR: S2MU106 voltage helper signature is neither old nor corrected")
           # The old SLSI PDIC manager is absent from this MT6768 source tree.
           # Keep the optional flash-time PDO hook as a safe no-op while retaining
           # the real MUIC AFC voltage transitions below.
