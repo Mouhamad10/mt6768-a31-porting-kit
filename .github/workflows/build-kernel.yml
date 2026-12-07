@@ -1,6 +1,6 @@
 name: Build MT6768 kernel -> flashable ZIP
 
-# Build trigger: A41 4.14.357; battery_wakeup_source_init is now an out-of-line external function (header + sec_battery.c).
+# Build trigger: A41 4.14.357; PPM CPI perf_event_read_local API compatibility fix applied on kernel branch; battery_wakeup_source_init is now an out-of-line external function (header + sec_battery.c).
 # Builds Image.gz from any MT6768 kernel source and packages it with AnyKernel3 into a
 # TWRP-flashable ZIP (uploaded as an artifact). AnyKernel3 swaps only the kernel into the
 # existing boot image on-device, so no stock boot.img is needed.
@@ -114,6 +114,7 @@ jobs:
           key: a41-out-${{ steps.kernel-source.outputs.kernel_sha }}-${{ runner.os }}-gcc13-v2
           restore-keys: |
             a41-out-${{ steps.kernel-source.outputs.kernel_sha }}-${{ runner.os }}-gcc13-
+            a41-out-${{ runner.os }}-gcc13-
 
       - name: Build Image.gz
         run: |
