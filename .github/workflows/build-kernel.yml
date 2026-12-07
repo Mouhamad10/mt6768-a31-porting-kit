@@ -1052,8 +1052,8 @@ jobs:
           if s.count(old) != 1:
               raise SystemExit("ERROR: WLAN NVRAM method branch is not unique")
           s = s.replace(old, new, 1)
-          old = "\t\t\t\twlanLoadManufactureData(prAdapter,\n\t\t\t\tkalGetConfiguration(prAdapter->prGlueInfo));\n\telse\n"
-          new = "\t\t\t\twlanLoadManufactureData(prAdapter,\n\t\t\t\tkalGetConfiguration(prAdapter->prGlueInfo));\n\t} else {\n"
+          old = "\t\t\twlanLoadManufactureData(prAdapter,\n\t\t\t\tkalGetConfiguration(prAdapter->prGlueInfo));\n\telse\n"
+          new = "\t\t\twlanLoadManufactureData(prAdapter,\n\t\t\t\tkalGetConfiguration(prAdapter->prGlueInfo));\n\t} else {\n"
           if s.count(old) != 1:
               raise SystemExit("ERROR: WLAN NVRAM/EEPROM else binding is not unique")
           s = s.replace(old, new, 1)
