@@ -58,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import os, subprocess
+          import os, re, subprocess
           from urllib.parse import urlparse, unquote
           raw = os.environ["KERNEL_REPO_INPUT"].strip()
           ref = os.environ["KERNEL_REF_INPUT"].strip()
