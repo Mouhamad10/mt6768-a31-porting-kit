@@ -1267,16 +1267,46 @@ jobs:
                   p.write_text(chr(10).join(lines) + chr(10))
                   print("Fixed void atomic_set return in " + str(p) + " (" + str(count) + ")")
 
-          # DPMAIF has the same invalid atomic_set() return pattern as CCIF.
+          # DPMAIF's inline helper must use braces because atomic_set() is void.
           p = Path("drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.h")
           s = p.read_text()
-          old = chr(9) + chr(9) + "return atomic_set(&hif_ctrl->wakeup_src, value);"
+          old = (
+              chr(9) + "if (hif_ctrl)" + chr(10) +
+              chr(9) + chr(9) + "return atomic_set(&hif_ctrl->wakeup_src, value);" + chr(10) +
+              chr(9) + "else" + chr(10) +
+              chr(9) + chr(9) + "return -1;"
+          )
+          new = (
+              chr(9) + "if (hif_ctrl) {" + chr(10) +
+              chr(9) + chr(9) + "atomic_set(&hif_ctrl->wakeup_src, value);" + chr(10) +
+              chr(9) + chr(9) + "return 0;" + chr(10) +
+              chr(9) + "}" + chr(10) +
+              chr(9) + "return -1;"
+          )
           if old in s:
-              new = chr(9) + chr(9) + "atomic_set(&hif_ctrl->wakeup_src, value);" + ";" + chr(10) + chr(9) + chr(9) + "return 0;"
               s = s.replace(old, new, 1)
               p.write_text(s)
           elif "return atomic_set(&hif_ctrl->wakeup_src, value);" in s:
               raise SystemExit("ERROR: DPMAIF atomic_set return expression remains")
+          elif "if (hif_ctrl) {" not in s:
+              raise SystemExit("ERROR: DPMAIF wakeup helper has unexpected structure")
+
+          # Match the implementation to the existing public SCSI API prototype.
+          p = Path("drivers/scsi/hosts.c")
+          s = p.read_text()
+          old_match = "const unsigned short *hostnum = data;"
+          new_match = "const unsigned int *hostnum = data;"
+          old_func = "scsi_host_lookup(unsigned short hostnum)"
+          new_func = "scsi_host_lookup(unsigned int hostnum)"
+          if old_match in s:
+              s = s.replace(old_match, new_match, 1)
+          elif new_match not in s:
+              raise SystemExit("ERROR: SCSI host match parameter type is unexpected")
+          if old_func in s:
+              s = s.replace(old_func, new_func, 1)
+          elif new_func not in s:
+              raise SystemExit("ERROR: SCSI host lookup definition type is unexpected")
+          p.write_text(s)
 
           # Restore the missing public declarations used by this existing PMIC class.
           # The source file is already selected by CONFIG_DRV_SAMSUNG_PMIC.
@@ -1339,16 +1369,6 @@ jobs:
               if "pmic_device_create" not in header or "pmic_device_destroy" not in header:
                   raise SystemExit("ERROR: existing PMIC class header lacks required API declarations")
 
-          # Fix the DPMAIF wakeup helper: atomic_set is void on ARM64.
-          p = Path("drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.h")
-          s = p.read_text()
-          old = chr(9) + "return atomic_set(&hif_ctrl->wakeup_src, value);"
-          if old in s:
-              new = chr(9) + "atomic_set(&hif_ctrl->wakeup_src, value);" + chr(10) + chr(9) + "return 0;"
-              s = s.replace(old, new, 1)
-              p.write_text(s)
-          elif "return atomic_set(&hif_ctrl->wakeup_src, value);" in s:
-              raise SystemExit("ERROR: DPMAIF atomic_set return expression remains")
           print("Restored Samsung PMIC class API header and fixed DPMAIF atomic_set return")
           # Normalize legacy no-argument helper definitions. Match by symbol
           # rather than return type because earlier vendor compatibility edits
