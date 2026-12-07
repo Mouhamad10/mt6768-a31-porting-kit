@@ -1090,10 +1090,9 @@ jobs:
           from pathlib import Path
           import zipfile
           src = Path("stock-download")
-          data = src.read_bytes()
-          if data.startswith(b"ANDROID!"):
-              Path("stock-boot.img").write_bytes(data)
-              print(f"Downloaded raw Android boot image ({len(data)} bytes)")
+          if src.read_bytes().startswith(b"ANDROID!"):
+              Path("stock-boot.img").write_bytes(src.read_bytes())
+              print("Downloaded raw Android boot image")
           elif zipfile.is_zipfile(src):
               with zipfile.ZipFile(src) as z:
                   matches = [n for n in z.namelist()
@@ -1107,40 +1106,116 @@ jobs:
                   if not image.startswith(b"ANDROID!"):
                       raise SystemExit("ERROR: ZIP entry boot.img does not have Android boot magic")
                   Path("stock-boot.img").write_bytes(image)
-                  print(f"Extracted {matches[0]} from ZIP ({len(image)} bytes)")
+                  print(f"Extracted {matches[0]} ({len(image)} bytes)")
           else:
               raise SystemExit("ERROR: downloaded file is neither Android boot.img nor ZIP")
-          image = Path("stock-boot.img").read_bytes()
-          if not image.startswith(b"ANDROID!"):
-              raise SystemExit("ERROR: stock boot image validation failed")
           PY
-          git clone --depth 1 https://github.com/osm0sis/Android-Image-Kitchen.git aik
-          cp stock-boot.img aik/boot.img
-          cd aik
-          chmod +x *.sh
-          ./unpackimg.sh boot.img
-          test -d split_img
-          if [ ! -d ramdisk ] && [ ! -s ramdisk.cpio ]; then
-            echo "ERROR: stock boot image has no unpacked ramdisk; refusing to synthesize one"
-            exit 1
-          fi
-          test -s split_img/boot.img-kernel
-          # Replace only the kernel; preserve the matching A41 ramdisk and boot metadata.
-          cp ../../kernel/out/arch/arm64/boot/Image.gz split_img/boot.img-kernel
-          ./repackimg.sh
-          test -s image-new.img
-          mv image-new.img ../../boot.img
-          cd ../..
+          # Use AOSP/LineageOS Python mkbootimg tools; osm0sis' current repository
+          # contains Windows .bat scripts only, not the Linux .sh entrypoints.
+          git clone --depth 1 --branch lineage-23.0 https://github.com/LineageOS/android_system_tools_mkbootimg.git mkbootimg-tools
+          python3 mkbootimg-tools/unpack_bootimg.py --boot_img stock-boot.img --out stock-unpacked --format=mkbootimg -0 > mkbootimg.args
+          test -s stock-unpacked/kernel
+          test -s stock-unpacked/ramdisk
+          test -s stock-unpacked/dtb
           python3 - <<'PY'
           from pathlib import Path
-          p = Path("boot.img")
-          b = p.read_bytes()
-          if not b.startswith(b"ANDROID!"):
-              raise SystemExit("ERROR: repacked image is not an Android boot image")
-          if len(b) > 32 * 1024 * 1024:
-              raise SystemExit(f"ERROR: boot.img exceeds A41 boot partition size: {len(b)} bytes")
-          # The verified A41 base image has no SEANDROIDENFORCE footer; its presence is optional.
-          print(f"Validated SM-A415F boot.img: {len(b)} bytes")
+          import gzip
+          import hashlib
+          import os
+          import struct
+          import subprocess
+          import sys
+
+          def cpio_file(blob, wanted):
+              off = 0
+              while off + 110 <= len(blob):
+                  hdr = blob[off:off + 110]
+                  if hdr[:6] not in (b"070701", b"070702"):
+                      raise SystemExit(f"ERROR: invalid newc ramdisk archive at offset {off}")
+                  size = int(hdr[54:62], 16)
+                  namesize = int(hdr[94:102], 16)
+                  name_start = off + 110
+                  name = blob[name_start:name_start + namesize - 1].decode("utf-8", "replace")
+                  data_start = (name_start + namesize + 3) & ~3
+                  data_end = data_start + size
+                  payload = blob[data_start:data_end]
+                  off = (data_end + 3) & ~3
+                  if name == wanted:
+                      return payload
+                  if name == "TRAILER!!!":
+                      break
+              raise SystemExit(f"ERROR: required ramdisk file missing: {wanted}")
+
+          stock = Path("stock-boot.img").read_bytes()
+          if not stock.startswith(b"ANDROID!") or len(stock) > 32 * 1024 * 1024:
+              raise SystemExit("ERROR: stock A41 boot image magic/size validation failed")
+          kernel_size, kernel_addr, ramdisk_size, ramdisk_addr, second_size, second_addr, tags_addr, page_size = struct.unpack_from("<8I", stock, 8)
+          header_version = struct.unpack_from("<I", stock, 40)[0]
+          dtb_size = struct.unpack_from("<I", stock, 1648)[0]
+          dtb_addr = struct.unpack_from("<Q", stock, 1652)[0]
+          if (header_version, page_size, kernel_addr, ramdisk_addr, tags_addr) != (2, 2048, 0x40080000, 0x47c80000, 0x4bc80000):
+              raise SystemExit("ERROR: stock image header does not match the SM-A415F A41 boot layout")
+          if dtb_size <= 0 or dtb_addr != 0x4bc80000:
+              raise SystemExit("ERROR: A41 v2 boot image DTB section is missing or has the wrong load address")
+
+          ramdisk_offset = page_size * (1 + (kernel_size + page_size - 1) // page_size)
+          ramdisk_blob = stock[ramdisk_offset:ramdisk_offset + ramdisk_size]
+          props_blob = cpio_file(gzip.decompress(ramdisk_blob), "system/etc/ramdisk/build.prop")
+          props = {}
+          for line in props_blob.decode("utf-8", "replace").splitlines():
+              if "=" in line and not line.lstrip().startswith("#"):
+                  key, value = line.split("=", 1)
+                  props[key] = value
+          expected = {
+              "ro.product.bootimage.device": "a41",
+              "ro.product.bootimage.model": "SM-A415F",
+              "ro.bootimage.build.fingerprint": "samsung/a41xx/a41:12/SP1A.210812.016/A415FXXU8DXJ1:user/release-keys",
+          }
+          for key, value in expected.items():
+              if props.get(key) != value:
+                  raise SystemExit(f"ERROR: stock ramdisk mismatch for {key}: {props.get(key)!r}")
+          print("Verified exact A41 model/fingerprint and Android boot header v2 + DTB")
+
+          kernel = Path("../kernel/out/arch/arm64/boot/Image.gz").resolve()
+          if not kernel.is_file() or kernel.stat().st_size == 0:
+              raise SystemExit("ERROR: compiled Image.gz is missing")
+          gzip.decompress(kernel.read_bytes())  # reject truncated/non-gzip kernel output
+
+          raw_args = Path("mkbootimg.args").read_bytes().split(bytes([0]))
+          args = [os.fsdecode(x) for x in raw_args if x]
+          try:
+              kernel_arg = args.index("--kernel")
+          except ValueError:
+              raise SystemExit("ERROR: unpack_bootimg did not return a --kernel argument")
+          args[kernel_arg + 1] = str(kernel)
+          out = Path("boot.img").resolve()
+          tool = Path("mkbootimg-tools/mkbootimg.py").resolve()
+          subprocess.run([sys.executable, str(tool), *args, "--output", str(out)], check=True)
+
+          verify_dir = Path("verify-unpacked")
+          subprocess.run([
+              sys.executable, str(Path("mkbootimg-tools/unpack_bootimg.py").resolve()),
+              "--boot_img", str(out), "--out", str(verify_dir)
+          ], check=True)
+          def sha(path):
+              return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+          checks = {
+              "kernel": (kernel, verify_dir / "kernel"),
+              "ramdisk": (Path("stock-unpacked/ramdisk"), verify_dir / "ramdisk"),
+              "dtb": (Path("stock-unpacked/dtb"), verify_dir / "dtb"),
+          }
+          for label, (expected_file, actual_file) in checks.items():
+              if sha(expected_file) != sha(actual_file):
+                  raise SystemExit(f"ERROR: repacked boot image did not preserve/insert {label} correctly")
+          final = out.read_bytes()
+          if not final.startswith(b"ANDROID!") or len(final) > 32 * 1024 * 1024:
+              raise SystemExit(f"ERROR: invalid final A41 boot image ({len(final)} bytes)")
+          if struct.unpack_from("<I", final, 40)[0] != 2:
+              raise SystemExit("ERROR: final boot image header version changed")
+          if struct.unpack_from("<I", final, 1648)[0] != dtb_size:
+              raise SystemExit("ERROR: final boot image DTB size changed")
+          Path("../boot.img").write_bytes(final)
+          print(f"Verified SM-A415F boot.img: {len(final)} bytes; original ramdisk and DTB preserved byte-for-byte")
           PY
 
       - name: Upload A41 boot.img
