@@ -998,6 +998,72 @@ jobs:
           p.write_text(s.replace(old, new, 1))
           print("Fixed MUIC declaration visibility, weak CCCI callback check, and ISP user-key overread")
 
+          # The AFC implementation uses two fields absent from the older A41
+          # public header snapshot. Keep them under the same AFC config guard.
+          p = Path("include/linux/muic/slsi/s2mu106/s2mu106-muic.h")
+          s = p.read_text()
+          old = "\tbool is_requested_step_down;\n"
+          new = old + "\tbool is_charger_ready;\n"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: S2MU106 AFC readiness field anchor is not unique")
+          s = s.replace(old, new, 1)
+          old = "\tstruct delayed_work qc_retry_work;\n"
+          new = old + "\tstruct delayed_work muic_hv_charger_init_work;\n"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: S2MU106 AFC init-work field anchor is not unique")
+          p.write_text(s.replace(old, new, 1))
+
+          # Copy UUID constants into the larger NAME_MAX destination fields.
+          p = Path("drivers/misc/mediatek/cmdq/v3/cmdq_sec_mtee.c")
+          s = p.read_text()
+          replacements = {
+              "strncpy(tee->ta_uuid, ta_uuid, sizeof(ta_uuid));":
+                  "strlcpy(tee->ta_uuid, ta_uuid, sizeof(tee->ta_uuid));",
+              "strncpy(tee->wsm_uuid, wsm_uuid, sizeof(wsm_uuid));":
+                  "strlcpy(tee->wsm_uuid, wsm_uuid, sizeof(tee->wsm_uuid));",
+          }
+          for old, new in replacements.items():
+              if s.count(old) != 1:
+                  raise SystemExit("ERROR: CMDQ MTEE UUID copy site is not unique: " + old)
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+
+          # Match the public WMT prototype (UINT32) and cast only at the
+          # board-specific enum boundary.
+          p = Path("drivers/misc/mediatek/connectivity/wmt_drv/common_main/platform/wmt_plat_alps.c")
+          s = p.read_text()
+          old = "INT32 wmt_plat_sdio_ctrl(WMT_SDIO_SLOT_NUM sdioPortType, ENUM_FUNC_STATE on)"
+          new = "INT32 wmt_plat_sdio_ctrl(UINT32 sdioPortNum, ENUM_FUNC_STATE on)"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: WMT SDIO implementation signature is not unique")
+          s = s.replace(old, new, 1)
+          old = "return board_sdio_ctrl(sdioPortType, (on == FUNC_OFF) ? 0 : 1);"
+          new = "return board_sdio_ctrl((WMT_SDIO_SLOT_NUM)sdioPortNum, (on == FUNC_OFF) ? 0 : 1);"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: WMT SDIO board call is not unique")
+          p.write_text(s.replace(old, new, 1))
+
+          # Restore the intended NVRAM-vs-EEPROM branch scope; the missing
+          # braces made the else bind to the nested status check.
+          p = Path("drivers/misc/mediatek/connectivity/wlan_drv_gen4m/common/wlan_oid.c")
+          s = p.read_text()
+          old = "\tif (rNvRwInfo->ucMethod == PARAM_EEPROM_WRITE_NVRAM)\n"
+          new = "\tif (rNvRwInfo->ucMethod == PARAM_EEPROM_WRITE_NVRAM) {\n"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: WLAN NVRAM method branch is not unique")
+          s = s.replace(old, new, 1)
+          old = "\t\t\t\twlanLoadManufactureData(prAdapter,\n\t\t\t\tkalGetConfiguration(prAdapter->prGlueInfo));\n\telse\n"
+          new = "\t\t\t\twlanLoadManufactureData(prAdapter,\n\t\t\t\tkalGetConfiguration(prAdapter->prGlueInfo));\n\t} else {\n"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: WLAN NVRAM/EEPROM else binding is not unique")
+          s = s.replace(old, new, 1)
+          old = "\t\t\t\t     rNvRwInfo->info.rEeprom.u2EepromData);\n\n\tif (fgStatus == FALSE)"
+          new = "\t\t\t\t     rNvRwInfo->info.rEeprom.u2EepromData);\n\t}\n\n\tif (fgStatus == FALSE)"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: WLAN EEPROM branch closing anchor is not unique")
+          p.write_text(s.replace(old, new, 1))
+          print("Fixed S2MU106 AFC struct ABI, CMDQ UUID copy bounds, WMT enum prototype, and WLAN branch braces")
+
           # This branch's MUIC sysfs implementation belongs to a different
           # muic_platform_data ABI. The core notifier/manager remain enabled;
           # omit only the incompatible optional sysfs object (header stubs stay valid).
