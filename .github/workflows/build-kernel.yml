@@ -864,6 +864,44 @@ jobs:
               raise SystemExit("ERROR: MUIC LSI property base is not unique")
           p.write_text(s.replace(old, new, 1))
 
+          # The A41 4.14.186 RNG exports add_random_ready_callback(), not
+          # the newer register_random_ready_notifier() API used by 4.14.357 vsprintf.
+          # Adapt the single pointer-key readiness consumer to the donor callback ABI.
+          p = Path("lib/vsprintf.c")
+          s = p.read_text()
+          old = """static int fill_random_ptr_key(struct notifier_block *nb,
+          \t\t\t       unsigned long action, void *data)
+          {
+          \t/* This may be in an interrupt handler. */
+          \tqueue_work(system_unbound_wq, &enable_ptr_key_work);
+          \treturn 0;
+          }"""
+          new = """static void fill_random_ptr_key(struct random_ready_callback *rdy)
+          {
+          \t/* This may run in atomic context. */
+          \tqueue_work(system_unbound_wq, &enable_ptr_key_work);
+          }"""
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: expected one newer RNG notifier callback in vsprintf.c")
+          s = s.replace(old, new, 1)
+          old = """static struct notifier_block random_ready = {
+          \t.notifier_call = fill_random_ptr_key
+          };"""
+          new = """static struct random_ready_callback random_ready = {
+          \t.func = fill_random_ptr_key
+          };"""
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: expected one pointer RNG notifier block in vsprintf.c")
+          s = s.replace(old, new, 1)
+          if s.count("register_random_ready_notifier(&random_ready)") != 1:
+              raise SystemExit("ERROR: expected one random-ready registration call in vsprintf.c")
+          s = s.replace("register_random_ready_notifier(&random_ready)",
+                        "add_random_ready_callback(&random_ready)", 1)
+          if "register_random_ready_notifier" in s or "add_random_ready_callback(&random_ready)" not in s:
+              raise SystemExit("ERROR: vsprintf RNG callback ABI adaptation failed")
+          p.write_text(s)
+          print("Adapted vsprintf pointer-key readiness callback to A41 4.14 RNG API")
+
           # This branch's MUIC sysfs implementation belongs to a different
           # muic_platform_data ABI. The core notifier/manager remain enabled;
           # omit only the incompatible optional sysfs object (header stubs stay valid).
