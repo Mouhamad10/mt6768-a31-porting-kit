@@ -96,6 +96,15 @@ jobs:
           git config core.autocrlf false
           echo 'Skipping A31-specific patch stack for A41 source.'
 
+      - name: Verify A41 RC-core compatibility fix
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+          grep -Fq 'extern int rc_core_debug;' include/media/rc-core.h
+          grep -Fq '#define IR_dprintk(level, fmt, ...)' include/media/rc-core.h
+          grep -Fq 'printk(KERN_DEBUG pr_fmt(fmt), ##__VA_ARGS__);' include/media/rc-core.h
+          echo 'Verified restored upstream-compatible IR_dprintk interface.'
+
       - name: Build Image.gz
         run: |
           cd kernel
