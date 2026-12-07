@@ -1260,7 +1260,7 @@ jobs:
                   if stripped.startswith("return atomic_set(") and stripped.endswith(");"):
                       indent = line[:len(line) - len(line.lstrip())]
                       expression = stripped[len("return "):-1]
-                      lines[i] = indent + expression + ";"
+                      lines[i] = indent + expression + ";" + ";"
                       lines.insert(i + 1, indent + "return 0;")
                       count += 1
               if count:
