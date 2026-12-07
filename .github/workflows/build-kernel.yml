@@ -107,6 +107,14 @@ jobs:
           grep -Fq '__vmalloc(c->block_size, gfp_mask)' drivers/md/dm-bufio.c
           echo 'Verified A41 RC-core and vmalloc compatibility fixes.'
 
+      - name: Restore A41 incremental build state
+        uses: actions/cache@v4
+        with:
+          path: kernel/out
+          key: a41-out-${{ steps.kernel-source.outputs.kernel_sha }}-${{ runner.os }}-gcc13-v2
+          restore-keys: |
+            a41-out-${{ steps.kernel-source.outputs.kernel_sha }}-${{ runner.os }}-gcc13-
+
       - name: Build Image.gz
         run: |
           cd kernel
@@ -751,7 +759,78 @@ jobs:
           grep -Fq "void blk_crypto_flock(struct keyslot_manager *ksm, unsigned int flags);" include/linux/blk-crypto.h
           ! grep -Fq "inline void blk_crypto_flock(struct keyslot_manager *ksm, unsigned int flags);" include/linux/blk-crypto.h
           grep -Fq "void blk_crypto_flock(struct keyslot_manager *ksm, unsigned int flags)" block/blk-crypto.c
-          make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
+          # Targeted fixes for the exact diagnostics from the previous A41 compile.
+          python3 - <<'PY'
+          from pathlib import Path
+          nl = chr(10)
+
+          # random32 needs the PRND_* definitions from prandom.h, not only siphash.h.
+          p = Path("lib/random32.c")
+          s = p.read_text()
+          if "#include <linux/prandom.h>" not in s:
+              marker = "#include <linux/random.h>"
+              if s.count(marker) != 1:
+                  raise SystemExit("ERROR: random32 include anchor is not unique")
+              s = s.replace(marker, marker + nl + "#include <linux/prandom.h>", 1)
+              p.write_text(s)
+
+          # This branch's MUIC sysfs implementation belongs to a different
+          # muic_platform_data ABI. The core notifier/manager remain enabled;
+          # omit only the incompatible optional sysfs object (header stubs stay valid).
+          p = Path("drivers/muic/common/Makefile")
+          s = p.read_text()
+          old = "common_muic-$(CONFIG_MUIC_SYSFS) += muic_sysfs.o"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: expected one legacy MUIC sysfs object rule")
+          p.write_text(s.replace(old, "# A41 ABI mismatch: optional legacy muic_sysfs.o intentionally omitted"))
+
+          # In this 4.14 tree the subsystem ID is on css, not struct cgroup.
+          p = Path("drivers/misc/mediatek/blocktag/blocktag.c")
+          s = p.read_text()
+          old = """static int mtk_btag_get_schedtune_cgrp_id(struct task_struct *t)
+          {
+          \tstruct cgroup *grp;
+
+          \trcu_read_lock();
+          \tgrp = task_cgroup(t, schedtune_cgrp_id);
+          \trcu_read_unlock();
+
+          \treturn grp->id;
+          }"""
+          new = """static int mtk_btag_get_schedtune_cgrp_id(struct task_struct *t)
+          {
+          \tstruct cgroup_subsys_state *css;
+          \tint id = 0;
+
+          \trcu_read_lock();
+          \tcss = task_css(t, schedtune_cgrp_id);
+          \tif (css)
+          \t\tid = css->id;
+          \trcu_read_unlock();
+
+          \treturn id;
+          }"""
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: blocktag schedtune cgroup helper does not match expected source")
+          p.write_text(s.replace(old, new, 1))
+
+          # Make the tracepoint's pointer type visible before TP_PROTO expansion.
+          p = Path("include/trace/events/sched_enhance.h")
+          s = p.read_text()
+          marker = "struct clb_stats;"
+          if s.count(marker) != 1:
+              raise SystemExit("ERROR: sched_enhance forward-declaration anchor missing")
+          if "struct hmp_statisic;" not in s:
+              s = s.replace(marker, marker + nl + "struct hmp_statisic;", 1)
+          p.write_text(s)
+          print("Applied four narrowly scoped A41 compiler fixes")
+          PY
+          # Stabilize source mtimes so cached .o files are reusable across fresh runners.
+          SOURCE_EPOCH=$(git -C . rev-parse --show-toplevel >/dev/null 2>&1 && git -C . log -1 --format=%ct 2>/dev/null || true)
+          SOURCE_EPOCH=$(git -C kernel log -1 --format=%ct)
+          find kernel -path kernel/out -prune -o -type f -exec touch -d "@$SOURCE_EPOCH" {} +
+          echo "Normalized kernel source mtimes to commit epoch $SOURCE_EPOCH for incremental resume."
+                    make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
           ls -l out/arch/arm64/boot/Image.gz
 
       - name: Package with AnyKernel3
