@@ -851,7 +851,7 @@ jobs:
           #endif
           """
           if "define PRND_SIPROUND" not in s:
-              s = s.replace(anchor, anchor + "\\n" + defs, 1)
+              s = s.replace(anchor, anchor + chr(10) + defs, 1)
           p.write_text(s)
 
           # The Samsung GKI power-supply ABI intentionally omits EXT_PROP_MAX.
