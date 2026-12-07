@@ -806,21 +806,19 @@ jobs:
                   path.write_text(s)
           guard_enum(mfd, "power_supply_lsi_property", "A41_POWER_SUPPLY_LSI_PROPERTY_DEFINED")
           guard_enum(muic, "power_supply_lsi_property", "A41_POWER_SUPPLY_LSI_PROPERTY_DEFINED")
-          # Keep the newer MUIC op-mode enum from common/muic.h; donor interface
-          # redundantly redeclares it after including muic.h.
+          # The interface header is the single owner of enum muic_op_mode.
+          # common/muic.h stores opmode as int to preserve the platform-data
+          # field width without requiring or redeclaring the interface enum.
           s = interface.read_text()
-          opmode = re.compile(r"enum\s+muic_op_mode\s*\{.*?\n\};\s*", re.S)
-          s2, n = opmode.subn("", s)
-          if n != 1:
-              raise SystemExit(f"ERROR: expected one duplicate muic_op_mode enum in interface header, found {n}")
-          interface.write_text(s2)
-          # Ensure both LSI enum copies are guarded and interface no longer duplicates opmode.
+          if len(re.findall(r"\\benum\\s+muic_op_mode\\s*\\{", s)) != 1:
+              raise SystemExit("ERROR: expected exactly one muic_op_mode definition in interface header")
+          if "int opmode;" not in muic.read_text():
+              raise SystemExit("ERROR: common MUIC platform-data opmode ABI field is not normalized")
+          # Ensure both LSI enum copies are guarded and the op-mode enum remains defined once.
           for p in (mfd, muic):
               if "A41_POWER_SUPPLY_LSI_PROPERTY_DEFINED" not in p.read_text():
                   raise SystemExit(f"ERROR: LSI enum guard missing from {p}")
-          if re.search(r"\benum\s+muic_op_mode\s*\{", interface.read_text()):
-              raise SystemExit("ERROR: duplicate muic_op_mode declaration remains in interface header")
-          print("Guarded duplicate LSI enum and removed redundant MUIC op-mode declaration")
+          print("Guarded duplicate LSI enum; retained the sole MUIC op-mode enum in interface header")
           PY
           # Guard against the A41 blk-crypto inline-linkage defect fixed in the kernel branch.
           grep -Fq "void blk_crypto_flock(struct keyslot_manager *ksm, unsigned int flags);" include/linux/blk-crypto.h
