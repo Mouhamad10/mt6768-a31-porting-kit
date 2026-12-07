@@ -777,7 +777,7 @@ jobs:
           # The donor interface owns enum muic_op_mode and includes this header.
           # Keep the platform-data field ABI-compatible without declaring the enum
           # a second time in common/muic.h.
-          data = re.sub(rb"enum\\s+muic_op_mode\\s+opmode\\s*;", b"int opmode;", data)
+          data = re.sub(rb"enum\s+muic_op_mode\s+opmode\s*;", b"int opmode;", data)
           p.write_bytes(data)
           print(f"Restored matching Samsung MUIC platform-data header ({len(data)} bytes) plus A41 enum contracts")
           PY
@@ -810,7 +810,7 @@ jobs:
           # common/muic.h stores opmode as int to preserve the platform-data
           # field width without requiring or redeclaring the interface enum.
           s = interface.read_text()
-          if len(re.findall(r"\\benum\\s+muic_op_mode\\s*\\{", s)) != 1:
+          if len(re.findall(r"\benum\s+muic_op_mode\s*\{", s)) != 1:
               raise SystemExit("ERROR: expected exactly one muic_op_mode definition in interface header")
           if "int opmode;" not in muic.read_text():
               raise SystemExit("ERROR: common MUIC platform-data opmode ABI field is not normalized")
