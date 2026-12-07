@@ -835,14 +835,38 @@ jobs:
           from pathlib import Path
           nl = chr(10)
 
-          # random.h already supplies this branch's legacy prandom declarations.
-          # Do not include prandom.h directly: that header is intentionally unguarded
-          # in this vendor snapshot and causes duplicate type/function definitions.
+          # The restored 4.14.186 random.h donor predates the split prandom.h
+          # SipHash definitions, while this 4.14.357 random32.c uses siprand.
+          # Keep the donor ABI and provide the exact 64-bit SipHash constants locally.
           p = Path("lib/random32.c")
           s = p.read_text()
-          if "#include <linux/prandom.h>" in s:
-              s = s.replace("#include <linux/prandom.h>\n", "")
-              p.write_text(s)
+          s = s.replace("#include <linux/prandom.h>\n", "")
+          anchor = "#include <linux/siphash.h>"
+          if s.count(anchor) != 1:
+              raise SystemExit("ERROR: random32 SipHash include anchor is not unique")
+          defs = """#ifndef PRND_SIPROUND
+          #define PRND_SIPROUND(v0, v1, v2, v3) SIPHASH_PERMUTATION(v0, v1, v2, v3)
+          #define PRND_K0 (SIPHASH_CONST_0 ^ SIPHASH_CONST_2)
+          #define PRND_K1 (SIPHASH_CONST_1 ^ SIPHASH_CONST_3)
+          #endif
+          """
+          if "define PRND_SIPROUND" not in s:
+              s = s.replace(anchor, anchor + "\\n" + defs, 1)
+          p.write_text(s)
+
+          # The Samsung GKI power-supply ABI intentionally omits EXT_PROP_MAX.
+          # Match the S2MU106 header's reserved 10000-based LSI property range.
+          p = Path("include/linux/muic/common/muic.h")
+          s = p.read_text()
+          old = "POWER_SUPPLY_LSI_PROP_MIN = POWER_SUPPLY_EXT_PROP_MAX + 1,"
+          new = """#if IS_MODULE(CONFIG_MFD_S2MU106) || defined(CONFIG_BATTERY_GKI)
+          POWER_SUPPLY_LSI_PROP_MIN = 10000,
+          #else
+          POWER_SUPPLY_LSI_PROP_MIN = POWER_SUPPLY_EXT_PROP_MAX + 1,
+          #endif"""
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: MUIC LSI property base is not unique")
+          p.write_text(s.replace(old, new, 1))
 
           # This branch's MUIC sysfs implementation belongs to a different
           # muic_platform_data ABI. The core notifier/manager remain enabled;
