@@ -117,6 +117,7 @@ jobs:
             a41-out-${{ runner.os }}-gcc13-
 
       - name: Build Image.gz
+        id: build_image
         run: |
           cd kernel
           # Align three legacy A41 vendor call sites with this branch's 4.14 APIs.
@@ -1075,7 +1076,8 @@ jobs:
           path: "*.zip"
 
       - name: Repack A41 boot.img using matching stock ramdisk
-        if: ${{ github.event.inputs.stock_boot_url != '' || github.event_name == 'push' }}
+        id: repack_boot
+        if: ${{ !cancelled() && (github.event.inputs.stock_boot_url != '' || github.event_name == 'push') && steps.build_image.outcome == 'success' }}
         env:
           STOCK_BOOT_URL: ${{ github.event.inputs.stock_boot_url || 'https://github.com/user-attachments/files/35936522/boot.zip' }}
         run: |
@@ -1219,7 +1221,7 @@ jobs:
           PY
 
       - name: Upload A41 boot.img
-        if: ${{ github.event.inputs.stock_boot_url != '' || github.event_name == 'push' }}
+        if: ${{ !cancelled() && steps.repack_boot.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: a41-boot-img
