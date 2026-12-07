@@ -1232,20 +1232,21 @@ jobs:
           s = s.replace("sizeof(prTailers[u4SecIdx].ram_version)", "sizeof(aucBuf)")
           s = s.replace("sizeof(prComTailer->aucRamVersion)", "sizeof(aucBuf)")
           p.write_text(s)
-          # The A41 vendor branch carries pmic_class.c but omitted its public
-          # prototype header. Restore the narrow ABI used by that implementation.
+          # Restore the matching Samsung A41 PMIC class ABI header. This
+          # defines pmic_device_attribute, PMIC_ATTR and disabled-config stubs.
           p = Path("include/linux/regulator/pmic_class.h")
           p.parent.mkdir(parents=True, exist_ok=True)
-          if not p.exists():
-              p.write_text(
-                  "#ifndef _LINUX_REGULATOR_PMIC_CLASS_H" + chr(10) +
-                  "#define _LINUX_REGULATOR_PMIC_CLASS_H" + chr(10) +
-                  "#include <linux/types.h>" + chr(10) +
-                  "struct device;" + chr(10) +
-                  "struct device *pmic_device_create(void *drvdata, const char *fmt);" + chr(10) +
-                  "void pmic_device_destroy(dev_t devt);" + chr(10) +
-                  "#endif" + chr(10)
-              )
+          p.write_text("#ifndef PMIC_CLASS_H\n#define PMIC_CLASS_H\n\n#if IS_ENABLED(CONFIG_DRV_SAMSUNG_PMIC)\nextern struct device *pmic_device_create(void *drvdata, const char *fmt);\nextern void pmic_device_destroy(dev_t devt);\n\nstruct pmic_device_attribute {\n\tstruct device_attribute dev_attr;\n};\n\n#define PMIC_ATTR(_name, _mode, _show, _store)\t\\\n\t{ .dev_attr = __ATTR(_name, _mode, _show, _store) }\n#else\n#define pmic_device_create(a, b)\t\t(-1)\n#define pmic_device_destroy(a)\t\tdo { } while (0)\n#endif\n\n#endif /* PMIC_CLASS_H */\n")
+
+          # flashlights-s2mu106.c includes usbpd_ext.h but does not use any
+          # declaration from it. This A41 tree lacks that unrelated PD helper;
+          # the actual MUIC API is supplied by s2mu106-muic.h.
+          p = Path("drivers/misc/mediatek/flashlight/flashlights-s2mu106.c")
+          s = p.read_text()
+          stale = "#include <linux/usb/typec/slsi/common/usbpd_ext.h>" + chr(10)
+          if stale in s:
+              s = s.replace(stale, "", 1)
+              p.write_text(s)
 
           # atomic_set() is void on ARM64 (WRITE_ONCE statement macro), not
           # an integer expression. Correct every affected ECCCI HIF inline helper.
