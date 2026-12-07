@@ -780,10 +780,10 @@ jobs:
           # this same normalized declaration.
           data = re.sub(rb"enum\s+muic_op_mode\s+opmode\s*;", b"int opmode;", data)
           if not re.search(rb"\bint\s+opmode\s*;", data):
-              anchor = b"\\tint afc_disabled_updated;"
+              anchor = b"\tint afc_disabled_updated;"
               if data.count(anchor) != 1:
                   raise SystemExit("ERROR: cannot place A41 MUIC opmode field in donor platform-data")
-              data = data.replace(anchor, anchor + b"\\n\\tint opmode;", 1)
+              data = data.replace(anchor, anchor + b"\n\tint opmode;", 1)
           p.write_bytes(data)
           print(f"Restored matching Samsung MUIC platform-data header ({len(data)} bytes) plus A41 enum contracts")
           PY
