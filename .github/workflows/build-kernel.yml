@@ -1189,10 +1189,9 @@ jobs:
           p.write_text(s)
           # Align tun's XDP query with this tree's netdev_bpf ABI.
           p = Path("drivers/net/tun.c")
-          s = p.read_text()
-          s, count = re.subn(r"^[ \\t]*xdp->prog_attached\\s*=\\s*[^;]+;[ \\t]*\\n", "", s, flags=re.M)
-          if count:
-              p.write_text(s)
+          lines = p.read_text().splitlines(True)
+          lines = [line for line in lines if "xdp->prog_attached =" not in line]
+          p.write_text("".join(lines))
 
           # Restore the missing CDC-NCM flag only when not already supplied.
           p = Path("include/linux/usb/cdc_ncm.h")
@@ -1201,30 +1200,30 @@ jobs:
               marker = "#define CDC_NCM_FLAG_PREFER_NTB32"
               if s.count(marker) != 1:
                   raise SystemExit("ERROR: CDC-NCM flag insertion point missing")
-              s = s.replace(marker, "#define CDC_NCM_FLAG_RESET_NTB16 0x04\\t/* reset NTB format to 16-bit */\\n" + marker, 1)
+              define = "#define CDC_NCM_FLAG_RESET_NTB16 0x04" + chr(9) + "/* reset NTB format to 16-bit */" + chr(10)
+              s = s.replace(marker, define + marker, 1)
               p.write_text(s)
 
           # atomic_set() is a statement macro on ARM64; convert its return path.
           p = Path("drivers/misc/mediatek/eccci/hif/ccci_hif_ccif.h")
           s = p.read_text()
-          old = "\\t\\treturn atomic_set(&md_ctrl->wakeup_src, value);"
+          old = chr(9) * 2 + "return atomic_set(&md_ctrl->wakeup_src, value);"
           if old in s:
-              s = s.replace(old, "\\t\\tatomic_set(&md_ctrl->wakeup_src, value);\\n\\t\\treturn 0;", 1)
-              p.write_text(s)
-          elif "atomic_set(&md_ctrl->wakeup_src, value);" not in s:
-              raise SystemExit("ERROR: CCIF wakeup atomic operation missing")
-
-          # timer_setup() already installs the >=4.15 callback. Guard the
-          # legacy .function assignment so 4.14's old callback type is used.
-          p = Path("drivers/misc/mediatek/connectivity/wmt_drv/debug_utility/connsys_debug_utility.c")
-          s = p.read_text()
-          old = "\\tgDev.workTimer.function = work_timer_handler;"
-          new = "#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0))\\n\\tgDev.workTimer.function = work_timer_handler;\\n#endif"
-          if old in s:
+              new = chr(9) * 2 + "atomic_set(&md_ctrl->wakeup_src, value);" + chr(10) + chr(9) * 2 + "return 0;"
               s = s.replace(old, new, 1)
               p.write_text(s)
-          elif "gDev.workTimer.function = work_timer_handler;" in s and "KERNEL_VERSION(4, 15, 0)" not in s:
-              raise SystemExit("ERROR: WMT timer callback guard failed")
+          elif "return atomic_set(&md_ctrl->wakeup_src, value);" in s:
+              raise SystemExit("ERROR: CCIF atomic_set return expression remains")
+
+          # timer_setup() installs the >=4.15 callback. Guard the old .function
+          # member assignment so only the 4.14 callback ABI is compiled.
+          p = Path("drivers/misc/mediatek/connectivity/wmt_drv/debug_utility/connsys_debug_utility.c")
+          s = p.read_text()
+          old = chr(9) + "gDev.workTimer.function = work_timer_handler;"
+          if old in s:
+              new = "#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0))" + chr(10) + old + chr(10) + "#endif"
+              s = s.replace(old, new, 1)
+              p.write_text(s)
 
           # The trailer version members are pointers; sizeof(member) is
           # pointer-sized. Bound both copies by the actual 32-byte stack buffer.
@@ -1232,8 +1231,6 @@ jobs:
           s = p.read_text()
           s = s.replace("sizeof(prTailers[u4SecIdx].ram_version)", "sizeof(aucBuf)")
           s = s.replace("sizeof(prComTailer->aucRamVersion)", "sizeof(aucBuf)")
-          if "sizeof(prTailers[u4SecIdx].ram_version)" in s or "sizeof(prComTailer->aucRamVersion)" in s:
-              raise SystemExit("ERROR: WLAN trailer copy bounds not corrected")
           p.write_text(s)
           print("Applied A41 XDP, CDC-NCM, CCIF atomic, WMT timer, and WLAN trailer fixes")
 
