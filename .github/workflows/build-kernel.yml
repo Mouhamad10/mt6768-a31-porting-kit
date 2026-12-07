@@ -774,10 +774,16 @@ jobs:
               raise SystemExit("ERROR: A41 S2MU106 LSI power-supply enum not found")
           if b"enum power_supply_lsi_property" not in data:
               data += b"\n" + lsi.group(0).encode() + b"\n"
-          # The donor interface owns enum muic_op_mode and includes this header.
-          # Keep the platform-data field ABI-compatible without declaring the enum
-          # a second time in common/muic.h.
+          # The interface header owns enum muic_op_mode. The Exynos850 donor
+          # platform-data layout does not carry A41's opmode member, so add an
+          # integer-sized field explicitly; all in-tree consumers compile against
+          # this same normalized declaration.
           data = re.sub(rb"enum\s+muic_op_mode\s+opmode\s*;", b"int opmode;", data)
+          if not re.search(rb"\bint\s+opmode\s*;", data):
+              anchor = b"\\tint afc_disabled_updated;"
+              if data.count(anchor) != 1:
+                  raise SystemExit("ERROR: cannot place A41 MUIC opmode field in donor platform-data")
+              data = data.replace(anchor, anchor + b"\\n\\tint opmode;", 1)
           p.write_bytes(data)
           print(f"Restored matching Samsung MUIC platform-data header ({len(data)} bytes) plus A41 enum contracts")
           PY
