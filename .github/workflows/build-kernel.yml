@@ -859,11 +859,7 @@ jobs:
           p = Path("include/linux/muic/common/muic.h")
           s = p.read_text()
           old = "POWER_SUPPLY_LSI_PROP_MIN = POWER_SUPPLY_EXT_PROP_MAX + 1,"
-          new = """#if IS_MODULE(CONFIG_MFD_S2MU106) || defined(CONFIG_BATTERY_GKI)
-          POWER_SUPPLY_LSI_PROP_MIN = 10000,
-          #else
-          POWER_SUPPLY_LSI_PROP_MIN = POWER_SUPPLY_EXT_PROP_MAX + 1,
-          #endif"""
+          new = "POWER_SUPPLY_LSI_PROP_MIN = 10000,"
           if s.count(old) != 1:
               raise SystemExit("ERROR: MUIC LSI property base is not unique")
           p.write_text(s.replace(old, new, 1))
