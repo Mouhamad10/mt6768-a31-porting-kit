@@ -1266,6 +1266,31 @@ jobs:
                   p.write_text(chr(10).join(lines) + chr(10))
                   print("Fixed void atomic_set return in " + str(p) + " (" + str(count) + ")")
 
+          # DPMAIF has the same invalid atomic_set() return pattern as CCIF.
+          p = Path("drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.h")
+          s = p.read_text()
+          old = chr(9) + chr(9) + "return atomic_set(&hif_ctrl->wakeup_src, value);"
+          if old in s:
+              new = chr(9) + chr(9) + "atomic_set(&hif_ctrl->wakeup_src, value);" + chr(10) + chr(9) + chr(9) + "return 0;"
+              s = s.replace(old, new, 1)
+              p.write_text(s)
+          elif "return atomic_set(&hif_ctrl->wakeup_src, value);" in s:
+              raise SystemExit("ERROR: DPMAIF atomic_set return expression remains")
+
+          # Restore the missing public declarations used by this existing PMIC class.
+          # The source file is already selected by CONFIG_DRV_SAMSUNG_PMIC.
+          p = Path("include/linux/regulator/pmic_class.h")
+          if not p.exists():
+              p.write_text(
+                  "/* SPDX-License-Identifier: GPL-2.0 */" + chr(10) +
+                  "#ifndef _LINUX_REGULATOR_PMIC_CLASS_H" + chr(10) +
+                  "#define _LINUX_REGULATOR_PMIC_CLASS_H" + chr(10) +
+                  "#include <linux/device.h>" + chr(10) +
+                  "struct device *pmic_device_create(void *drvdata, const char *fmt);" + chr(10) +
+                  "void pmic_device_destroy(dev_t devt);" + chr(10) +
+                  "#endif" + chr(10)
+              )
+          print("Applied DPMAIF atomic and restored PMIC class API header")
           print("Applied A41 XDP, CDC-NCM, CCIF atomic, WMT timer, and WLAN trailer fixes")
 
           print("Applied four narrowly scoped A41 compiler fixes")
