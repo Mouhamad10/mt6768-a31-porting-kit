@@ -119,6 +119,33 @@ jobs:
       - name: Build Image.gz
         run: |
           cd kernel
+          # Align three legacy A41 vendor call sites with this branch's 4.14 APIs.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("drivers/misc/mediatek/boot/mtk_boot_common.c")
+          s = p.read_text()
+          old = "unsigned int get_boot_mode(void)"
+          new = "enum boot_mode_t get_boot_mode(void)"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: get_boot_mode definition mismatch not unique")
+          p.write_text(s.replace(old, new, 1))
+
+          p = Path("drivers/misc/mediatek/base/power/spm/common/mtk_idle_fs/mtk_lp_kernfs.c")
+          s = p.read_text()
+          old = """kn = __kernfs_create_file(parent, name,
+          \t\t\t\tmode & 0755,
+          \t\t\t\t4096, ops,
+          \t\t\t\t(void *)attr, NULL, NULL);"""
+          new = """kn = __kernfs_create_file(parent, name,
+          \t\t\t\tmode & 0755,
+          \t\t\t\tGLOBAL_ROOT_UID, GLOBAL_ROOT_GID,
+          \t\t\t\t4096, ops,
+          \t\t\t\t(void *)attr, NULL, NULL);"""
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: expected one legacy __kernfs_create_file call")
+          p.write_text(s.replace(old, new, 1))
+          print("Applied get_boot_mode and kernfs API compatibility fixes")
+          PY
           export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
           export KCFLAGS="-Werror=implicit-function-declaration -Werror=int-conversion -Werror=incompatible-pointer-types -Werror=return-type -Wno-unused-variable -Wno-unused-function -Wno-format -Wno-error -Wno-error=comment"
           # Build this legacy 4.14 tree with the installed AArch64 GCC toolchain.
