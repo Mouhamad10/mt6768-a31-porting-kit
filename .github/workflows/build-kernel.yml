@@ -168,6 +168,18 @@ jobs:
               raise SystemExit("ERROR: __has_attribute fallback is after use")
           print("Verified __has_attribute fallback before first use")
           PY
+          # Match the declared enum return type in this 4.14 A41 vendor source.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("drivers/misc/mediatek/boot/mtk_boot.c")
+          s = p.read_text()
+          old = "unsigned int get_meta_com_type(void)"
+          new = "enum meta_com_type get_meta_com_type(void)"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: get_meta_com_type definition mismatch not unique")
+          p.write_text(s.replace(old, new, 1))
+          print("Aligned get_meta_com_type definition with mtk_boot.h")
+          PY
           # Repair two confirmed source-level GCC diagnostics without masking other warnings.
           python3 - <<'PY'
           from pathlib import Path
@@ -731,7 +743,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           from urllib.request import urlopen
-          url = "https://raw.githubusercontent.com/akhil1999/android_kernel_samsung_a41xx/main/include/linux/muic/common/muic_interface.h"
+          url = "https://raw.githubusercontent.com/LineageOS/android_kernel_samsung_exynos850/e07908db0c4bed049c7996f06cdbba507fc0fa3f/include/linux/muic/common/muic_interface.h"
           data = urlopen(url, timeout=45).read()
           if len(data) < 1000 or b"404: Not Found" in data[:100]:
               raise SystemExit("ERROR: invalid A41 muic_interface.h donor")
@@ -741,6 +753,17 @@ jobs:
           if not p.exists() or p.stat().st_size < 1000:
               raise SystemExit("ERROR: muic_interface.h restoration failed")
           print(f"Restored A41 muic_interface.h ({len(data)} bytes)")
+
+          # The MUIC core in this source expects the matching Samsung common
+          # platform-data ABI (attached_dev/is_usb_ready/muic_if/hv_state).
+          # Restore the paired header from the same donor revision as muic_interface.h.
+          url = "https://raw.githubusercontent.com/LineageOS/android_kernel_samsung_exynos850/e07908db0c4bed049c7996f06cdbba507fc0fa3f/include/linux/muic/common/muic.h"
+          data = urlopen(url, timeout=45).read()
+          if len(data) < 1000 or b"struct muic_platform_data" not in data or b"is_usb_ready" not in data or b"muic_if" not in data:
+              raise SystemExit("ERROR: paired Samsung MUIC platform-data header is invalid")
+          p = Path("include/linux/muic/common/muic.h")
+          p.write_bytes(data)
+          print(f"Restored matching Samsung MUIC platform-data header ({len(data)} bytes)")
           PY
           # Reconcile the A41 MUIC header split: this branch defines the LSI
           # property enum in both mfd/s2mu106.h and common/muic.h. Keep one
@@ -792,14 +815,13 @@ jobs:
           from pathlib import Path
           nl = chr(10)
 
-          # random32 needs the PRND_* definitions from prandom.h, not only siphash.h.
+          # random.h already supplies this branch's legacy prandom declarations.
+          # Do not include prandom.h directly: that header is intentionally unguarded
+          # in this vendor snapshot and causes duplicate type/function definitions.
           p = Path("lib/random32.c")
           s = p.read_text()
-          if "#include <linux/prandom.h>" not in s:
-              marker = "#include <linux/random.h>"
-              if s.count(marker) != 1:
-                  raise SystemExit("ERROR: random32 include anchor is not unique")
-              s = s.replace(marker, marker + nl + "#include <linux/prandom.h>", 1)
+          if "#include <linux/prandom.h>" in s:
+              s = s.replace("#include <linux/prandom.h>\n", "")
               p.write_text(s)
 
           # This branch's MUIC sysfs implementation belongs to a different
