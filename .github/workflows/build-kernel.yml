@@ -1069,6 +1069,74 @@ jobs:
           p.write_text(s.replace(old, new, 1))
           print("Fixed S2MU106 AFC struct ABI, CMDQ UUID copy bounds, WMT enum prototype, and WLAN branch braces")
 
+          # netdevice.h now owns pcpu_lstats; remove the stale duplicate
+          # definition left in the older loopback driver.
+          p = Path("drivers/net/loopback.c")
+          s = p.read_text()
+          if s.count("struct pcpu_lstats {") != 1:
+              raise SystemExit("ERROR: loopback pcpu_lstats local definition is not unique")
+          start = s.index("struct pcpu_lstats {")
+          end = s.index("};", start) + 2
+          s = s[:start] + s[end:]
+          p.write_text(s)
+
+          # atomic_set() is a void statement macro, not a return expression.
+          p = Path("drivers/misc/mediatek/eccci/hif/ccci_hif_cldma.h")
+          s = p.read_text()
+          old = """\tif (md_ctrl)
+          \t\treturn atomic_set(&md_ctrl->wakeup_src, value);
+          \telse
+          \t\treturn -1;"""
+          new = """\tif (md_ctrl) {
+          \t\tatomic_set(&md_ctrl->wakeup_src, value);
+          \t\treturn 0;
+          \t}
+          \treturn -1;"""
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: CLDMA wakeup atomic_set return site is not unique")
+          p.write_text(s.replace(old, new, 1))
+
+          # Make the CCCR read if/else scope explicit; reset the scratch byte
+          # after either branch, once per loop iteration.
+          p = Path("drivers/misc/mediatek/connectivity/wmt_drv/common_main/linux/hif_sdio.c")
+          s = p.read_text()
+          old = """\t\t\tif (ret)
+          \t\t\t\tHIF_SDIO_ERR_FUNC("read CCCR fail(%d), address(0x%x)\\n", ret, CCCR_F8 + i);
+          \t\t\telse
+          \t\t\t\tHIF_SDIO_INFO_FUNC("read CCCR value(0x%x), address(0x%x)\\n",
+          \t\t\t\t\t\t   cccr_value, CCCR_F8 + i);
+          \t\t\t\tcccr_value = 0x0;"""
+          new = """\t\t\tif (ret) {
+          \t\t\t\tHIF_SDIO_ERR_FUNC("read CCCR fail(%d), address(0x%x)\\n", ret, CCCR_F8 + i);
+          \t\t\t} else {
+          \t\t\t\tHIF_SDIO_INFO_FUNC("read CCCR value(0x%x), address(0x%x)\\n",
+          \t\t\t\t\t\t   cccr_value, CCCR_F8 + i);
+          \t\t\t}
+          \t\t\tcccr_value = 0x0;"""
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: HIF SDIO CCCR if/else block is not unique")
+          p.write_text(s.replace(old, new, 1))
+
+          # aucMacAddr is an embedded fixed-size array, not a nullable pointer.
+          p = Path("drivers/misc/mediatek/connectivity/wlan_drv_gen4m/os/linux/gl_cfg80211.c")
+          s = p.read_text()
+          old = """\t} else if (prParams->aucMacAddr == NULL) {
+          \t\tDBGLOG(QM, ERROR,
+          \t\t       "prParams->aucMacAddr is NULL, data=%p, len=%d\\n",
+          \t\t       data, len);
+          \t\treturn -EINVAL;
+          \t}
+          """
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: invalid array-null comparison block is not unique")
+          s = s.replace(old, "\t}\n", 1)
+          old = "kalMemZero(arBugReport, sizeof(struct EVENT_BUG_REPORT));"
+          new = "kalMemZero(arBugReport, sizeof(arBugReport));"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: WLAN bug-report buffer zeroing call is not unique")
+          p.write_text(s.replace(old, new, 1))
+          print("Fixed loopback stats type duplication, CLDMA atomic_set return, HIF braces, and WLAN array diagnostics")
+
           # This branch's MUIC sysfs implementation belongs to a different
           # muic_platform_data ABI. The core notifier/manager remain enabled;
           # omit only the incompatible optional sysfs object (header stubs stay valid).
