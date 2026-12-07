@@ -1016,6 +1016,11 @@ jobs:
           # Copy UUID constants into the larger NAME_MAX destination fields.
           p = Path("drivers/misc/mediatek/cmdq/v3/cmdq_sec_mtee.c")
           s = p.read_text()
+          include_anchor = "#include <linux/arm-smccc.h>"
+          if s.count(include_anchor) != 1:
+              raise SystemExit("ERROR: CMDQ MTEE include anchor is not unique")
+          if "#include <linux/string.h>" not in s:
+              s = s.replace(include_anchor, include_anchor + chr(10) + "#include <linux/string.h>", 1)
           replacements = {
               "strncpy(tee->ta_uuid, ta_uuid, sizeof(ta_uuid));":
                   "strlcpy(tee->ta_uuid, ta_uuid, sizeof(tee->ta_uuid));",
