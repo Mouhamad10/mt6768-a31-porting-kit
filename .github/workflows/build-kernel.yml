@@ -96,14 +96,16 @@ jobs:
           git config core.autocrlf false
           echo 'Skipping A31-specific patch stack for A41 source.'
 
-      - name: Verify A41 RC-core compatibility fix
+      - name: Verify A41 source compatibility fixes
         working-directory: kernel
         run: |
           set -euo pipefail
           grep -Fq 'extern int rc_core_debug;' include/media/rc-core.h
           grep -Fq '#define IR_dprintk(level, fmt, ...)' include/media/rc-core.h
           grep -Fq 'printk(KERN_DEBUG pr_fmt(fmt), ##__VA_ARGS__);' include/media/rc-core.h
-          echo 'Verified restored upstream-compatible IR_dprintk interface.'
+          ! grep -Fq '__vmalloc(c->block_size, gfp_mask, PAGE_KERNEL)' drivers/md/dm-bufio.c
+          grep -Fq '__vmalloc(c->block_size, gfp_mask)' drivers/md/dm-bufio.c
+          echo 'Verified A41 RC-core and vmalloc compatibility fixes.'
 
       - name: Build Image.gz
         run: |
@@ -314,9 +316,12 @@ jobs:
           anchor = "#include <linux/random.h>"
           if anchor not in s:
               raise SystemExit("ERROR: random32 random.h include missing")
-          for header in ("#include <linux/prandom.h>", "#include <linux/siphash.h>"):
-              if header not in s:
-                  s = s.replace(anchor, anchor + nl + header, 1)
+          # random.h already includes prandom.h in this A41 source tree.
+          # Do not include prandom.h a second time: older vendor snapshots
+          # still carry the legacy PRNG declarations in random.h itself.
+          header = "#include <linux/siphash.h>"
+          if header not in s:
+              s = s.replace(anchor, anchor + nl + header, 1)
           proto = "extern int register_random_ready_notifier(struct notifier_block *nb);"
           if proto not in s:
               anchor = "#include <linux/notifier.h>"
