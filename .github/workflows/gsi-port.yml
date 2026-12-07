@@ -1,9 +1,10 @@
 name: Port GSI for A31 (SM-A315F)
 
 # Manual run: Actions -> "Port GSI for A31 (SM-A315F)" -> Run workflow, paste a GSI URL.
-# This PORTS a GSI for the A31: download + normalise (usually ext4) -> edit tree -> apply the A31 system-side recipe ->
-# rebuild as EROFS by default or ext4 -> repack a
-# flashable system image, split into <2GB parts for download, plus the flash kit.
+# This prepares a GSI for the A31: download + normalize raw/compressed/ZIP/TAR/7z input ->
+# edit ext4/EROFS trees and rebuild, or preserve other filesystem types byte-for-byte as passthrough.
+# Provenance and compatibility reports accompany the image artifact.
+# HAL ELF inventory explicitly records dangling .so symlinks instead of aborting the GSI run.
 #
 # Honest scope: a GSI is the SYSTEM partition only, so this edits /system (density, props,
 # RRO overlays, size). Vendor-side problems (audio/RIL/sensor HALs) are NOT fixable from a GSI
@@ -12,17 +13,20 @@ name: Port GSI for A31 (SM-A315F)
 
 on:
   push:
-    branches: [main]
-    paths: [.github/workflows/gsi-port.yml]
+    branches: [main, fix/linker-audit-ci-coverage, gsi/repair-rounds-inet-hal-linker-apex-bpf]
+    paths:
+      - .github/workflows/gsi-port.yml
+      - tools/a31_system_repair.py
+      - tools/linker_namespace_audit.py
   workflow_dispatch:
     inputs:
       gsi_url:
-        description: "Direct URL to the GSI (.img / .img.xz / .gz / .lz4 / .zip / .7z)"
+        description: "Direct URL to GSI payload (.img, XZ/gzip/bzip2/zstd/LZ4, sparse, ZIP/TAR/7z)"
         required: true
-        default: "https://pixeldrain.com/api/file/k6mft1kM?download"
+        default: "https://pixeldrain.com/api/file/TsrGCVBL?download"
       label:
         description: "Short name for the output"
-        default: "FlymeOS16"
+        default: "TsrGCVBL"
       lcd_density:
         description: "A31 display density to inject (A31 is 1080x2400; 420 is a good default)"
         default: "420"
@@ -55,23 +59,23 @@ jobs:
           [ "${#L}" -ge 1 ] && [ "${#L}" -le 60 ] || { echo "::error::label must be 1-60 characters"; exit 1; }
           [[ "$L" =~ ^[A-Za-z0-9._-]+([[:space:]][A-Za-z0-9._-]+)*$ ]] || { echo "::error::label may contain letters, numbers, dots, underscores, hyphens, and single spaces between words"; exit 1; }
 
-      - name: Free disk space
+      - name: Check available disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
-                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost /opt/az 2>/dev/null || true
-          sudo docker image prune -af 2>/dev/null || true
-          df -h / | tail -1
+          set -e
+          df -h / | tee "$GITHUB_STEP_SUMMARY"
+          AVAIL=$(df -Pk / | awk 'END {print $4}')
+          [ "$AVAIL" -ge 12000000 ] || { echo "::error::At least 12 GB free disk is required"; exit 1; }
 
       - name: Install tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            android-sdk-libsparse-utils xz-utils p7zip-full unzip wget \
-            erofs-utils e2fsprogs zip file lz4 xxd
+            android-sdk-libsparse-utils xz-utils p7zip-full unzip wget binutils \
+            erofs-utils e2fsprogs zip file lz4 zstd xxd
 
       - name: Download GSI (GoFile resolver or direct URL)
         env:
-          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/k6mft1kM?download' }}
+          GSI_URL: ${{ github.event.inputs.gsi_url || 'https://pixeldrain.com/api/file/TsrGCVBL?download' }}
         run: |
           set -e
           mkdir -p work && cd work
@@ -116,54 +120,47 @@ jobs:
             curl -fL --retry 8 --retry-all-errors --retry-delay 8 --connect-timeout 40 --max-time 1800 --progress-bar -o gsi.src "$URL"
           fi
           test -s gsi.src
-          ls -lh gsi.src; echo "type: $(file -b gsi.src)"
+          # Preserve source provenance before the archive/payload is removed during normalisation.
+          sha256sum gsi.src | awk '{print $1}' > source.sha256
+          ls -lh gsi.src; echo "source SHA256: $(cat source.sha256)"; echo "type: $(file -b gsi.src)"
           if file gsi.src | grep -qiE 'HTML|ASCII text'; then
             echo "::error::URL returned HTML/text, not a payload."
             head -c 400 gsi.src; exit 1
           fi
 
-      - name: Normalise to a raw ext4 image
+      - name: Normalise and verify source provenance
         run: |
-          set -e
-          cd work
-          t="$(file -b gsi.src)"
-          case "$t" in
-            *Zip*) mkdir -p ex && (cd ex && unzip -o ../gsi.src >/dev/null) ;;
-            *7-zip*) mkdir -p ex && (cd ex && 7z x -y ../gsi.src >/dev/null) ;;
-            *) cp gsi.src cand.bin ;;
+          set -euo pipefail
+          mkdir -p work/dist
+          python3 kit/tools/gsi_extract.py work/gsi.src work/normalized --max-bytes 8589934592
+          test -s work/normalized/system.img
+          SOURCE_SHA="$(sha256sum work/gsi.src | awk '{print $1}')"
+          REPORT_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_sha256"])' work/normalized/extract-report.json)"
+          test "$SOURCE_SHA" = "$REPORT_SHA" || { echo "::error::source provenance checksum mismatch"; exit 1; }
+          cp work/normalized/system.img work/system.raw
+          cp work/normalized/extract-report.json work/dist/extract-report.json
+          printf '%s\n' "$SOURCE_SHA" > work/source.sha256
+          printf 'source_sha256=%s\nnormalized_sha256=%s\nselected_member=%s\ntransformations=%s\n' \
+            "$SOURCE_SHA" \
+            "$(sha256sum work/system.raw | awk '{print $1}')" \
+            "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("selected_member") or "direct-payload")' work/normalized/extract-report.json)" \
+            "$(python3 -c 'import json,sys; print(",".join(json.load(open(sys.argv[1]))["transformations"]) or "none")' work/normalized/extract-report.json)" \
+            > work/dist/source-provenance.txt
+          cp work/source.sha256 work/dist/source.sha256
+          FS="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["filesystem_hint"])' work/normalized/extract-report.json)"
+          case "$FS" in
+            ext4|erofs) printf 'FS=%s\n' "$FS" | tee work/fs.txt ;;
+            *)
+              # Accept every payload, including F2FS and future/unknown formats.
+              # If this runner cannot safely edit its filesystem, preserve and publish it unchanged.
+              printf 'FS=%s\n' "$FS" | tee work/fs.txt
+              echo "Filesystem '$FS' accepted in passthrough mode; no filesystem-level edits will be attempted."
+              ;;
           esac
-          if [ -d ex ]; then
-            # Prefer explicit system image names, rather than blindly selecting the largest member.
-            candidates="$(find ex -type f -printf '%s\t%p\n' | sort -rn)"
-            selected=""
-            while IFS="$(printf '\t')" read -r size path; do
-              name="$(basename "$path" | tr '[:upper:]' '[:lower:]')"
-              case "$name" in system.img|system.raw|system|system.ext4|system.erofs) selected="$path"; break;; esac
-            done <<EOF
-          $candidates
-          EOF
-            if [ -z "$selected" ]; then
-              selected="$(printf '%s\n' "$candidates" | head -1 | cut -f2-)"
-            fi
-            [ -n "$selected" ] || { echo "::error::Archive contains no file candidates"; exit 1; }
-            cp "$selected" cand.bin
-          fi
-          for i in 1 2 3 4 5; do
-            m="$(file -b cand.bin)"; magic="$(head -c4 cand.bin | xxd -p)"
-            if echo "$m" | grep -qi 'XZ'; then xz -dc cand.bin > n && mv n cand.bin; continue; fi
-            if echo "$m" | grep -qi 'gzip'; then gzip -dc cand.bin > n && mv n cand.bin; continue; fi
-            if echo "$m" | grep -qi 'LZ4'; then lz4 -dc cand.bin > n && mv n cand.bin; continue; fi
-            if [ "$magic" = "3aff26ed" ]; then simg2img cand.bin n && mv n cand.bin; continue; fi
-            break
-          done
-          mv cand.bin system.raw
-          rm -rf gsi.src ex
-          echo "normalised: $(du -h system.raw | cut -f1)  type: $(file -b system.raw)"
-          ext4="$(dd if=system.raw bs=1 skip=1080 count=2 2>/dev/null | xxd -p)"
-          erofs="$(dd if=system.raw bs=1 skip=1024 count=4 2>/dev/null | xxd -p)"
-          if [ "$ext4" = "53ef" ]; then echo "FS=ext4" | tee fs.txt
-          elif [ "$erofs" = "e2e1f5e0" ]; then echo "FS=erofs" | tee fs.txt
-          else echo "FS=unknown" | tee fs.txt; echo "::error::candidate is not recognized as ext4/erofs"; exit 1; fi
+          echo "source SHA256: $SOURCE_SHA"
+          echo "normalized SHA256: $(sha256sum work/system.raw | awk '{print $1}')"
+          echo "filesystem: $FS"
+          echo "transformations: $(cat work/dist/source-provenance.txt)"
 
       - name: Apply A31 system recipe
         env:
@@ -186,16 +183,18 @@ jobs:
             mv extracted sysroot
             echo "SRC=tree" > src.txt
           else
-            echo "::error::Unsupported filesystem; refusing unchanged-image masquerade"
-            exit 1
+            echo "SRC=passthrough" > src.txt
+            echo "Accepted filesystem '$FS' without mounting or modifying the payload."
           fi
-          echo "root entries:"; sudo ls sysroot | head
+          if grep -qE "SRC=(mount|tree)$" src.txt; then
+            echo "root entries:"; sudo ls sysroot | head
+          fi
           if grep -qE "SRC=(mount|tree)$" src.txt; then
             # Density is applied once by the compatibility engine; avoid duplicate edits.
             # overlay slot: drop any RRO APKs we ship into /product/overlay
-            if ls kit/gsi/a31-overlays/*.apk >/dev/null 2>&1; then
+            if ls ../kit/gsi/a31-overlays/*.apk >/dev/null 2>&1; then
               sudo mkdir -p sysroot/product/overlay
-              sudo cp kit/gsi/a31-overlays/*.apk sysroot/product/overlay/ && echo "added overlays"
+              sudo cp ../kit/gsi/a31-overlays/*.apk sysroot/product/overlay/ && echo "added overlays"
             fi
           fi
 
@@ -211,12 +210,54 @@ jobs:
             sudo env SYSROOT=sysroot LCD_DENSITY="$LCD_DENSITY" python3 ../kit/gsi/compat_engine.py
             sudo chown "$USER":"$USER" compat-report.json
             cp compat-report.json dist-compat-report.json
-            # Keep the detailed report in the workspace, but do not print it into the Actions summary.
+            sudo python3 ../kit/tools/apex_audit.py sysroot --report apex-audit.json > apex-audit.stdout
+            sudo chown "$USER":"$USER" apex-audit.json
+            cp apex-audit.json dist-apex-audit.json
+            # Keep detailed reports in the workspace/artifact, not the Actions summary.
           else
-            echo "Compatibility stages were skipped only if no extracted writable tree was available."
-            echo '{"stages":[{"stage":"all","status":"skipped","reason":"image passthrough or mount unavailable"}]}' > dist-compat-report.json
+            echo "Compatibility stages were skipped because this filesystem is preserved unchanged."
+            echo '{"stages":[{"stage":"all","status":"skipped","reason":"filesystem passthrough; tree editing is unsupported"}]}' > dist-compat-report.json
+            echo '{"schema":"a31-apex-audit-v1","count":0,"items":[],"status":"not-run-filesystem-passthrough"}' > dist-apex-audit.json
+          fi
+          cp dist-compat-report.json dist/compat-report.json
+          cp dist-apex-audit.json dist/apex-audit.json
+          # Three evidence-gated repair rounds. Only the missing INTERNET -> inet
+          # permission mapping is modified; HAL/linker/APEX/BPF findings stay review-only
+          # unless matching vendor and exact kernel-config evidence is supplied.
+          if grep -qE "SRC=(mount|tree)$" src.txt; then
+            sudo mkdir -p repair-backups
+            # Compare with the published A31 SM-A315F Lumi donor vendor image.
+            curl -fL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 900 \
+              -o vendor_a31_lumi.img.gz "https://github.com/Mouhamad10/oneos-a31/releases/download/vendor-lumi-ext4-v1/vendor_a31_lumi.img.gz"
+            echo "a4c0fa5756b62c7e4d55940aed2bdf33cd4077dd89c8fbc93b1365b73d0c76df  vendor_a31_lumi.img.gz" | sha256sum -c -
+            gzip -dc vendor_a31_lumi.img.gz > vendor_a31_lumi.img
+            sudo mkdir -p vendor-root
+            sudo mount -t ext4 -o loop,ro,noload vendor_a31_lumi.img vendor-root
+            sudo python3 ../kit/tools/a31_system_repair.py sysroot \
+              --apply-safe-inet --backup-dir repair-backups --vendor-tree vendor-root --kernel-defconfig ../kit/evidence/a31-a315f-a31_defconfig --report-dir repair-reports
+            sudo umount vendor-root
+            rm -f vendor_a31_lumi.img vendor_a31_lumi.img.gz
+            sudo chown -R "$USER":"$USER" repair-reports repair-backups
+            mkdir -p dist/repair-reports dist/repair-backups
+            cp -a repair-reports/. dist/repair-reports/
+            if find repair-backups -type f -print -quit | grep -q .; then cp -a repair-backups/. dist/repair-backups/; fi
+          else
+            mkdir -p dist/repair-reports
+            echo '{"status":"skipped","reason":"filesystem passthrough; no tree edits or audits"}' > dist/repair-reports/summary.json
           fi
 
+      - name: Upload A31 compatibility reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: a31-system-audit-reports
+          path: |
+            work/dist/compat-report.json
+            work/dist/apex-audit.json
+            work/dist/repair-reports/*.json
+            work/dist/source-provenance.txt
+            work/dist/source.sha256
+          if-no-files-found: error
+          retention-days: 30
       - name: Repack image-only output
         env:
           LABEL: ${{ github.event.inputs.label || 'gsi' }}
@@ -247,8 +288,13 @@ jobs:
           PY
             if [ "$FMT" = "erofs" ]; then
               sudo mkfs.erofs -zlz4hc "$OUT.img" sysroot
+              # Build both requested codecs from the same immutable sysroot.
+              sudo mkfs.erofs -zlz4 "$OUT-lz4.img" sysroot
             else
-              sudo truncate -s 7G "$OUT.img"
+              TREE_BYTES="$(sudo du -sb sysroot | awk '{print $1}')"
+              IMAGE_BYTES=$((TREE_BYTES + TREE_BYTES / 5 + 268435456))
+              IMAGE_BYTES=$(( (IMAGE_BYTES + 1048575) / 1048576 * 1048576 ))
+              sudo truncate -s "$IMAGE_BYTES" "$OUT.img"
               sudo mkfs.ext4 -F "$OUT.img"
               mkdir -p extroot
               sudo mount -o loop,rw "$OUT.img" extroot
@@ -257,16 +303,25 @@ jobs:
               sudo resize2fs -M "$OUT.img"
             fi
             if grep -q "SRC=mount$" src.txt; then sudo umount sysroot || true; fi
+          elif grep -q "SRC=passthrough$" src.txt; then
+            cp system.raw "$OUT.img"
+            echo "Passthrough image retained byte-for-byte; filesystem-specific edits/repacking were skipped."
           else
-            echo "::error::No extracted source tree to repack"; exit 1
+            echo "::error::No extracted source tree or passthrough payload"; exit 1
           fi
           rm -f system.raw
           sudo chown "$USER" "$OUT.img" 2>/dev/null || true
+          if [ -s "$OUT-lz4.img" ]; then sudo chown "$USER" "$OUT-lz4.img" 2>/dev/null || true; fi
           test -s "$OUT.img" || { echo "::error::output image is empty"; exit 1; }
+          if grep -qE "SRC=(mount|tree)$" src.txt && [ "$FMT" = "erofs" ]; then test -s "$OUT-lz4.img" || { echo "::error::LZ4 output image is empty"; exit 1; }; fi
           OUTTYPE="$(file -b "$OUT.img")"
           echo "FINAL $(ls -lh "$OUT.img" | awk '{print $5}')  type: $OUTTYPE"
-          # Content-level verification: mount the rebuilt image read-only and confirm the requested density survived.
-          sudo mkdir -p verify-root
+          if grep -q "SRC=passthrough$" src.txt; then
+            test "$(sha256sum "$OUT.img" | cut -d' ' -f1)" = "$(python3 -c 'import json;print(json.load(open("normalized/extract-report.json"))["output_sha256"])')"
+            echo "Passthrough SHA256 verified; no mount, edit, or format conversion attempted."
+          else
+            # Content-level verification: mount the rebuilt image read-only and confirm density + full manifest.
+            sudo mkdir -p verify-root
           if [ "$FMT" = "erofs" ]; then
             echo "$OUTTYPE" | grep -qi erofs || { echo "::error::expected EROFS output"; exit 1; }
             sudo mount -t erofs -o loop,ro "$OUT.img" verify-root || { echo "::error::output EROFS mount verification failed"; exit 1; }
@@ -297,22 +352,61 @@ jobs:
           if missing or extra or changed:
               print("Mismatch samples:",missing[:10],extra[:10],changed[:10]); sys.exit(1)
           PY
-          sudo umount verify-root
-          echo "Verified read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS)."
+            sudo umount verify-root
+            echo "Verified LZ4HC read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS)."
+            if [ "$FMT" = "erofs" ]; then
+              sudo mkdir -p verify-root-lz4
+              sudo mount -t erofs -o loop,ro "$OUT-lz4.img" verify-root-lz4 || { echo "::error::output LZ4 EROFS mount verification failed"; exit 1; }
+              if ! sudo grep -Rqs --include=build.prop "^ro.sf.lcd_density=$LCD_DENSITY$" verify-root-lz4; then
+                sudo umount verify-root-lz4 || true
+                echo "::error::density property missing from LZ4 rebuilt image"; exit 1
+              fi
+              VERIFIED_PROPS_LZ4="$(sudo find verify-root-lz4 -type f -name build.prop | wc -l)"
+              [ "$VERIFIED_PROPS_LZ4" -gt 0 ] || { sudo umount verify-root-lz4; echo "::error::no build.prop found in LZ4 image"; exit 1; }
+              sudo python3 - source-manifest.json verify-root-lz4 <<'PY'
+          import hashlib,json,os,sys
+          expected_file,root=sys.argv[1:]
+          expected=json.load(open(expected_file)); actual={}
+          for base,dirs,files in os.walk(root,followlinks=False):
+              for name in dirs+files:
+                  p=os.path.join(base,name); rel=os.path.relpath(p,root)
+                  if os.path.islink(p): actual[rel]={"type":"link","target":os.readlink(p)}
+                  elif os.path.isfile(p):
+                      h=hashlib.sha256()
+                      with open(p,"rb") as f:
+                          for b in iter(lambda:f.read(1024*1024),b""): h.update(b)
+                      actual[rel]={"type":"file","sha256":h.hexdigest()}
+          missing=sorted(set(expected)-set(actual)); extra=sorted(set(actual)-set(expected)); changed=sorted(k for k in expected.keys()&actual.keys() if expected[k]!=actual[k])
+          print(f"LZ4 manifest: expected={len(expected)} actual={len(actual)} missing={len(missing)} extra={len(extra)} changed={len(changed)}")
+          if missing or extra or changed:
+              print("LZ4 mismatch samples:",missing[:10],extra[:10],changed[:10]); sys.exit(1)
+          PY
+              sudo umount verify-root-lz4
+              echo "Verified LZ4 read-only mount, density=$LCD_DENSITY, and complete file/link content manifest (build.prop files: $VERIFIED_PROPS_LZ4)."
+            fi
+          fi
           mkdir -p dist
           mv "$OUT.img" dist/
+          if [ -s "$OUT-lz4.img" ]; then mv "$OUT-lz4.img" dist/; fi
           echo "$OUT" > outname.txt
-          echo "## A31 image-only result" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Output: **$OUT.img**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Filesystem: **$(cat fs.txt)**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Format: **$FMT**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Compression: **EROFS lz4hc (high compression)** when EROFS output is selected and a tree is available." >> "$GITHUB_STEP_SUMMARY"
+          if grep -q "SRC=passthrough$" src.txt; then
+            echo "## GSI passthrough image" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Output: **$OUT.img**" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Input filesystem: **$(cat fs.txt)**" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Original normalized payload preserved byte-for-byte; no filesystem edits or boot claim." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## A31 rebuilt system image" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Outputs: **$OUT.img** (LZ4HC) and **$OUT-lz4.img** (LZ4) when EROFS is selected." >> "$GITHUB_STEP_SUMMARY"
+            echo "- Source filesystem: **$(cat fs.txt)**" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Output format: **$FMT**" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Both EROFS variants are mounted read-only and checked against the same complete content/link manifest." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload image only
         uses: actions/upload-artifact@v4
         with:
           name: a31-system-image
-          path: work/dist/*.img
+          path: work/dist/*
           if-no-files-found: error
 
       - name: Mirror a direct link (GoFile)
@@ -321,20 +415,22 @@ jobs:
           set +e
           cd work
           OUT="$(cat outname.txt)"
-          F="dist/$OUT.img"
-          [ -s "$F" ] || { echo "No image in dist to mirror"; exit 0; }
-          SZ=$(ls -lh "$F" | awk '{print $5}')
-          SHA=$(sha256sum "$F" | cut -d' ' -f1)
-          echo ">> uploading $F ($SZ) to GoFile ..."
-          SRV=$(curl -s https://api.gofile.io/servers | grep -oE '"name":"[a-z0-9-]+"' | head -1 | cut -d'"' -f4)
-          [ -z "$SRV" ] && SRV=store1
-          R=$(curl -s --retry 3 --retry-delay 5 -F "file=@$F" "https://${SRV}.gofile.io/contents/uploadfile")
-          GF=$(echo "$R" | grep -oE '"downloadPage":"[^"]+"' | head -1 | cut -d'"' -f4)
-          {
-            echo ""
-            echo "### Direct download"
-            if [ -n "$GF" ]; then echo "- **GoFile:** $GF ($SZ)"; else echo "- GoFile upload failed; GitHub artifact remains available."; fi
-            echo ""
-            echo "SHA256: `$SHA`"
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "GF=$GF"
+          for F in "dist/$OUT.img" "dist/$OUT-lz4.img"; do
+            [ -s "$F" ] || continue
+            SZ=$(ls -lh "$F" | awk '{print $5}')
+            SHA=$(sha256sum "$F" | cut -d' ' -f1)
+            echo ">> uploading $F ($SZ) to GoFile ..."
+            SRV=$(curl -s https://api.gofile.io/servers | grep -oE '"name":"[a-z0-9-]+"' | head -1 | cut -d'"' -f4)
+            [ -z "$SRV" ] && SRV=store1
+            R=$(curl -fsS --connect-timeout 30 --max-time 900 --retry 2 --retry-all-errors --retry-delay 10 -F "file=@$F" "https://${SRV}.gofile.io/contents/uploadfile")
+            GF=$(echo "$R" | grep -oE '"downloadPage":"[^"]+"' | head -1 | cut -d'"' -f4)
+            {
+              echo ""
+              echo "### Direct download — $(basename "$F")"
+              if [ -n "$GF" ]; then echo "- **GoFile:** $GF ($SZ)"; else echo "- GoFile upload failed; GitHub artifact remains available."; fi
+              printf 'SHA256: %s\n' "$SHA"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "$(basename "$F") GF=$GF SHA256=$SHA"
+          done
+
+# Fresh donor-aware regression run after HAL ABI scope fix and symlink-aware BPF inventory.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bounded GSI payload extraction/normalization. Never expands archive paths."""
-import argparse, gzip, hashlib, json, lzma, pathlib, shutil, subprocess, sys, tarfile, tempfile, zipfile
+import argparse, bz2, gzip, hashlib, json, lzma, pathlib, shutil, subprocess, sys, tarfile, tempfile, zipfile
 try:
  from .gsi_prepare import choose, fs_type
 except ImportError:
@@ -25,19 +25,45 @@ def copy_stream_bounded(src,dst,limit=MAX_BYTES):
 def bounded_copy(src,dst,limit=MAX_BYTES):
  with open(src,'rb') as i:return copy_stream_bounded(i,dst,limit)
 def is_tar_payload(src):
- p=pathlib.Path(src)
- if p.stat().st_size<262:return False
- with p.open('rb') as f:
-  f.seek(257)
-  return f.read(5)==b'ustar'
+ # Use Python's tar parser rather than the ustar magic alone: this also
+ # recognizes legacy V7 tar headers while deliberately leaving compressed
+ # tar streams to the normal gzip/bzip2/xz normalization stages.
+ try:
+  with tarfile.open(src,'r:') as archive:
+   # tarfile can treat an arbitrary non-tar byte stream as an empty archive;
+   # require at least one parsed member before classifying the input as TAR.
+   return bool(archive.getmembers())
+ except (tarfile.TarError,OSError,EOFError):
+  return False
 def is_7z(src):
  if not shutil.which('7z'):return False
+ with open(src,'rb') as f:
+  if f.read(6)!=bytes.fromhex('377abcaf271c'):return False
  r=subprocess.run(['7z','l','-slt',str(src)],capture_output=True,text=True)
  return r.returncode==0 and 'Type = 7z' in r.stdout
+def choose_archive_member(entries):
+ # Prefer one unambiguous canonical Android system-image member. Multiple
+ # canonical paths are ambiguous even when their basenames are identical.
+ names=[name for name,size in entries]
+ canonical=[name for name in names if pathlib.PurePosixPath(name).name.lower() in
+            ('system.img','system.img.xz','system.img.gz','system.img.lz4','system.img.7z')]
+ if len(canonical)==1:return canonical[0]
+ if len(canonical)>1:raise ValueError('archive contains multiple canonical system image members')
+ # Otherwise use plausible image payloads, then the largest non-metadata file.
+
+ excluded=('readme','changelog','checksum','sha256','md5','manifest','metadata','license','notice')
+ candidates=[(name,size) for name,size in entries
+             if not any(token in pathlib.PurePosixPath(name).name.lower() for token in excluded)
+             and pathlib.PurePosixPath(name).suffix.lower() in ('.img','.bin','.raw','.sparse','.xz','.gz','.lz4','.7z')]
+ if not candidates:
+  candidates=[(name,size) for name,size in entries
+              if not any(token in pathlib.PurePosixPath(name).name.lower() for token in excluded)]
+ if not candidates:raise ValueError('archive contains no usable file payload')
+ return sorted(candidates,key=lambda item:(-item[1],len(item[0]),item[0]))[0][0]
 def archive_member(src,dst,limit=MAX_BYTES):
  if zipfile.is_zipfile(src):
   with zipfile.ZipFile(src) as z:
-   infos=[x for x in z.infolist() if not x.is_dir()];name=choose([x.filename for x in infos])
+   infos=[x for x in z.infolist() if not x.is_dir()];name=choose_archive_member([(x.filename,x.file_size) for x in infos])
    matches=[x for x in infos if x.filename==name]
    if len(matches)!=1:raise ValueError('ambiguous or duplicate archive member')
    info=matches[0]
@@ -46,7 +72,7 @@ def archive_member(src,dst,limit=MAX_BYTES):
    return name
  if is_tar_payload(src):
   with tarfile.open(src,'r:*') as t:
-   infos=[m for m in t.getmembers() if m.isfile()];name=choose([m.name for m in infos])
+   infos=[m for m in t.getmembers() if m.isfile()];name=choose_archive_member([(m.name,m.size) for m in infos])
    matches=[m for m in infos if m.name==name]
    if len(matches)!=1:raise ValueError('ambiguous or duplicate archive member')
    m=matches[0]
@@ -66,7 +92,7 @@ def archive_member(src,dst,limit=MAX_BYTES):
      k,v=line.split(' = ',1);record[k]=v
    if record:records.append(record)
    files=[r for r in records if r.get('Folder')!='+' and r.get('Path') and r.get('Size','').isdigit() and r.get('Path')!=str(src)]
-   name=choose([r['Path'] for r in files])
+   name=choose_archive_member([(r['Path'],int(r['Size'])) for r in files])
    matches=[r for r in files if r.get('Path')==name]
    if len(matches)!=1:raise ValueError('ambiguous or duplicate 7z member')
    if int(matches[0]['Size'])>limit:raise ValueError('archive member exceeds size limit')
@@ -116,12 +142,23 @@ def normalize(src,outdir,limit=MAX_BYTES):
   for idx in range(MAX_STEPS):
    with current.open('rb') as f:h=f.read(8)
    nxt=work/f'normalized_{idx}'
-   if h.startswith(b'\xfd7zXZ\x00'):
+   if zipfile.is_zipfile(current) or is_tar_payload(current) or is_7z(current):
+    selected=archive_member(current,nxt,limit)
+    member=(member+'!'+selected) if member else selected
+    label='nested_archive_member'
+   elif h.startswith(b'\xfd7zXZ\x00'):
     with lzma.open(current,'rb') as op:copy_stream_bounded(op,nxt,limit)
     label='xz'
    elif h.startswith(b'\x1f\x8b'):
     with gzip.open(current,'rb') as op:copy_stream_bounded(op,nxt,limit)
     label='gzip'
+   elif h.startswith(b'BZh'):
+    with bz2.open(current,'rb') as op:copy_stream_bounded(op,nxt,limit)
+    label='bzip2'
+   elif h[:4]==bytes.fromhex('28b52ffd'):
+    if not shutil.which('zstd'):raise RuntimeError('zstd unavailable')
+    run_bounded(['zstd','-d','-c',str(current)],nxt,limit)
+    label='zstd'
    elif h[:4]==bytes.fromhex('3aff26ed'):
     sparse_size(current,limit)
     if not shutil.which('simg2img'):raise RuntimeError('simg2img unavailable')

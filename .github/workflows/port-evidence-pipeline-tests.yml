@@ -2,6 +2,9 @@ name: Port Evidence Pipeline Tests
 on:
   push:
     paths:
+      - 'tools/a31_system_repair.py'
+      - 'tests/test_a31_system_repair.py'
+      - 'docs/a31-system-repair-rounds.md'
       - 'tools/port_pipeline.py'
       - 'tools/port_log_analyzer.py'
       - 'tools/evidence_correlator.py'
@@ -10,16 +13,26 @@ on:
       - 'tools/vintf_compare.py'
       - 'tools/elf_symbol_compare.py'
       - 'tools/linker_namespace_audit.py'
-      - 'tools/linker_namespace_audit.py'
       - 'tests/test_port_pipeline.py'
       - 'tests/test_subsystem_intelligence.py'
       - 'tests/test_vintf_compare.py'
       - 'tests/test_elf_symbol_compare.py'
       - 'tests/test_linker_namespace_audit.py'
-      - 'tests/test_linker_namespace_audit.py'
+      - 'tools/gsi_extract.py'
+      - 'tools/gsi_prepare.py'
+      - 'tests/test_gsi_extract.py'
+      - 'tools/apex_audit.py'
+      - 'tests/test_apex_audit.py'
+      - 'tests/test_gsi_workflow.py'
+      - 'gsi/compat_engine.py'
+      - 'gsi/tests/test_compat_engine.py'
+      - '.github/workflows/gsi-port.yml'
       - '.github/workflows/port-evidence-pipeline-tests.yml'
   pull_request:
     paths:
+      - 'tools/a31_system_repair.py'
+      - 'tests/test_a31_system_repair.py'
+      - 'docs/a31-system-repair-rounds.md'
       - 'tools/port_pipeline.py'
       - 'tools/port_log_analyzer.py'
       - 'tools/evidence_correlator.py'
@@ -27,10 +40,20 @@ on:
       - 'tools/subsystem_intelligence.py'
       - 'tools/vintf_compare.py'
       - 'tools/elf_symbol_compare.py'
+      - 'tools/linker_namespace_audit.py'
       - 'tests/test_port_pipeline.py'
       - 'tests/test_subsystem_intelligence.py'
       - 'tests/test_vintf_compare.py'
       - 'tests/test_elf_symbol_compare.py'
+      - 'tests/test_linker_namespace_audit.py'
+      - 'tools/gsi_extract.py'
+      - 'tools/gsi_prepare.py'
+      - 'tests/test_gsi_extract.py'
+      - 'tools/apex_audit.py'
+      - 'tests/test_apex_audit.py'
+      - 'gsi/compat_engine.py'
+      - 'gsi/tests/test_compat_engine.py'
+      - '.github/workflows/gsi-port.yml'
       - '.github/workflows/port-evidence-pipeline-tests.yml'
 jobs:
   tests:
@@ -40,9 +63,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python -m pip install pyyaml
       - run: sudo apt-get update && sudo apt-get install -y binutils
       - run: python -m unittest discover -s tests -p 'test_port_pipeline.py' -v
       - run: python -m unittest discover -s tests -p 'test_subsystem_intelligence.py' -v
       - run: python -m unittest discover -s tests -p 'test_vintf_compare.py' -v
       - run: python -m unittest discover -s tests -p 'test_elf_symbol_compare.py' -v
       - run: python -m unittest discover -s tests -p 'test_linker_namespace_audit.py' -v
+      - run: python -m unittest discover -s tests -p 'test_a31_system_repair.py' -v
+      - run: python -m unittest discover -s tests -p 'test_gsi_extract.py' -v
+      - run: python -m unittest discover -s tests -p 'test_apex_audit.py' -v
+      - run: python -m unittest discover -s tests -p 'test_gsi_workflow.py' -v
