@@ -1272,7 +1272,7 @@ jobs:
           s = p.read_text()
           old = chr(9) + chr(9) + "return atomic_set(&hif_ctrl->wakeup_src, value);"
           if old in s:
-              new = chr(9) + chr(9) + "atomic_set(&hif_ctrl->wakeup_src, value);" + chr(10) + chr(9) + chr(9) + "return 0;"
+              new = chr(9) + chr(9) + "atomic_set(&hif_ctrl->wakeup_src, value);" + ";" + chr(10) + chr(9) + chr(9) + "return 0;"
               s = s.replace(old, new, 1)
               p.write_text(s)
           elif "return atomic_set(&hif_ctrl->wakeup_src, value);" in s:
@@ -1289,6 +1289,32 @@ jobs:
                   "#include <linux/device.h>" + chr(10) +
                   "struct device *pmic_device_create(void *drvdata, const char *fmt);" + chr(10) +
                   "void pmic_device_destroy(dev_t devt);" + chr(10) +
+                  "#endif" + chr(10)
+              )
+          # PMIC attribute wrappers are part of the Samsung PMIC class API.
+          p = Path("include/linux/regulator/pmic_class.h")
+          p.write_text(
+              "/* SPDX-License-Identifier: GPL-2.0 */" + chr(10) +
+              "#ifndef _LINUX_REGULATOR_PMIC_CLASS_H" + chr(10) +
+              "#define _LINUX_REGULATOR_PMIC_CLASS_H" + chr(10) +
+              "#include <linux/device.h>" + chr(10) +
+              "struct pmic_device_attribute { struct device_attribute dev_attr; };" + chr(10) +
+              "#define PMIC_ATTR(_name, _mode, _show, _store) { .dev_attr = __ATTR(_name, _mode, _show, _store) }" + chr(10) +
+              "struct device *pmic_device_create(void *drvdata, const char *fmt);" + chr(10) +
+              "void pmic_device_destroy(dev_t devt);" + chr(10) +
+              "#endif" + chr(10)
+          )
+
+          # The A41 tree's S2MU106 flashlight uses this single board hook from
+          # the absent optional USB-PD extension header; declare its ABI.
+          p = Path("include/linux/usb/typec/slsi/common/usbpd_ext.h")
+          p.parent.mkdir(parents=True, exist_ok=True)
+          if not p.exists():
+              p.write_text(
+                  "/* SPDX-License-Identifier: GPL-2.0 */" + chr(10) +
+                  "#ifndef _LINUX_USBPD_EXT_H" + chr(10) +
+                  "#define _LINUX_USBPD_EXT_H" + chr(10) +
+                  "void pdo_ctrl_by_flash(int enable);" + chr(10) +
                   "#endif" + chr(10)
               )
           print("Applied DPMAIF atomic and restored PMIC class API header")
