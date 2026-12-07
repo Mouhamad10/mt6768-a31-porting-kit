@@ -834,6 +834,7 @@ jobs:
           # Targeted fixes for the exact diagnostics from the previous A41 compile.
           python3 - <<'PY'
           from pathlib import Path
+          import re
           nl = chr(10)
 
           # The restored 4.14.186 random.h donor predates the split prandom.h
