@@ -902,6 +902,101 @@ jobs:
           p.write_text(s)
           print("Adapted vsprintf pointer-key readiness callback to A41 4.14 RNG API")
 
+          # The Exynos MUIC interface overlay does not include A41's parameter
+          # declarations; restore the header that owns get_pdic_info().
+          p = Path("drivers/muic/common/muic_manager.c")
+          s = p.read_text()
+          anchor = "#include <linux/muic/common/muic_interface.h>"
+          include = "#include <linux/muic/common/muic_param.h>"
+          if s.count(anchor) != 1:
+              raise SystemExit("ERROR: MUIC manager interface include anchor is not unique")
+          if include not in s:
+              s = s.replace(anchor, include + chr(10) + anchor, 1)
+          p.write_text(s)
+
+          # A weak fallback implementation makes the function symbol non-NULL
+          # even when no platform override exists; calling it selects the weak
+          # default or the strong platform implementation at link time.
+          p = Path("drivers/misc/mediatek/ccci_util/ccci_util_lib_sys.c")
+          s = p.read_text()
+          old = """\tif (ccci_get_plat_ft_inf) {
+          \t\tCCCI_UTIL_INF_MSG("using platform setting\\n");
+          \t\treturn (ssize_t)ccci_get_plat_ft_inf(buf, 4095);
+          \t}
+          \t/* Enter here means using default setting */
+          \treturn (ssize_t)ccci_get_plat_ft_inf(buf, 4095);"""
+          new = """\treturn (ssize_t)ccci_get_plat_ft_inf(buf, 4095);"""
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: expected one weak CCCI feature callback test")
+          p.write_text(s.replace(old, new, 1))
+
+          # The userspace ISP_REGISTER_USERKEY structure is only 32 bytes,
+          # while the kernel's internal key-name storage is 128 bytes. Bound
+          # strnlen by the actual input object, not the larger destination size.
+          p = Path("drivers/misc/mediatek/cameraisp/src/mt6768/camera_isp.c")
+          s = p.read_text()
+          old = "static signed int ISP_REGISTER_IRQ_USERKEY(char *userName)"
+          new = "static signed int ISP_REGISTER_IRQ_USERKEY(char *userName, size_t userName_size)"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: ISP user-key function signature is not unique")
+          s = s.replace(old, new, 1)
+          old = """\tint i = 0;
+          \tint length = 0;
+
+          \tif (userName == NULL) {"""
+          new = """\tint i = 0;
+          \tsize_t length = 0;
+
+          \tif (userName == NULL || userName_size == 0) {"""
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: ISP user-key length declaration/guard is not unique")
+          s = s.replace(old, new, 1)
+          old = """\t\t/*get UserName from user space */
+          \t\tlength = strnlen(userName, USERKEY_STR_LEN);
+          \t\tif (length == 0) {
+          \t\t\tLOG_NOTICE("[regUser] userName address is not valid\\n");
+          \t\t\treturn key;
+          \t\t}
+
+          \t\t/*user key len at most 128*/
+          \t\tlength = (length > USERKEY_STR_LEN) ? USERKEY_STR_LEN : length;
+
+          \t\tspin_lock((spinlock_t *)(&SpinLock_UserKey));
+          \t\t/*check String length, add end */
+          \t\tif (length == USERKEY_STR_LEN) {
+          \t\t\t/*string length too long */
+          \t\t\tuserName[length - 1] = '\\0';
+          \t\t\tif (IspInfo.DebugMask & ISP_DBG_INT) {
+          \t\t\t\tpr_debug(" [regUser] userName(%s) is too long (>%d)\\n",
+          \t\t\t\t\t\tuserName, USERKEY_STR_LEN);
+          \t\t\t}
+          \t\t}"""
+          new = """\t\t/* Bound the scan to the actual userspace structure field. */
+          \t\tlength = strnlen(userName, userName_size);
+          \t\tif (length == 0) {
+          \t\t\tLOG_NOTICE("[regUser] userName address is not valid\\n");
+          \t\t\treturn key;
+          \t\t}
+
+          \t\tspin_lock((spinlock_t *)(&SpinLock_UserKey));
+          \t\t/* Force termination if userspace filled the entire field. */
+          \t\tif (length == userName_size) {
+          \t\t\tuserName[userName_size - 1] = '\\0';
+          \t\t\tif (IspInfo.DebugMask & ISP_DBG_INT) {
+          \t\t\t\tpr_debug(" [regUser] userName(%s) is too long (>%u)\\n",
+          \t\t\t\t\t\tuserName, (unsigned int)userName_size);
+          \t\t\t}
+          \t\t}"""
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: ISP user-key overread block is not unique")
+          s = s.replace(old, new, 1)
+          old = "userKey = ISP_REGISTER_IRQ_USERKEY(RegUserKey.userName);"
+          new = "userKey = ISP_REGISTER_IRQ_USERKEY(RegUserKey.userName, sizeof(RegUserKey.userName));"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: ISP user-key call site is not unique")
+          p.write_text(s.replace(old, new, 1))
+          print("Fixed MUIC declaration visibility, weak CCCI callback check, and ISP user-key overread")
+
           # This branch's MUIC sysfs implementation belongs to a different
           # muic_platform_data ABI. The core notifier/manager remain enabled;
           # omit only the incompatible optional sysfs object (header stubs stay valid).
