@@ -1238,36 +1238,21 @@ jobs:
           p.parent.mkdir(parents=True, exist_ok=True)
           p.write_text("#ifndef PMIC_CLASS_H\n#define PMIC_CLASS_H\n\n#if IS_ENABLED(CONFIG_DRV_SAMSUNG_PMIC)\nextern struct device *pmic_device_create(void *drvdata, const char *fmt);\nextern void pmic_device_destroy(dev_t devt);\n\nstruct pmic_device_attribute {\n\tstruct device_attribute dev_attr;\n};\n\n#define PMIC_ATTR(_name, _mode, _show, _store)\t\\\n\t{ .dev_attr = __ATTR(_name, _mode, _show, _store) }\n#else\n#define pmic_device_create(a, b)\t\t(-1)\n#define pmic_device_destroy(a)\t\tdo { } while (0)\n#endif\n\n#endif /* PMIC_CLASS_H */\n")
 
-          # flashlights-s2mu106.c includes usbpd_ext.h but does not use any
-          # declaration from it. This A41 tree lacks that unrelated PD helper;
-          # the actual MUIC API is supplied by s2mu106-muic.h.
+          # Drop an unused Samsung PD header include; normalize whitespace/line endings.
           p = Path("drivers/misc/mediatek/flashlight/flashlights-s2mu106.c")
+          lines = p.read_text().splitlines()
+          lines = [line for line in lines if "linux/usb/typec/slsi/common/usbpd_ext.h" not in line]
+          p.write_text(chr(10).join(lines) + chr(10))
+
+          # atomic_set() returns void. Fix the two known ECCCI helpers explicitly,
+          # preserving their control-flow braces and error paths.
+          p = Path("drivers/misc/mediatek/eccci/hif/ccci_hif_ccif.h")
           s = p.read_text()
-          stale = "#include <linux/usb/typec/slsi/common/usbpd_ext.h>" + chr(10)
-          if stale in s:
-              s = s.replace(stale, "", 1)
+          old = "return atomic_set(&md_ctrl->wakeup_src, value);"
+          if old in s:
+              s = s.replace(old, "atomic_set(&md_ctrl->wakeup_src, value);\n\t\treturn 0;", 1)
               p.write_text(s)
 
-          # atomic_set() is void on ARM64 (WRITE_ONCE statement macro), not
-          # an integer expression. Correct every affected ECCCI HIF inline helper.
-          hif_dir = Path("drivers/misc/mediatek/eccci/hif")
-          for p in hif_dir.glob("*.h"):
-              s = p.read_text()
-              lines = s.splitlines()
-              count = 0
-              for i, line in enumerate(lines):
-                  stripped = line.strip()
-                  if stripped.startswith("return atomic_set(") and stripped.endswith(");"):
-                      indent = line[:len(line) - len(line.lstrip())]
-                      expression = stripped[len("return "):-1]
-                      lines[i] = indent + expression + ";" + ";"
-                      lines.insert(i + 1, indent + "return 0;")
-                      count += 1
-              if count:
-                  p.write_text(chr(10).join(lines) + chr(10))
-                  print("Fixed void atomic_set return in " + str(p) + " (" + str(count) + ")")
-
-          # DPMAIF's inline helper must use braces because atomic_set() is void.
           p = Path("drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.h")
           s = p.read_text()
           old = (
@@ -1283,13 +1268,10 @@ jobs:
               chr(9) + "}" + chr(10) +
               chr(9) + "return -1;"
           )
-          if old in s:
-              s = s.replace(old, new, 1)
-              p.write_text(s)
-          elif "return atomic_set(&hif_ctrl->wakeup_src, value);" in s:
-              raise SystemExit("ERROR: DPMAIF atomic_set return expression remains")
-          elif "if (hif_ctrl) {" not in s:
-              raise SystemExit("ERROR: DPMAIF wakeup helper has unexpected structure")
+          if old not in s:
+              raise SystemExit("ERROR: DPMAIF wakeup helper did not match pristine source")
+          p.write_text(s.replace(old, new, 1))
+          print("Fixed CCIF/DPMAIF atomic_set helpers and removed unused usbpd_ext include")
 
           # Match the implementation to the existing public SCSI API prototype.
           p = Path("drivers/scsi/hosts.c")
