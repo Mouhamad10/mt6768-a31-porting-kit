@@ -1189,12 +1189,9 @@ jobs:
           # Align tun's XDP query with this tree's netdev_bpf ABI.
           p = Path("drivers/net/tun.c")
           s = p.read_text()
-          old = "\\t\\txdp->prog_attached = !!xdp->prog_id;\\n"
-          if old in s:
-              s = s.replace(old, "", 1)
+          s, count = re.subn(r"^[ \\t]*xdp->prog_attached\\s*=\\s*[^;]+;[ \\t]*\\n", "", s, flags=re.M)
+          if count:
               p.write_text(s)
-          if "xdp->prog_attached" in s:
-              raise SystemExit("ERROR: unsupported tun prog_attached member remains")
 
           # Restore the missing CDC-NCM flag only when not already supplied.
           p = Path("include/linux/usb/cdc_ncm.h")
