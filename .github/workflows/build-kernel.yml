@@ -762,8 +762,25 @@ jobs:
           if len(data) < 1000 or b"struct muic_platform_data" not in data or b"is_usb_ready" not in data or b"muic_if" not in data:
               raise SystemExit("ERROR: paired Samsung MUIC platform-data header is invalid")
           p = Path("include/linux/muic/common/muic.h")
+          # Preserve the A41 branch's power-supply extension enum, which is not
+          # part of the generic Exynos850 MUIC platform-data donor.
+          import re
+          original = p.read_text()
+          lsi = re.search(r"enum\\s+power_supply_lsi_property\\s*\\{.*?\\n\\};", original, re.S)
+          if not lsi:
+              raise SystemExit("ERROR: original A41 LSI power-supply enum not found")
+          if b"enum power_supply_lsi_property" not in data:
+              data += b"\\n" + lsi.group(0).encode() + b"\\n"
+          # Keep muic_op_mode in the common MUIC header; the later normalization
+          # step removes its duplicate from muic_interface.h.
+          iface = Path("include/linux/muic/common/muic_interface.h").read_text()
+          opmode = re.search(r"enum\\s+muic_op_mode\\s*\\{.*?\\n\\};", iface, re.S)
+          if not opmode:
+              raise SystemExit("ERROR: donor MUIC op-mode enum not found")
+          if b"enum muic_op_mode" not in data:
+              data += b"\\n" + opmode.group(0).encode() + b"\\n"
           p.write_bytes(data)
-          print(f"Restored matching Samsung MUIC platform-data header ({len(data)} bytes)")
+          print(f"Restored matching Samsung MUIC platform-data header ({len(data)} bytes) plus A41 enum contracts")
           PY
           # Reconcile the A41 MUIC header split: this branch defines the LSI
           # property enum in both mfd/s2mu106.h and common/muic.h. Keep one
