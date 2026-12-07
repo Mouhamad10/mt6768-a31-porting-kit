@@ -362,6 +362,16 @@ jobs:
           print(f"Applied direct PRNG dependencies; neutralized {reads} reads and {writes} write for optional Samsung booster mode")
           PY
           make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
+          # A41 uses the MTK MT6768 vibrator. The S2MU106 haptic child driver
+          # is optional and its public header is absent from this source branch;
+          # leaving it enabled makes the PMIC IRQ driver include a nonexistent API.
+          scripts/config --file out/.config -d VIBRATOR_S2MU106
+          make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc olddefconfig
+          if grep -q '^CONFIG_VIBRATOR_S2MU106=y' out/.config; then
+            echo 'ERROR: unavailable S2MU106 haptic child remained enabled' >&2
+            exit 1
+          fi
+          echo 'Verified optional S2MU106 haptic child disabled; MTK MT6768 vibrator remains unchanged.'
           # The A41 branch has no hall notifier public header/implementation API.
           # Keep the Hall IC driver available, but disable its optional notifier extension.
           scripts/config --file out/.config -d HALL_NOTIFIER
