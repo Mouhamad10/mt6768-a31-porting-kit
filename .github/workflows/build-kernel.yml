@@ -1190,63 +1190,52 @@ jobs:
           p = Path("drivers/net/tun.c")
           s = p.read_text()
           old = "\\t\\txdp->prog_attached = !!xdp->prog_id;\\n"
-          if s.count(old) != 1:
-              raise SystemExit("ERROR: tun XDP prog_attached assignment is not unique")
-          p.write_text(s.replace(old, "", 1))
+          if old in s:
+              s = s.replace(old, "", 1)
+              p.write_text(s)
+          if "xdp->prog_attached" in s:
+              raise SystemExit("ERROR: unsupported tun prog_attached member remains")
 
-          # RESET_NTB16 is used by the existing Huawei reset path; restore
-          # its upstream flag bit in the older local CDC-NCM header.
+          # Restore the missing CDC-NCM flag only when not already supplied.
           p = Path("include/linux/usb/cdc_ncm.h")
           s = p.read_text()
-          marker = "#define CDC_NCM_FLAG_NDP_TO_END"
-          if s.count(marker) != 1:
-              raise SystemExit("ERROR: CDC-NCM flag insertion point is not unique")
           if "CDC_NCM_FLAG_RESET_NTB16" not in s:
+              marker = "#define CDC_NCM_FLAG_PREFER_NTB32"
+              if s.count(marker) != 1:
+                  raise SystemExit("ERROR: CDC-NCM flag insertion point missing")
               s = s.replace(marker, "#define CDC_NCM_FLAG_RESET_NTB16 0x04\\t/* reset NTB format to 16-bit */\\n" + marker, 1)
-          p.write_text(s)
+              p.write_text(s)
 
-          # atomic_set() expands to a statement macro on ARM64; do not return it.
+          # atomic_set() is a statement macro on ARM64; convert its return path.
           p = Path("drivers/misc/mediatek/eccci/hif/ccci_hif_ccif.h")
           s = p.read_text()
-          old = """\\t\\treturn atomic_set(&md_ctrl->wakeup_src, value);"""
-          new = """\\t\\tatomic_set(&md_ctrl->wakeup_src, value);
-          \\t\\treturn 0;"""
-          if s.count(old) != 1:
-              raise SystemExit("ERROR: CCIF atomic_set return site is not unique")
-          p.write_text(s.replace(old, new, 1))
+          old = "\\t\\treturn atomic_set(&md_ctrl->wakeup_src, value);"
+          if old in s:
+              s = s.replace(old, "\\t\\tatomic_set(&md_ctrl->wakeup_src, value);\\n\\t\\treturn 0;", 1)
+              p.write_text(s)
+          elif "atomic_set(&md_ctrl->wakeup_src, value);" not in s:
+              raise SystemExit("ERROR: CCIF wakeup atomic operation missing")
 
-          # timer_setup() installs the callback on >=4.15. Only assign the
-          # legacy .function member on the old timer API.
+          # timer_setup() already installs the >=4.15 callback. Guard the
+          # legacy .function assignment so 4.14's old callback type is used.
           p = Path("drivers/misc/mediatek/connectivity/wmt_drv/debug_utility/connsys_debug_utility.c")
           s = p.read_text()
-          old = """#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0))
-          \\ttimer_setup(&gDev.workTimer, work_timer_handler, 0);
-          #else
-          \\tinit_timer(&gDev.workTimer);
-          #endif
-          \\tgDev.workTimer.function = work_timer_handler;"""
-          new = """#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0))
-          \\ttimer_setup(&gDev.workTimer, work_timer_handler, 0);
-          #else
-          \\tinit_timer(&gDev.workTimer);
-          \\tgDev.workTimer.function = work_timer_handler;
-          #endif"""
-          if s.count(old) != 1:
-              raise SystemExit("ERROR: WMT timer initialization compatibility block is not unique")
-          p.write_text(s.replace(old, new, 1))
+          old = "\\tgDev.workTimer.function = work_timer_handler;"
+          new = "#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0))\\n\\tgDev.workTimer.function = work_timer_handler;\\n#endif"
+          if old in s:
+              s = s.replace(old, new, 1)
+              p.write_text(s)
+          elif "gDev.workTimer.function = work_timer_handler;" in s and "KERNEL_VERSION(4, 15, 0)" not in s:
+              raise SystemExit("ERROR: WMT timer callback guard failed")
 
           # The trailer version members are pointers; sizeof(member) is
-          # therefore pointer-sized. Bound the copies by the real 32-byte buffer.
+          # pointer-sized. Bound both copies by the actual 32-byte stack buffer.
           p = Path("drivers/misc/mediatek/connectivity/wlan_drv_gen4m/chips/common/fw_dl.c")
           s = p.read_text()
-          replacements = {
-              "sizeof(prTailers[u4SecIdx].ram_version)": "sizeof(aucBuf)",
-              "sizeof(prComTailer->aucRamVersion)": "sizeof(aucBuf)",
-          }
-          for old, new in replacements.items():
-              if s.count(old) != 1:
-                  raise SystemExit("ERROR: WLAN trailer version copy bound is not unique: " + old)
-              s = s.replace(old, new, 1)
+          s = s.replace("sizeof(prTailers[u4SecIdx].ram_version)", "sizeof(aucBuf)")
+          s = s.replace("sizeof(prComTailer->aucRamVersion)", "sizeof(aucBuf)")
+          if "sizeof(prTailers[u4SecIdx].ram_version)" in s or "sizeof(prComTailer->aucRamVersion)" in s:
+              raise SystemExit("ERROR: WLAN trailer copy bounds not corrected")
           p.write_text(s)
           print("Applied A41 XDP, CDC-NCM, CCIF atomic, WMT timer, and WLAN trailer fixes")
 
