@@ -1232,6 +1232,35 @@ jobs:
           s = s.replace("sizeof(prTailers[u4SecIdx].ram_version)", "sizeof(aucBuf)")
           s = s.replace("sizeof(prComTailer->aucRamVersion)", "sizeof(aucBuf)")
           p.write_text(s)
+          # The A41 vendor branch carries pmic_class.c but omitted its public
+          # prototype header. Restore the narrow ABI used by that implementation.
+          p = Path("include/linux/regulator/pmic_class.h")
+          p.parent.mkdir(parents=True, exist_ok=True)
+          if not p.exists():
+              p.write_text(
+                  "#ifndef _LINUX_REGULATOR_PMIC_CLASS_H" + chr(10) +
+                  "#define _LINUX_REGULATOR_PMIC_CLASS_H" + chr(10) +
+                  "#include <linux/types.h>" + chr(10) +
+                  "struct device;" + chr(10) +
+                  "struct device *pmic_device_create(void *drvdata, const char *fmt);" + chr(10) +
+                  "void pmic_device_destroy(dev_t devt);" + chr(10) +
+                  "#endif" + chr(10)
+              )
+
+          # atomic_set() is void on ARM64 (WRITE_ONCE statement macro), not
+          # an integer expression. Correct every affected ECCCI HIF inline helper.
+          hif_dir = Path("drivers/misc/mediatek/eccci/hif")
+          for p in hif_dir.glob("*.h"):
+              s = p.read_text()
+              s, count = re.subn(
+                  r"^([ \\t]*)return atomic_set\\(([^;]+)\\);",
+                  lambda m: m.group(1) + "atomic_set(" + m.group(2) + ");" + chr(10) + m.group(1) + "return 0;",
+                  s, flags=re.M
+              )
+              if count:
+                  p.write_text(s)
+                  print("Fixed void atomic_set return in " + str(p) + " (" + str(count) + ")")
+
           print("Applied A41 XDP, CDC-NCM, CCIF atomic, WMT timer, and WLAN trailer fixes")
 
           print("Applied four narrowly scoped A41 compiler fixes")
