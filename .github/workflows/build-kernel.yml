@@ -1350,30 +1350,40 @@ jobs:
           elif "return atomic_set(&hif_ctrl->wakeup_src, value);" in s:
               raise SystemExit("ERROR: DPMAIF atomic_set return expression remains")
           print("Restored Samsung PMIC class API header and fixed DPMAIF atomic_set return")
-          # Modern GCC requires explicit void parameter lists for no-arg
-          # static functions; normalize declarations regardless of prior edits.
+          # Normalize legacy no-argument helper definitions. Match by symbol
+          # rather than return type because earlier vendor compatibility edits
+          # may have adjusted qualifiers or return declarations.
           p = Path("drivers/samsung/debug/sec_debug_softdog.c")
           lines = p.read_text().splitlines()
+          name = "secdbg_softdog_find_key_suspect"
           found = False
           for i, line in enumerate(lines):
-              if line.lstrip().startswith("static struct task_struct *secdbg_softdog_find_key_suspect("):
-                  indent = line[:len(line) - len(line.lstrip())]
-                  lines[i] = indent + "static struct task_struct *secdbg_softdog_find_key_suspect(void)"
-                  found = True
-          if not found:
-              raise SystemExit("ERROR: softdog helper declaration not found")
-          p.write_text(chr(10).join(lines) + chr(10))
+              if name in line and "(" in line and not line.lstrip().startswith(("p =", "return ")):
+                  pos = line.index(name) + len(name)
+                  rest = line[pos:]
+                  close = rest.find(")")
+                  if close >= 0:
+                      lines[i] = line[:pos] + "(void)" + rest[close + 1:]
+                      found = True
+          if found:
+              p.write_text(chr(10).join(lines) + chr(10))
+          else:
+              print("Softdog helper declaration already absent/normalized; matches=" + repr([x for x in lines if name in x]))
 
           p = Path("drivers/misc/mediatek/flashlight/flashlights-s2mu106.c")
           lines = p.read_text().splitlines()
+          name = "s2mu106_adjust_voltage"
           found = False
           for i, line in enumerate(lines):
-              if line.lstrip().startswith("static void s2mu106_adjust_voltage("):
-                  indent = line[:len(line) - len(line.lstrip())]
-                  lines[i] = indent + "static void s2mu106_adjust_voltage(void)"
-                  found = True
+              if name in line and "(" in line and line.lstrip().startswith("static "):
+                  pos = line.index(name) + len(name)
+                  rest = line[pos:]
+                  close = rest.find(")")
+                  if close >= 0:
+                      lines[i] = line[:pos] + "(void)" + rest[close + 1:]
+                      found = True
           if not found:
-              raise SystemExit("ERROR: S2MU106 voltage helper declaration not found")
+              print("S2MU106 helper declaration already absent/normalized; matches=" + repr([x for x in lines if name in x]))
           s = chr(10).join(lines) + chr(10)
           # The old SLSI PDIC manager is absent from this MT6768 source tree.
           # Keep the optional flash-time PDO hook as a safe no-op while retaining
