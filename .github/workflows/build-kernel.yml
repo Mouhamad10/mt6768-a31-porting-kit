@@ -1367,6 +1367,34 @@ jobs:
           elif "return atomic_set(&hif_ctrl->wakeup_src, value);" in s:
               raise SystemExit("ERROR: DPMAIF atomic_set return expression remains")
           print("Restored Samsung PMIC class API header and fixed DPMAIF atomic_set return")
+          # Modern GCC requires explicit void parameter lists for no-arg
+          # static functions; these callbacks/helpers take no arguments.
+          p = Path("drivers/samsung/debug/sec_debug_softdog.c")
+          s = p.read_text()
+          old = "secdbg_softdog_find_key_suspect()"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: softdog helper signature is not unique")
+          p.write_text(s.replace(old, "secdbg_softdog_find_key_suspect(void)", 1))
+
+          p = Path("drivers/misc/mediatek/flashlight/flashlights-s2mu106.c")
+          s = p.read_text()
+          old = "static void s2mu106_adjust_voltage()"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: S2MU106 voltage helper signature is not unique")
+          s = s.replace(old, "static void s2mu106_adjust_voltage(void)", 1)
+          # The old SLSI PDIC manager is absent from this MT6768 source tree.
+          # Keep the optional flash-time PDO hook as a safe no-op while retaining
+          # the real MUIC AFC voltage transitions below.
+          hook = "static inline void pdo_ctrl_by_flash(bool mode) { (void)mode; }" + chr(10)
+          if "pdo_ctrl_by_flash" not in s:
+              raise SystemExit("ERROR: S2MU106 PDO hook call sites unexpectedly absent")
+          if hook not in s:
+              anchor = '#include <linux/muic/slsi/s2mu106/s2mu106-muic.h>' + chr(10)
+              if s.count(anchor) != 1:
+                  raise SystemExit("ERROR: S2MU106 MUIC include anchor missing")
+              s = s.replace(anchor, anchor + hook, 1)
+          p.write_text(s)
+
           print("Applied A41 XDP, CDC-NCM, CCIF atomic, WMT timer, and WLAN trailer fixes")
 
           print("Applied four narrowly scoped A41 compiler fixes")
