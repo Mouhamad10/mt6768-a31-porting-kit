@@ -1404,6 +1404,44 @@ jobs:
 
           print("Applied four narrowly scoped A41 compiler fixes")
           PY
+          # Fix two remaining A41 4.14-vs-4.14.357 driver API/type mismatches.
+          python3 - <<'PY'
+          from pathlib import Path
+
+          # DPMAIF debug output must print 64-bit kernel pointers without
+          # narrowing them to u32 on the AArch64 target.
+          p = Path("drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c")
+          s = p.read_text()
+          old = 'DPMA_DRB_DATA_INFO("%08X(%04d): %016llX'
+          new = 'DPMA_DRB_DATA_INFO("%p(%04d): %016llX'
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: DPMAIF 64-bit address format anchor is not unique")
+          s = s.replace(old, new, 1)
+          old = '(u32)data_64ptr, (i * 8),'
+          new = '(void *)data_64ptr, (i * 8),'
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: DPMAIF u64 pointer cast is not unique")
+          s = s.replace(old, new, 1)
+          old = 'DPMA_DRB_DATA_INFO("%08X(%04d):", (u32)data_8ptr, count * 8);'
+          new = 'DPMA_DRB_DATA_INFO("%p(%04d):", (void *)data_8ptr, count * 8);'
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: DPMAIF u8 pointer cast is not unique")
+          p.write_text(s.replace(old, new, 1))
+
+          # In this 4.14 tree driver_module belongs to struct iio_info,
+          # not struct iio_dev. The legacy indio_info initializer below
+          # already supplies THIS_MODULE for kernels before 4.15.
+          p = Path("drivers/sensorhub/comm/shub_iio.c")
+          s = p.read_text()
+          old = "#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0))\n\tindio_dev->driver_module = THIS_MODULE;\n#endif\n"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: obsolete IIO driver_module assignment is not unique")
+          s = s.replace(old, "", 1)
+          if "#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0))\nstatic const struct iio_info indio_info = {\n\t.driver_module = THIS_MODULE," not in s:
+              raise SystemExit("ERROR: legacy IIO info driver_module initializer missing")
+          p.write_text(s)
+          print("Applied AArch64-safe DPMAIF pointer formatting and 4.14 IIO module ownership fix")
+          PY
           # Stabilize source mtimes so cached .o files are reusable across fresh runners.
           SOURCE_EPOCH=$(git -C . rev-parse --show-toplevel >/dev/null 2>&1 && git -C . log -1 --format=%ct 2>/dev/null || true)
           SOURCE_EPOCH=$(git -C kernel log -1 --format=%ct)
