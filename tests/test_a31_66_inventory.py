@@ -11,6 +11,7 @@ EBPF_SCRIPT = ROOT / "tools" / "a31_66_ebpf_contract.py"
 BUNDLE_SCRIPT = ROOT / "tools" / "a31_66_source_bundle.py"
 BOARD_DTS_AUDIT_SCRIPT = ROOT / "tools" / "a31_66_board_dts_audit.py"
 FOUNDATIONS_SCRIPT = ROOT / "tools" / "a31_66_dts_foundations.py"
+BUILD_GATE_SCRIPT = ROOT / "tools" / "a31_66_build_gate.py"
 
 
 class A31SixSixInventoryTests(unittest.TestCase):
@@ -212,6 +213,21 @@ class A31SixSixInventoryTests(unittest.TestCase):
                 check=False,
             )
             self.assertNotEqual(result.returncode, 0)
+
+    def test_build_gate_requires_an_explicit_a31_dtb_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            modules, report = tmp / "modules", tmp / "report.json"
+            makefile = modules / "arch/arm64/boot/dts/mediatek/Makefile"
+            makefile.parent.mkdir(parents=True)
+            makefile.write_text("dtb-$(CONFIG_ARCH_MEDIATEK) += mt6768-evb.dtb\n")
+            subprocess.run(
+                ["python3", str(BUILD_GATE_SCRIPT), "--kernel-modules", str(modules), "--out", str(report)],
+                check=True,
+            )
+            data = json.loads(report.read_text())
+            self.assertFalse(data["summary"]["a31_dtb_target_ready"])
+            self.assertEqual(data["mt6768_dtb_targets"], ["mt6768-evb.dtb"])
 
 
 if __name__ == "__main__":
