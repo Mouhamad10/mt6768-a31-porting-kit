@@ -42,7 +42,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang lld llvm make bc flex bison libssl-dev libelf-dev \
+            clang lld llvm make bc flex bison libssl-dev libelf-dev ccache \
             cpio lz4 xz-utils zip device-tree-compiler \
             gcc-aarch64-linux-gnu
 
@@ -107,19 +107,23 @@ jobs:
           grep -Fq '__vmalloc(c->block_size, gfp_mask)' drivers/md/dm-bufio.c
           echo 'Verified A41 RC-core and vmalloc compatibility fixes.'
 
-      - name: Restore A41 incremental build state
-        uses: actions/cache@v4
+      - name: Restore A41 compiler cache
+        id: compiler_cache
+        uses: actions/cache/restore@v4
         with:
-          path: kernel/out
-          key: a41-out-${{ steps.kernel-source.outputs.kernel_sha }}-${{ runner.os }}-gcc13-v2
+          path: ~/.cache/ccache
+          key: a41-ccache-v3-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            a41-out-${{ steps.kernel-source.outputs.kernel_sha }}-${{ runner.os }}-gcc13-
-            a41-out-${{ runner.os }}-gcc13-
+            a41-ccache-v3-${{ runner.os }}-
 
       - name: Build Image.gz
         id: build_image
         run: |
           cd kernel
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          export CCACHE_BASEDIR="$PWD"
+          ccache --max-size=4G
+          ccache --zero-stats
           # Align three legacy A41 vendor call sites with this branch's 4.14 APIs.
           python3 - <<'PY'
           from pathlib import Path
@@ -433,12 +437,12 @@ jobs:
           p.write_text(s)
           print(f"Applied direct PRNG dependencies; neutralized {reads} reads and {writes} write for optional Samsung booster mode")
           PY
-          make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc a41_defconfig
+          make O=out CC='ccache aarch64-linux-gnu-gcc' HOSTCC=gcc a41_defconfig
           # A41 uses the MTK MT6768 vibrator. The S2MU106 haptic child driver
           # is optional and its public header is absent from this source branch;
           # leaving it enabled makes the PMIC IRQ driver include a nonexistent API.
           scripts/config --file out/.config -d VIBRATOR_S2MU106
-          make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc olddefconfig
+          make O=out CC='ccache aarch64-linux-gnu-gcc' HOSTCC=gcc olddefconfig
           if grep -q '^CONFIG_VIBRATOR_S2MU106=y' out/.config; then
             echo 'ERROR: unavailable S2MU106 haptic child remained enabled' >&2
             exit 1
@@ -447,7 +451,7 @@ jobs:
           # The A41 branch has no hall notifier public header/implementation API.
           # Keep the Hall IC driver available, but disable its optional notifier extension.
           scripts/config --file out/.config -d HALL_NOTIFIER
-          make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc olddefconfig
+          make O=out CC='ccache aarch64-linux-gnu-gcc' HOSTCC=gcc olddefconfig
           if grep -q '^CONFIG_HALL_NOTIFIER=y' out/.config; then
             echo 'ERROR: HALL_NOTIFIER remained enabled after olddefconfig' >&2
             exit 1
@@ -509,11 +513,11 @@ jobs:
             --disable RUSTUH_KDP \
             --disable RUSTUH_KDP_CRED \
             --disable RUSTUH_KDP_NS
-          make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc olddefconfig
+          make O=out CC='ccache aarch64-linux-gnu-gcc' HOSTCC=gcc olddefconfig
           # This downstream 4.14 tree has legacy comments/macros that GCC 13 diagnoses as errors under CONFIG_WERROR.
           # Keep the explicit type/API KCFLAGS above, but do not promote unrelated legacy warnings to fatal errors.
           scripts/config --file out/.config --disable WERROR
-          make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc olddefconfig
+          make O=out CC='ccache aarch64-linux-gnu-gcc' HOSTCC=gcc olddefconfig
           grep -E "^CONFIG_WERROR=" out/.config || true
           grep -E '^(CONFIG_UH=|CONFIG_RUSTUH_RKP=|CONFIG_RUSTUH_KDP=)' out/.config || true
           # The A41 donor tree contains the matching legacy RNG/BPF subsystem.
@@ -1480,13 +1484,20 @@ jobs:
           if "static void s2mu106_adjust_voltage(struct work_struct *work)" not in p.read_text():
               raise SystemExit("Flashlight callback signature was overwritten")
           PY
-          # Stabilize source mtimes so cached .o files are reusable across fresh runners.
-          SOURCE_EPOCH=$(git -C . rev-parse --show-toplevel >/dev/null 2>&1 && git -C . log -1 --format=%ct 2>/dev/null || true)
-          SOURCE_EPOCH=$(git -C kernel log -1 --format=%ct)
-          find kernel -path kernel/out -prune -o -type f -exec touch -d "@$SOURCE_EPOCH" {} +
-          echo "Normalized kernel source mtimes to commit epoch $SOURCE_EPOCH for incremental resume."
-                    make O=out CC=aarch64-linux-gnu-gcc HOSTCC=gcc -j"$(nproc)" Image.gz
+          # ccache validates compiler inputs and headers; never backdate patched files.
+          make O=out CC='ccache aarch64-linux-gnu-gcc' HOSTCC=gcc -j"$(nproc)" -k Image.gz
           ls -l out/arch/arm64/boot/Image.gz
+
+      - name: Report compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Save A41 compiler cache even after failure
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: ${{ steps.compiler_cache.outputs.cache-primary-key }}
 
       - name: Package with AnyKernel3
         if: ${{ false }} # A31 AnyKernel3 installer is not safe for SM-A415F
