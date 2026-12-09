@@ -8,3 +8,7 @@
 out/
 *.o
 *.ko
+__pycache__/
+*.py[cod]
+.pytest_cache/
+reports/
