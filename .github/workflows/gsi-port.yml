@@ -726,9 +726,28 @@ jobs:
           print("Split SELinux CIL compile:",r["status"],"kernel_version=",r.get("kernel_sepolicy_version"),
                 "assumed=",r.get("kernel_version_assumed"),"returncode=",r.get("returncode"))
           PY
-            echo "SELinux compile audit exit status: $SELINUX_AUDIT_RC"
+            # A buildable EROFS image is not useful when init cannot load its
+            # split policy.  In particular, do not publish another image with
+            # the known policy-v29/ioctl-xperm class of fatal boot failure.
+            # PASS_ASSUMED_POLICY_VERSION remains a diagnostic result (the
+            # GSI did not provide an exact device FCM); it is not labelled as
+            # boot-verified anywhere in the pipeline.
+            python3 - "$SELINUX_AUDIT_RC" <<'PY'
+          import json, sys
+          result = json.load(open("sepolicy-compile-audit.json"))
+          status = result.get("status", "INCOMPLETE")
+          accepted = {"PASS", "PASS_ASSUMED_POLICY_VERSION"}
+          print("SELinux policy release gate:", status)
+          if int(sys.argv[1]) != 0 or status not in accepted:
+              raise SystemExit(
+                  "Split SELinux policy is not loadable for the A31 target; "
+                  "image repack is blocked. Inspect sepolicy-compile-audit.json."
+              )
+          PY
           else
             echo '{"schema":"a31-split-sepolicy-compile-audit-v2","status":"INCOMPLETE","reason":"exact A315F FUS vendor tree unavailable; no paired split-policy compile performed","target_device":"SM-A315F"}' > sepolicy-compile-audit.json
+            echo "::error::Exact A315F Vendor policy inputs are required before repacking a ported system image."
+            exit 1
           fi
 
       - name: Run read-only boot-critical system audits

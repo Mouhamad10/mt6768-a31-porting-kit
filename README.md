@@ -147,6 +147,7 @@ This section describes the **current** `.github/workflows/gsi-port.yml` implemen
 - EXT4 and EROFS are supported **source** filesystems for extraction/editing. The final output is EROFS only.
 - The workflow uses a verified **SM-A315G / A315GXXU5DXJ1 Lumi image as a comparison-only donor**, not as the SM-A315F target vendor. It mounts the original donor read-only, runs cross-partition audits, and may patch only a separate writable comparison copy for a narrowly guarded bridge mutation. That artifact is never an A315F flash image. Exact A315FXXS5DXB1 vendor/ODM inputs remain required for target certification or target vendor edits.
 - Vendor/HAL/RIL/audio/camera/sensor/kernel incompatibilities that require target vendor, boot, DT, or kernel changes remain findings for a separate, explicitly authorized workflow.
+- **SELinux release gate:** before a ported image can be repacked, the System/Vendor split CIL must compile against the A31 policy ceiling using the verified A315F vendor tree. A failed, incompatible, unverified, timed-out, or missing-vendor audit blocks image publication; an assumed policy version is still explicitly not a boot result.
 - A successful GitHub build is not proof of a successful Android boot, working radio/camera/audio, correct SELinux runtime behavior, or device-kernel EROFS compatibility.
 
 ### The correct GitHub Action
