@@ -16,6 +16,7 @@ on:
       - tools/a31_66_import_s2mu106_mfd.py
       - tools/a31_66_sources.py
       - kernel/a31-6.6/dts/a31-minimal.dts
+      - kernel/a31-6.6/dts/a31-s2mu106-mfd.dts
       - patches/a31-6.6/0001-add-a31-minimal-dtbo-target.patch
       - configs/a31_6.6_ebpf.fragment
       - configs/a31_6.6_s2mu106_mfd.fragment
@@ -123,6 +124,13 @@ jobs:
           dtc -@ -I dts -O dtb \
             -o reports/a31-minimal.dtbo \
             kernel/a31-6.6/dts/a31-minimal.dts
+
+      - name: Compile A31 S2MU106 MFD DTBO
+        run: |
+          dtc -@ -I dts -O dtb \
+            -i source-bundle/kernel-modules-6.6/include \
+            -o reports/a31-s2mu106-mfd.dtbo \
+            kernel/a31-6.6/dts/a31-s2mu106-mfd.dts
 
       - name: Stage and register S2MU106 MFD core
         run: |
