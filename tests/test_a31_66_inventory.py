@@ -12,6 +12,7 @@ BUNDLE_SCRIPT = ROOT / "tools" / "a31_66_source_bundle.py"
 BOARD_DTS_AUDIT_SCRIPT = ROOT / "tools" / "a31_66_board_dts_audit.py"
 FOUNDATIONS_SCRIPT = ROOT / "tools" / "a31_66_dts_foundations.py"
 BUILD_GATE_SCRIPT = ROOT / "tools" / "a31_66_build_gate.py"
+S2MU106_INVENTORY_SCRIPT = ROOT / "tools" / "a31_66_s2mu106_inventory.py"
 
 
 class A31SixSixInventoryTests(unittest.TestCase):
@@ -228,6 +229,34 @@ class A31SixSixInventoryTests(unittest.TestCase):
             data = json.loads(report.read_text())
             self.assertFalse(data["summary"]["a31_dtb_target_ready"])
             self.assertEqual(data["mt6768_dtb_targets"], ["mt6768-evb.dtb"])
+
+    def test_inventories_s2mu106_donor_without_copying_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            donor, target, report = tmp / "donor", tmp / "target", tmp / "report.json"
+            subtree = donor / "kernel/kernel_device_modules-6.6"
+            required = (
+                "drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106/s2mu106_core.c",
+                "drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106/s2mu106_irq.c",
+                "drivers/misc/mediatek/ssdev_in_mtk/muic/s2mu106-muic.c",
+                "drivers/misc/mediatek/ssdev_in_mtk/muic/s2mu106-muic-afc.c",
+                "drivers/misc/mediatek/ssdev_in_mtk/typec/slsi/s2mu106/s2mu106-usbpd.c",
+                "include/linux/ssdev_in_mtk/mfd/samsung/s2mu106.h",
+            )
+            for path in required:
+                candidate = subtree / path
+                candidate.parent.mkdir(parents=True, exist_ok=True)
+                candidate.touch()
+            target.mkdir()
+            subprocess.run(
+                ["python3", str(S2MU106_INVENTORY_SCRIPT), "--donor", str(donor), "--target", str(target), "--out", str(report)],
+                check=True,
+            )
+            data = json.loads(report.read_text())
+            self.assertTrue(data["summary"]["mfd_muic_usbpd_donor_complete"])
+            self.assertTrue(data["summary"]["target_has_no_s2mu106_stack"])
+            self.assertTrue(data["summary"]["fuel_gauge_port_blocked"])
+
 
 
 if __name__ == "__main__":
