@@ -256,6 +256,7 @@ class A31SixSixInventoryTests(unittest.TestCase):
             self.assertTrue(data["summary"]["mfd_muic_usbpd_donor_complete"])
             self.assertTrue(data["summary"]["target_has_no_s2mu106_stack"])
             self.assertTrue(data["summary"]["fuel_gauge_port_blocked"])
+            self.assertEqual(data["summary"]["target_missing_donor_headers_count"], 0)
 
 
 
