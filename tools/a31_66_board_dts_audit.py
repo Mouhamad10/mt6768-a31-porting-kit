@@ -25,21 +25,25 @@ def labels(path: Path) -> set[str]:
 def audit(board_dts: Path, soc_dts: Path) -> dict:
     if not board_dts.is_file() or not soc_dts.is_file():
         raise ValueError("--board-dts and --soc-dts must be readable DTS files")
-    references = set(REFERENCE.findall(board_dts.read_text(encoding="utf-8")))
+    board_text = board_dts.read_text(encoding="utf-8")
+    references = set(REFERENCE.findall(board_text))
+    board_labels = set(LABEL.findall(board_text))
     soc_labels = labels(soc_dts)
-    resolved = sorted(references & soc_labels)
-    unresolved = sorted(references - soc_labels)
+    resolved_by_board = sorted(references & board_labels)
+    resolved_by_soc = sorted((references - board_labels) & soc_labels)
+    unresolved = sorted(references - board_labels - soc_labels)
     return {
         "schema": 1,
         "mode": "read-only-dts-label-audit",
         "board_dts": str(board_dts.resolve()),
         "soc_dts": str(soc_dts.resolve()),
         "references": sorted(references),
-        "resolved_by_soc": resolved,
+        "resolved_by_board": resolved_by_board,
+        "resolved_by_soc": resolved_by_soc,
         "unresolved_by_soc": unresolved,
         "summary": {
             "reference_count": len(references),
-            "resolved_count": len(resolved),
+            "resolved_count": len(resolved_by_board) + len(resolved_by_soc),
             "unresolved_count": len(unresolved),
             "flashable": False,
             "reason": "Label matching only. Board DTS properties and drivers still require a reviewed port.",
