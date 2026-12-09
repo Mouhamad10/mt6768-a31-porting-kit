@@ -136,11 +136,14 @@ this branch. A green preflight confirms provenance and source availability, not
 a successful A31 boot. The exact staged contract is in
 [`docs/a31-6.6-bringup.md`](docs/a31-6.6-bringup.md).
 
-The initial DTS audit finds 37 A31 board label references, of which only 10 are
-defined by the current MT6768 SoC donor. The remaining 27 include panel/touch,
-audio, Type-C/PMIC, eMMC and board pin-control labels; they must be designed
-and reviewed, not copied mechanically. Current 6.6 status: **stage 0 complete;
-stage 1 audited but not ported; stages 2–6 remain porting work**.
+The initial DTS audit finds 37 A31 board label references: 22 are defined by
+the A31 board DTS itself, 10 by the MT6768 SoC donor, and five are absent from
+those two direct files (\`accdet\`, \`msdc1\`, \`mt6358_snd\`, \`mt6370_pmu\`,
+\`mt6370_typec\`). This is a structural baseline, not a port: properties,
+include graphs and drivers for panel/touch, audio, Type-C/PMIC, eMMC and board
+pin-control still require an API-reviewed implementation. Current 6.6 status:
+**stage 0 complete; stage 1 structurally audited but not ported; stages 2–6
+remain porting work**.
 To reproduce the locked checkout without overwriting anything:
 
 ```sh
