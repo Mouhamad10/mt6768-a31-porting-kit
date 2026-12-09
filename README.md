@@ -144,6 +144,12 @@ include graphs and drivers for panel/touch, audio, Type-C/PMIC, eMMC and board
 pin-control still require an API-reviewed implementation. Current 6.6 status:
 **stage 0 complete; stage 1 structurally audited but not ported; stages 2–6
 remain porting work**.
+
+[`sources/a31-6.6-dts-foundations.json`](sources/a31-6.6-dts-foundations.json)
+records the only two source candidates found in the pinned module tree
+(`accdet` and `mt6370_typec`) and explicitly blocks the other three labels.
+It prevents an accidental import of an MT6785 eMMC node or an unreviewed PMIC
+binding.
 To reproduce the locked checkout without overwriting anything:
 
 ```sh
