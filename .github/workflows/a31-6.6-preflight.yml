@@ -10,6 +10,7 @@ on:
       - tools/a31_66_source_bundle.py
       - tools/a31_66_board_dts_audit.py
       - tools/a31_66_dts_foundations.py
+      - tools/a31_66_build_gate.py
       - tools/a31_66_sources.py
       - configs/a31_6.6_ebpf.fragment
       - sources/a31-6.6.lock.json
@@ -84,6 +85,13 @@ jobs:
             --kernel-modules source-bundle/kernel-modules-6.6 \
             --out reports/a31-6.6-dts-foundations.json
           cat reports/a31-6.6-dts-foundations.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check A31 DTB build gate
+        run: |
+          python3 tools/a31_66_build_gate.py \
+            --kernel-modules source-bundle/kernel-modules-6.6 \
+            --out reports/a31-6.6-build-gate.json
+          cat reports/a31-6.6-build-gate.json >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
