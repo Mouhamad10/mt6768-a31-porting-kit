@@ -178,9 +178,24 @@ class A31SixSixInventoryTests(unittest.TestCase):
                 check=True,
             )
             data = json.loads(report.read_text())
+            self.assertEqual(data["resolved_by_board"], [])
             self.assertEqual(data["resolved_by_soc"], ["uart0"])
             self.assertEqual(data["unresolved_by_soc"], ["missing_node"])
             self.assertFalse(data["summary"]["flashable"])
+
+    def test_counts_board_local_labels_as_resolved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            board, soc, report = tmp / "board.dts", tmp / "soc.dts", tmp / "report.json"
+            board.write_text("local: node@0 { };\n&local { status = \"okay\"; };\n")
+            soc.write_text("other: node@1 { };\n")
+            subprocess.run(
+                ["python3", str(BOARD_DTS_AUDIT_SCRIPT), "--board-dts", str(board), "--soc-dts", str(soc), "--out", str(report)],
+                check=True,
+            )
+            data = json.loads(report.read_text())
+            self.assertEqual(data["resolved_by_board"], ["local"])
+            self.assertEqual(data["summary"]["unresolved_count"], 0)
 
 
 if __name__ == "__main__":
