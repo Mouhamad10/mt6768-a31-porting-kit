@@ -1,0 +1,58 @@
+name: A31 Linux 6.6 source preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_66_ref:
+        description: GitLab 6.6 ref to inspect
+        required: true
+        default: android15-6.6
+      a31_source_ref:
+        description: Samsung A31 source ref to compare
+        required: true
+        default: A315FXXS5DXB1
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_inventory.py
+      - tests/test_a31_66_inventory.py
+      - .github/workflows/a31-6.6-preflight.yml
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run inventory unit tests
+        run: python3 -m unittest tests/test_a31_66_inventory.py -v
+
+      - name: Fetch read-only source references
+        env:
+          KERNEL_66_REF: ${{ inputs.kernel_66_ref || 'android15-6.6' }}
+          A31_SOURCE_REF: ${{ inputs.a31_source_ref || 'A315FXXS5DXB1' }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "$KERNEL_66_REF" https://gitlab.com/mt6768-dev/kernel-6.6.git kernel-6.6
+          git clone --depth 1 --branch "$A31_SOURCE_REF" https://github.com/Mouhamad10/SM-A315F.git a31-stock
+
+      - name: Generate A31 6.6 port inventory
+        run: |
+          python3 tools/a31_66_inventory.py --kernel-66 kernel-6.6 --a31-stock a31-stock --out reports/a31-6.6-inventory.json
+          {
+            echo '## A31 Linux 6.6 preflight'
+            echo
+            echo 'Read-only: this run creates no kernel image and no flashable artifact.'
+            echo
+            echo '```json'
+            cat reports/a31-6.6-inventory.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-6.6-source-inventory
+          path: reports/a31-6.6-inventory.json
