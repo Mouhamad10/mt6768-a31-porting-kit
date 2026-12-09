@@ -125,10 +125,11 @@ the A31 stock source, MT6768 platform modules and MT6768 Connac1 connectivity.
 branch tip. The `A31 Linux 6.6 source preflight` Action validates the source
 lock, native eBPF settings and the MT6768 overlay before any porting work.
 
-The 6.6 source set does provide usable MT6768 pieces: pinctrl, clocks, MMC,
-power domains, MT6358 audio and Connac1 WLAN/BT/FM. It does **not** include the
-A31 device tree, S2MU106 PMIC/USB/charger, Samsung panel, touch controller or
-the required boot integration. Those components remain mandatory port work;
+The 6.6 source set does provide usable MT6768 pieces: SoC DTS, DT bindings,
+pinctrl, clocks, MMC, power domains, MT6358 audio and Connac1 WLAN/BT/FM. It
+does **not** include the A31 board tree, S2MU106 PMIC/USB/charger, Samsung
+panel, touch controller or the required boot integration. Those components
+remain mandatory port work;
 there is deliberately no AnyKernel package, boot image or flash instruction on
 this branch. A green preflight confirms provenance and source availability, not
 a successful A31 boot. The exact staged contract is in
