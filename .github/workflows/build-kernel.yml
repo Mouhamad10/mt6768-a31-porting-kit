@@ -147,6 +147,29 @@ jobs:
           p.write_text(s.replace(old, new, 1))
           print("Applied get_boot_mode and kernfs API compatibility fixes")
           PY
+          # Fix two verified A41 driver callback/return-type defects from this build log.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("drivers/misc/mediatek/flashlight/flashlights-s2mu106.c")
+          s = p.read_text()
+          old = "static void s2mu106_adjust_voltage()"
+          new = "static void s2mu106_adjust_voltage(struct work_struct *work)"
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: expected one s2mu106_adjust_voltage callback")
+          p.write_text(s.replace(old, new, 1))
+
+          p = Path("drivers/soc/mediatek/mtk-cmdq-helper.c")
+          s = p.read_text()
+          start = s.index("void *cmdq_pkt_get_curr_buf_va(")
+          end = s.index("EXPORT_SYMBOL(cmdq_pkt_get_curr_buf_va);", start)
+          block = s[start:end]
+          old = "return -ENOMEM;"
+          if block.count(old) != 1:
+              raise SystemExit("ERROR: expected one invalid pointer return in cmdq_pkt_get_curr_buf_va")
+          block = block.replace(old, "return ERR_PTR(-ENOMEM);", 1)
+          p.write_text(s[:start] + block + s[end:])
+          print("Applied workqueue callback signature and ERR_PTR return fixes")
+          PY
           export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
           export KCFLAGS="-Werror=implicit-function-declaration -Werror=int-conversion -Werror=incompatible-pointer-types -Werror=return-type -Wno-unused-variable -Wno-unused-function -Wno-format -Wno-error -Wno-error=comment"
           # Build this legacy 4.14 tree with the installed AArch64 GCC toolchain.
