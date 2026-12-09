@@ -101,6 +101,7 @@ jobs:
         run: |
           python3 tools/a31_66_build_gate.py \
             --kernel-modules source-bundle/kernel-modules-6.6 \
+            --a31-stock source-bundle/a31-stock \
             --out reports/a31-6.6-build-gate.json
           cat reports/a31-6.6-build-gate.json >> "$GITHUB_STEP_SUMMARY"
 
