@@ -12,6 +12,7 @@ from pathlib import Path
 REQUIREMENTS = {
     "kernel_modules": (
         "kernel/configs/mt6768_overlay.config",
+        "arch/arm64/boot/dts/mediatek/mt6768.dts",
         "drivers/pinctrl/mediatek/pinctrl-mt6768.c",
         "drivers/clk/mediatek/clk-mt6768.c",
         "drivers/mmc/host/mtk-mmc.c",
