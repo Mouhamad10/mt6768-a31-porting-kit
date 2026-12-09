@@ -1405,7 +1405,7 @@ jobs:
                   rest = line[pos:]
                   close = rest.find(")")
                   if close >= 0:
-                      lines[i] = line[:pos] + "(void)" + rest[close + 1:]
+                      lines[i] = line[:pos] + "(struct work_struct *work)" + rest[close + 1:]
                       found = True
           if not found:
               print("S2MU106 helper declaration already absent/normalized; matches=" + repr([x for x in lines if name in x]))
@@ -1464,6 +1464,21 @@ jobs:
               raise SystemExit("ERROR: legacy IIO info driver_module initializer missing")
           p.write_text(s)
           print("Applied AArch64-safe DPMAIF pointer formatting and 4.14 IIO module ownership fix")
+          PY
+          # Match TTY write lock definitions to their public header declarations.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("drivers/tty/tty_io.c")
+          s = p.read_text()
+          for signature in ("void tty_write_unlock(struct tty_struct *tty)", "int tty_write_lock(struct tty_struct *tty, int ndelay)"):
+              old = "static " + signature
+              if s.count(old) != 1:
+                  raise SystemExit("Unexpected TTY definition: " + signature)
+              s = s.replace(old, signature, 1)
+          p.write_text(s)
+          p = Path("drivers/misc/mediatek/flashlight/flashlights-s2mu106.c")
+          if "static void s2mu106_adjust_voltage(struct work_struct *work)" not in p.read_text():
+              raise SystemExit("Flashlight callback signature was overwritten")
           PY
           # Stabilize source mtimes so cached .o files are reusable across fresh runners.
           SOURCE_EPOCH=$(git -C . rev-parse --show-toplevel >/dev/null 2>&1 && git -C . log -1 --format=%ct 2>/dev/null || true)
