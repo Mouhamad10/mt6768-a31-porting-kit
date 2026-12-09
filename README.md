@@ -153,11 +153,12 @@ records four source candidates in the pinned module tree (`accdet`,
 It still blocks the old `mt6370_pmu` binding and prevents an accidental import
 of an MT6785 eMMC node.
 
-A separate hard blocker is Samsung's S2MU106 stack: the A31 stock DTS declares
-samsung,s2mu106mfd at I2C 0x3d, while the pinned 6.6 sources do not contain
-that MFD/charger/fuel-gauge/MUIC/USB-PD driver family. MT6370 support in the
-donor does not replace it. No recovery boot, charging or USB-PD claim is
-permitted until S2MU106 is ported and tested.
+For Samsung S2MU106, a pinned 6.6 donor has now been identified:
+physwizz/A145r at revision 652449d2c4e9e18ec41a3c4277ab8b2230534878. It has
+the MFD, MUIC/AFC and USB-PD pieces, but not the fuel-gauge implementation.
+MT6370 support in the base donor does not replace S2MU106. No recovery boot,
+charging or USB-PD claim is permitted until the donor is integrated, the fuel
+gauge is ported and the full stack is tested.
 To reproduce the locked checkout without overwriting anything:
 
 ```sh
