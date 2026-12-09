@@ -112,6 +112,16 @@ jobs:
           git -C source-bundle/kernel-modules-6.6 apply --check \
             "$GITHUB_WORKSPACE/patches/a31-6.6/0001-add-a31-minimal-dtbo-target.patch"
 
+      - name: Compile A31 minimal DTBO seed
+        run: |
+          if ! command -v dtc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes device-tree-compiler
+          fi
+          dtc -@ -I dts -O dtb \
+            -o reports/a31-minimal.dtbo \
+            kernel/a31-6.6/dts/a31-minimal.dts
+
       - name: Inventory pinned S2MU106 donor
         run: |
           python3 tools/a31_66_s2mu106_inventory.py \
