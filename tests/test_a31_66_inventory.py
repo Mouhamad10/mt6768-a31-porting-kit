@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "a31_66_inventory.py"
 EBPF_SCRIPT = ROOT / "tools" / "a31_66_ebpf_contract.py"
+BUNDLE_SCRIPT = ROOT / "tools" / "a31_66_source_bundle.py"
 
 
 class A31SixSixInventoryTests(unittest.TestCase):
@@ -75,6 +76,54 @@ class A31SixSixInventoryTests(unittest.TestCase):
             data = json.loads(report.read_text())
             self.assertEqual(result.returncode, 1)
             self.assertIn("CONFIG_BPF_JIT", data["missing"])
+
+    def test_accepts_a_complete_mt6768_source_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            modules, connectivity, report = tmp / "modules", tmp / "connectivity", tmp / "report.json"
+            requirements = {
+                modules: (
+                    "kernel/configs/mt6768_overlay.config",
+                    "drivers/pinctrl/mediatek/pinctrl-mt6768.c",
+                    "drivers/clk/mediatek/clk-mt6768.c",
+                    "drivers/mmc/host/mtk-mmc.c",
+                    "drivers/soc/mediatek/mtk-scpsys-mt6768.c",
+                    "sound/soc/mediatek/mt6768/mt6768-afe-pcm.c",
+                ),
+                connectivity: (
+                    "wlan/core/gen4m/Kbuild.6768",
+                    "wlan/core/gen4m/build/connac1x/6768/BUILD.bazel",
+                    "wlan/core/gen4m/os/linux/plat/mt6768/plat_priv.c",
+                    "bt/mt66xx/Kbuild",
+                    "fmradio/Build/mt6631/Kbuild",
+                ),
+            }
+            for root, paths in requirements.items():
+                for path in paths:
+                    candidate = root / path
+                    candidate.parent.mkdir(parents=True, exist_ok=True)
+                    candidate.touch()
+            subprocess.run(
+                ["python3", str(BUNDLE_SCRIPT), "--kernel-modules", str(modules), "--connectivity", str(connectivity), "--out", str(report)],
+                check=True,
+            )
+            data = json.loads(report.read_text())
+            self.assertTrue(data["source_bundle_ready"])
+            self.assertFalse(data["flashable"])
+
+    def test_rejects_a_partial_mt6768_source_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            modules, connectivity, report = tmp / "modules", tmp / "connectivity", tmp / "report.json"
+            modules.mkdir()
+            connectivity.mkdir()
+            result = subprocess.run(
+                ["python3", str(BUNDLE_SCRIPT), "--kernel-modules", str(modules), "--connectivity", str(connectivity), "--out", str(report)],
+                check=False,
+            )
+            data = json.loads(report.read_text())
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(data["source_bundle_ready"])
 
 
 if __name__ == "__main__":
