@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "purpose": "Explicit source-selection record for direct A31 DTS labels not provided by the MT6768 root DTS.",
+  "labels": {
+    "accdet": {
+      "state": "candidate-requires-api-review",
+      "candidate": "arch/arm64/boot/dts/mediatek/mt6358_6768.dtsi",
+      "reason": "Same MT6768/MT6358 family; A31 headset properties and the 6.6 driver binding must still be compared."
+    },
+    "mt6370_typec": {
+      "state": "candidate-requires-board-review",
+      "candidate": "arch/arm64/boot/dts/mediatek/mt6370.dtsi",
+      "reason": "The candidate defines a Type-C node but its I2C address, interrupt GPIO, USB PHY and charger wiring must be proved for A31."
+    },
+    "msdc1": {
+      "state": "blocked-no-mt6768-label",
+      "reason": "No msdc1 label is present in the pinned MT6768 DTS root; do not import the MT6785 node."
+    },
+    "mt6358_snd": {
+      "state": "blocked-no-6.6-label",
+      "reason": "No matching MT6358 audio node label is present in the pinned module DTS sources."
+    },
+    "mt6370_pmu": {
+      "state": "blocked-label-and-binding-review",
+      "reason": "A generic MT6370 node exists, but no mt6370_pmu label or validated A31 PMIC binding is available."
+    }
+  },
+  "flashable": false
+}
