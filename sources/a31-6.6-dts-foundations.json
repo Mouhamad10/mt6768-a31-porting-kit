@@ -27,11 +27,25 @@
       "reason": "A generic MT6370 node exists, but no mt6370_pmu label or validated A31 PMIC binding is available."
     }
   },
+  "s2mu106_partial_66_donor": {
+    "repository": "https://github.com/physwizz/A145r.git",
+    "revision": "652449d2c4e9e18ec41a3c4277ab8b2230534878",
+    "subtree": "kernel/kernel_device_modules-6.6",
+    "available": [
+      "MFD core and IRQ",
+      "MUIC and AFC",
+      "USB-PD"
+    ],
+    "not_available": [
+      "S2MU106 fuel-gauge implementation"
+    ],
+    "reason": "This is a 6.6 Mediatek/Samsung donor for API review, not a device-compatible drop-in."
+  },
   "mandatory_missing_driver_port": {
-    "component": "Samsung S2MU106 MFD / charger / fuel-gauge / MUIC / USB-PD",
+    "component": "Samsung S2MU106 fuel-gauge and A31 integration",
     "a31_evidence": "A31 stock DTS declares samsung,s2mu106mfd at I2C 0x3d.",
-    "pinned_66_availability": "absent",
-    "reason": "MT6370 support does not replace S2MU106. No A31 DTB, recovery boot, charging or USB-PD claim is allowed until this driver stack is ported and tested."
+    "pinned_66_availability": "MFD/MUIC/USB-PD donor found; fuel-gauge still absent",
+    "reason": "MT6370 support does not replace S2MU106. No A31 DTB, recovery boot, charging or USB-PD claim is allowed until the donor is integrated, the fuel gauge is ported and the complete stack is tested."
   },
   "flashable": false
 }
