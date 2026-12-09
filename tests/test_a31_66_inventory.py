@@ -44,6 +44,39 @@ class A31SixSixInventoryTests(unittest.TestCase):
             row = next(row for row in data["components"] if row["component"] == "board-device-tree")
             self.assertEqual(row["state"], "needs-api-review")
 
+    def test_marks_module_provided_soc_dts_for_api_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            stock, base, modules, report = tmp / "stock", tmp / "base", tmp / "modules", tmp / "report.json"
+            for root in (stock, modules):
+                (root / "arch/arm64/boot/dts/mediatek").mkdir(parents=True)
+                (root / "arch/arm64/boot/dts/mediatek/mt6768.dts").touch()
+            base.mkdir()
+            subprocess.run(
+                ["python3", str(SCRIPT), "--a31-stock", str(stock), "--kernel-66", str(base), "--kernel-modules", str(modules), "--out", str(report)],
+                check=True,
+            )
+            data = json.loads(report.read_text())
+            row = next(row for row in data["components"] if row["component"] == "soc-device-tree")
+            self.assertEqual(row["state"], "needs-api-review")
+            self.assertEqual(row["base_paths_with_same_name"], ["kernel-modules-6.6:arch/arm64/boot/dts/mediatek/mt6768.dts"])
+
+    def test_marks_module_provided_mmc_for_api_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            stock, base, modules, report = tmp / "stock", tmp / "base", tmp / "modules", tmp / "report.json"
+            (stock / "drivers/mmc/host/mediatek").mkdir(parents=True)
+            (modules / "drivers/mmc/host").mkdir(parents=True)
+            (modules / "drivers/mmc/host/mtk-mmc.c").touch()
+            base.mkdir()
+            subprocess.run(
+                ["python3", str(SCRIPT), "--a31-stock", str(stock), "--kernel-66", str(base), "--kernel-modules", str(modules), "--out", str(report)],
+                check=True,
+            )
+            data = json.loads(report.read_text())
+            row = next(row for row in data["components"] if row["component"] == "storage")
+            self.assertEqual(row["state"], "needs-api-review")
+
     def test_accepts_a_complete_ebpf_contract(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -84,6 +117,7 @@ class A31SixSixInventoryTests(unittest.TestCase):
             requirements = {
                 modules: (
                     "kernel/configs/mt6768_overlay.config",
+                    "arch/arm64/boot/dts/mediatek/mt6768.dts",
                     "drivers/pinctrl/mediatek/pinctrl-mt6768.c",
                     "drivers/clk/mediatek/clk-mt6768.c",
                     "drivers/mmc/host/mtk-mmc.c",
