@@ -10,6 +10,7 @@ SCRIPT = ROOT / "tools" / "a31_66_inventory.py"
 EBPF_SCRIPT = ROOT / "tools" / "a31_66_ebpf_contract.py"
 BUNDLE_SCRIPT = ROOT / "tools" / "a31_66_source_bundle.py"
 BOARD_DTS_AUDIT_SCRIPT = ROOT / "tools" / "a31_66_board_dts_audit.py"
+FOUNDATIONS_SCRIPT = ROOT / "tools" / "a31_66_dts_foundations.py"
 
 
 class A31SixSixInventoryTests(unittest.TestCase):
@@ -196,6 +197,21 @@ class A31SixSixInventoryTests(unittest.TestCase):
             data = json.loads(report.read_text())
             self.assertEqual(data["resolved_by_board"], ["local"])
             self.assertEqual(data["summary"]["unresolved_count"], 0)
+
+    def test_rejects_a_missing_dts_foundation_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            manifest, modules, report = tmp / "manifest.json", tmp / "modules", tmp / "report.json"
+            modules.mkdir()
+            manifest.write_text(json.dumps({
+                "schema": 1, "flashable": False,
+                "labels": {"example": {"state": "candidate-requires-api-review", "candidate": "missing.dtsi"}},
+            }))
+            result = subprocess.run(
+                ["python3", str(FOUNDATIONS_SCRIPT), "--manifest", str(manifest), "--kernel-modules", str(modules), "--out", str(report)],
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":
