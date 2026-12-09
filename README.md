@@ -146,10 +146,10 @@ pin-control still require an API-reviewed implementation. Current 6.6 status:
 remain porting work**.
 
 [`sources/a31-6.6-dts-foundations.json`](sources/a31-6.6-dts-foundations.json)
-records the only two source candidates found in the pinned module tree
-(`accdet` and `mt6370_typec`) and explicitly blocks the other three labels.
-It prevents an accidental import of an MT6785 eMMC node or an unreviewed PMIC
-binding.
+records four source candidates in the pinned module tree (`accdet`,
+`mt6370_typec`, the native unlabeled MT6768 eMMC node, and `mt6358codec`).
+It still blocks the old `mt6370_pmu` binding and prevents an accidental import
+of an MT6785 eMMC node.
 To reproduce the locked checkout without overwriting anything:
 
 ```sh
