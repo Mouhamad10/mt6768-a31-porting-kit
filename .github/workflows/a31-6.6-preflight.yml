@@ -14,6 +14,8 @@ on:
       - tools/a31_66_s2mu106_inventory.py
       - tools/a31_66_fuel_gauge_contract.py
       - tools/a31_66_sources.py
+      - kernel/a31-6.6/dts/a31-minimal.dts
+      - patches/a31-6.6/0001-add-a31-minimal-dtbo-target.patch
       - configs/a31_6.6_ebpf.fragment
       - sources/a31-6.6.lock.json
       - sources/a31-6.6-dts-foundations.json
@@ -104,6 +106,11 @@ jobs:
             --a31-stock source-bundle/a31-stock \
             --out reports/a31-6.6-build-gate.json
           cat reports/a31-6.6-build-gate.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate A31 minimal DTBO seed patch
+        run: |
+          git -C source-bundle/kernel-modules-6.6 apply --check \
+            "$GITHUB_WORKSPACE/patches/a31-6.6/0001-add-a31-minimal-dtbo-target.patch"
 
       - name: Inventory pinned S2MU106 donor
         run: |
