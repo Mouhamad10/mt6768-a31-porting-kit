@@ -231,6 +231,35 @@ class A31SixSixInventoryTests(unittest.TestCase):
             self.assertFalse(data["summary"]["a31_dtb_target_ready"])
             self.assertEqual(data["mt6768_dtb_targets"], ["mt6768-evb.dtb"])
 
+    def test_build_gate_requires_mt6768_base_and_a31_dtbo_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            modules, stock, report = tmp / "modules", tmp / "stock", tmp / "report.json"
+            makefile = modules / "arch/arm64/boot/dts/mediatek/Makefile"
+            overlay = modules / "arch/arm64/boot/dts/mediatek/a31/a31_cis_ser_w00_r00.dts"
+            stock_overlay = stock / "arch/arm64/boot/dts/mediatek/a31/a31_cis_ser_w00_r03.dts"
+            makefile.parent.mkdir(parents=True)
+            overlay.parent.mkdir(parents=True)
+            stock_overlay.parent.mkdir(parents=True)
+            makefile.write_text(
+                "dtb-$(CONFIG_ARCH_MEDIATEK) += mt6768.dtb\n"
+                "dtbo-$(CONFIG_ARCH_MEDIATEK) += a31_cis_ser_w00_r00.dtbo\n"
+            )
+            overlay.write_text("/dts-v1/;\n/plugin/;\n")
+            stock_overlay.write_text("/dts-v1/;\n/plugin/;\n")
+            subprocess.run(
+                ["python3", str(BUILD_GATE_SCRIPT), "--kernel-modules", str(modules),
+                 "--a31-stock", str(stock), "--out", str(report)],
+                check=True,
+            )
+            data = json.loads(report.read_text())
+            self.assertTrue(data["base_dtb_target_ready"])
+            self.assertTrue(data["a31_dtbo_source_present"])
+            self.assertTrue(data["summary"]["a31_dtb_target_ready"])
+            self.assertEqual(data["stock_a31_dtbo_sources"], [
+                "arch/arm64/boot/dts/mediatek/a31/a31_cis_ser_w00_r03.dts"
+            ])
+
     def test_inventories_s2mu106_donor_without_copying_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
