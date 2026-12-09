@@ -9,9 +9,11 @@ on:
       - tools/a31_66_ebpf_contract.py
       - tools/a31_66_source_bundle.py
       - tools/a31_66_board_dts_audit.py
+      - tools/a31_66_dts_foundations.py
       - tools/a31_66_sources.py
       - configs/a31_6.6_ebpf.fragment
       - sources/a31-6.6.lock.json
+      - sources/a31-6.6-dts-foundations.json
       - tests/test_a31_66_inventory.py
       - tests/test_a31_66_sources.py
       - .github/workflows/a31-6.6-preflight.yml
@@ -74,6 +76,14 @@ jobs:
             --soc-dts source-bundle/kernel-modules-6.6/arch/arm64/boot/dts/mediatek/mt6768.dts \
             --out reports/a31-6.6-board-dts.json
           cat reports/a31-6.6-board-dts.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate DTS foundation source selections
+        run: |
+          python3 tools/a31_66_dts_foundations.py \
+            --manifest sources/a31-6.6-dts-foundations.json \
+            --kernel-modules source-bundle/kernel-modules-6.6 \
+            --out reports/a31-6.6-dts-foundations.json
+          cat reports/a31-6.6-dts-foundations.json >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
