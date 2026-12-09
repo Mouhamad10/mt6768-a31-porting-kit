@@ -13,12 +13,14 @@
       "reason": "The candidate defines a Type-C node but its I2C address, interrupt GPIO, USB PHY and charger wiring must be proved for A31."
     },
     "msdc1": {
-      "state": "blocked-no-mt6768-label",
-      "reason": "No msdc1 label is present in the pinned MT6768 DTS root; do not import the MT6785 node."
+      "state": "candidate-requires-api-review",
+      "candidate": "arch/arm64/boot/dts/mediatek/mt6768.dts",
+      "reason": "The pinned MT6768 DTS has an unlabeled mediatek,msdc node at 0x11240000. It needs a reviewed A31-local label and property port; do not import the MT6785 node."
     },
     "mt6358_snd": {
-      "state": "blocked-no-6.6-label",
-      "reason": "No matching MT6358 audio node label is present in the pinned module DTS sources."
+      "state": "candidate-requires-api-review",
+      "candidate": "arch/arm64/boot/dts/mediatek/mt6358_6768.dtsi",
+      "reason": "The matching 6.6 binding is the mt6358codec node, not the stock mt6358_snd label; properties require driver-level review."
     },
     "mt6370_pmu": {
       "state": "blocked-label-and-binding-review",
