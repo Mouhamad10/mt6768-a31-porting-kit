@@ -1493,6 +1493,25 @@ jobs:
           if "static void s2mu106_adjust_voltage(struct work_struct *work)" not in p.read_text():
               raise SystemExit("Flashlight callback signature was overwritten")
           PY
+          # Adapt verified legacy call sites to the backported kernel API.
+          python3 - <<'PY'
+          from pathlib import Path
+          def edit(name, old, new):
+              p = Path(name)
+              s = p.read_text()
+              if old not in s:
+                  raise SystemExit("Missing compatibility anchor: " + name)
+              p.write_text(s.replace(old, new))
+          edit("drivers/misc/mediatek/met_drv/met_api.c",
+               "return perf_event_read_local(ev, value);",
+               "return perf_event_read_local(ev, value, NULL, NULL);")
+          edit("drivers/usb/core/devio.c", "pid, cred, secid);", "pid, cred);")
+          edit("drivers/usb/core/devio.c", "ps->disc_pid, ps->cred, ps->secid);", "ps->disc_pid, ps->cred);")
+          edit("drivers/misc/mediatek/timer/timesync/archcounter_timesync.c",
+               "ktime_get_boot_ns()", "ktime_get_boottime_ns()")
+          edit("include/linux/serial_8250.h", "struct uart_8250_port {",
+               "struct uart_8250_port {\n\tbool fifo_bug;")
+          PY
           # ccache validates compiler inputs and headers; never backdate patched files.
           make O=out CC='ccache aarch64-linux-gnu-gcc' HOSTCC=gcc -j"$(nproc)" -k Image.gz
           ls -l out/arch/arm64/boot/Image.gz
