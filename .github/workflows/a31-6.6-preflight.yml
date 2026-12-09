@@ -38,6 +38,7 @@ jobs:
         run: |
           python3 tools/a31_66_inventory.py \
             --kernel-66 source-bundle/kernel-6.6 \
+            --kernel-modules source-bundle/kernel-modules-6.6 \
             --a31-stock source-bundle/a31-stock \
             --out reports/a31-6.6-inventory.json
           {
