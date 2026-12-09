@@ -16,6 +16,7 @@ on:
     paths:
       - tools/a31_66_inventory.py
       - tools/a31_66_ebpf_contract.py
+      - tools/a31_66_source_bundle.py
       - configs/a31_6.6_ebpf.fragment
       - tests/test_a31_66_inventory.py
       - .github/workflows/a31-6.6-preflight.yml
@@ -40,6 +41,8 @@ jobs:
           set -euo pipefail
           git clone --depth 1 --branch "$KERNEL_66_REF" https://gitlab.com/mt6768-dev/kernel-6.6.git kernel-6.6
           git clone --depth 1 --branch "$A31_SOURCE_REF" https://github.com/Mouhamad10/SM-A315F.git a31-stock
+          git clone --depth 1 --branch dev/xiaomi https://gitlab.com/mt6768-dev/kernel-modules-6.6.git kernel-modules-6.6
+          git clone --depth 1 --branch dev/selene https://gitlab.com/mt6768-dev/mt6768-connectivity-6.6.git mt6768-connectivity-6.6
 
       - name: Generate A31 6.6 port inventory
         run: |
@@ -63,6 +66,14 @@ jobs:
             --config kernel-6.6/arch/arm64/configs/gki_defconfig \
             --out reports/a31-6.6-ebpf.json
           cat reports/a31-6.6-ebpf.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify MT6768 6.6 source bundle
+        run: |
+          python3 tools/a31_66_source_bundle.py \
+            --kernel-modules kernel-modules-6.6 \
+            --connectivity mt6768-connectivity-6.6 \
+            --out reports/a31-6.6-source-bundle.json
+          cat reports/a31-6.6-source-bundle.json >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
