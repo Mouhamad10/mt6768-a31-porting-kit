@@ -135,6 +135,8 @@ there is deliberately no AnyKernel package, boot image or flash instruction on
 this branch. A green preflight confirms provenance and source availability, not
 a successful A31 boot. The exact staged contract is in
 [`docs/a31-6.6-bringup.md`](docs/a31-6.6-bringup.md).
+The preflight also requires an explicit A31 DTB target before any build or
+boot-image packaging can be considered.
 
 The initial DTS audit finds 37 A31 board label references: 22 are defined by
 the A31 board DTS itself, 10 by the MT6768 SoC donor, and five are absent from
