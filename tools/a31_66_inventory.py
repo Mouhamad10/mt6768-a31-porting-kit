@@ -19,44 +19,56 @@ from pathlib import Path
 # A315FXXS5DXB1 source.  The list intentionally favours boot-critical
 # components before optional hardware such as cameras and NFC.
 COMPONENTS = (
-    ("soc-device-tree", "MT6768 SoC device tree root", (
-        "arch/arm64/boot/dts/mediatek/mt6768.dts",
+    ("soc-device-tree", "MT6768 SoC device tree root", ("arch/arm64/boot/dts/mediatek/mt6768.dts",), ("arch/arm64/boot/dts/mediatek/mt6768.dts",)),
+    ("soc-dt-bindings", "MT6768 device-tree binding headers", (
+        "include/dt-bindings/pinctrl/mt6768-pinfunc.h", "include/dt-bindings/mmc/mt6768-msdc.h",
+        "include/dt-bindings/memory/mt6768-larb-port.h", "include/dt-bindings/gce/mt6768-gce.h",
+        "include/dt-bindings/clock/mt6768-clk.h",
+    ), (
+        "include/dt-bindings/pinctrl/mt6768-pinfunc.h", "include/dt-bindings/mmc/mt6768-msdc.h",
+        "include/dt-bindings/memory/mt6768-larb-port.h", "include/dt-bindings/gce/mt6768-gce.h",
+        "include/dt-bindings/clock/mt6768-clk.h",
     )),
     ("board-device-tree", "A31 board DTS/DTSI and DTBO sources", (
-        "arch/arm64/boot/dts/mediatek/a31",
-        "arch/arm64/boot/dts/mediatek/k68v1_64_titan.dts",
+        "arch/arm64/boot/dts/mediatek/a31", "arch/arm64/boot/dts/mediatek/k68v1_64_titan.dts",
+    ), (
+        "arch/arm64/boot/dts/mediatek/a31", "arch/arm64/boot/dts/mediatek/k68v1_64_titan.dts",
     )),
     ("display", "Samsung smcdsd / EA8076 panel stack", (
-        "drivers/misc/mediatek/lcm/smcdsd_panel",
-        "drivers/gpu/drm/panel/smcdsd_panel",
+        "drivers/misc/mediatek/lcm/smcdsd_panel", "drivers/gpu/drm/panel/smcdsd_panel",
+    ), (
+        "drivers/misc/mediatek/lcm/smcdsd_panel", "drivers/gpu/drm/panel/smcdsd_panel",
     )),
     ("touch", "A31 touch-controller stack and firmware plumbing", (
-        "drivers/input/touchscreen/imagis/ist4050",
-        "drivers/input/touchscreen/mediatek",
+        "drivers/input/touchscreen/imagis/ist4050", "drivers/input/touchscreen/mediatek",
+    ), (
+        "drivers/input/touchscreen/imagis/ist4050", "drivers/input/touchscreen/mediatek",
     )),
     ("power-usb", "S2MU106 PMIC, charger, fuel gauge, MUIC and USB-PD", (
-        "drivers/mfd/slsi/s2mu106",
-        "drivers/battery/charger/s2mu106_charger",
-        "drivers/battery/fuelgauge/s2mu106_fuelgauge",
-        "drivers/muic/slsi/s2mu106",
+        "drivers/mfd/slsi/s2mu106", "drivers/battery/charger/s2mu106_charger",
+        "drivers/battery/fuelgauge/s2mu106_fuelgauge", "drivers/muic/slsi/s2mu106",
+        "drivers/usb/typec/slsi/s2mu106",
+    ), (
+        "drivers/mfd/slsi/s2mu106", "drivers/battery/charger/s2mu106_charger",
+        "drivers/battery/fuelgauge/s2mu106_fuelgauge", "drivers/muic/slsi/s2mu106",
         "drivers/usb/typec/slsi/s2mu106",
     )),
-    ("storage-crypto", "MT6768 eMMC host and Samsung data-encryption support", (
-        "drivers/mmc/host/mediatek",
-        "security/sdp",
-    )),
+    ("storage", "MT6768 eMMC host", ("drivers/mmc/host/mediatek",), ("drivers/mmc/host/mtk-mmc.c",)),
+    ("data-crypto", "Samsung data-encryption support", ("security/sdp",), ("security/sdp",)),
     ("modem", "MediaTek CCCI / CCMNI modem integration", (
-        "drivers/misc/mediatek/eccci",
-        "drivers/misc/mediatek/ccmni",
+        "drivers/misc/mediatek/eccci", "drivers/misc/mediatek/ccmni",
+    ), (
+        "drivers/misc/mediatek/eccci", "drivers/misc/mediatek/ccmni",
     )),
     ("connectivity", "MT6768 Connac1 Wi-Fi and Bluetooth transport", (
-        "drivers/misc/mediatek/connectivity",
-        "drivers/misc/mediatek/connectivity/btif",
+        "drivers/misc/mediatek/connectivity", "drivers/misc/mediatek/connectivity/btif",
+    ), (
+        "drivers/misc/mediatek/connectivity", "drivers/misc/mediatek/connectivity/btif",
     )),
     ("boot-diagnostics", "watchdog, boot reason and persistent crash logs", (
-        "drivers/watchdog/mediatek",
-        "drivers/misc/mediatek/ram_console",
-        "drivers/misc/mediatek/boot_reason",
+        "drivers/watchdog/mediatek", "drivers/misc/mediatek/ram_console", "drivers/misc/mediatek/boot_reason",
+    ), (
+        "drivers/watchdog/mediatek", "drivers/misc/mediatek/ram_console", "drivers/misc/mediatek/boot_reason",
     )),
 )
 
@@ -75,16 +87,27 @@ def present(tree: Path, alternatives: tuple[str, ...]) -> list[str]:
     return [item for item in alternatives if (tree / item).exists()]
 
 
-def inventory(stock: Path, base: Path) -> dict:
+def present_in(trees: tuple[tuple[str, Path], ...], alternatives: tuple[str, ...]) -> list[str]:
+    matches = []
+    for name, tree in trees:
+        if not tree.is_dir():
+            continue
+        matches.extend(f"{name}:{item}" for item in present(tree, alternatives))
+    return matches
+
+
+def inventory(stock: Path, base: Path, modules: Path | None = None) -> dict:
     stock = stock.resolve()
     base = base.resolve()
-    if not stock.is_dir() or not base.is_dir():
-        raise ValueError("both --a31-stock and --kernel-66 must be source directories")
+    modules = modules.resolve() if modules else None
+    if not stock.is_dir() or not base.is_dir() or modules is not None and not modules.is_dir():
+        raise ValueError("provided source arguments must be source directories")
 
     items = []
-    for name, purpose, paths in COMPONENTS:
-        source = present(stock, paths)
-        target = present(base, paths)
+    targets = (("kernel-6.6", base),) + (("kernel-modules-6.6", modules),) if modules else (("kernel-6.6", base),)
+    for name, purpose, source_paths, target_paths in COMPONENTS:
+        source = present(stock, source_paths)
+        target = present_in(targets, target_paths)
         items.append({
             "component": name,
             "purpose": purpose,
@@ -101,6 +124,7 @@ def inventory(stock: Path, base: Path) -> dict:
         "mode": "read-only-preflight",
         "a31_stock": {"path": str(stock), "revision": git_revision(stock)},
         "kernel_66": {"path": str(base), "revision": git_revision(base)},
+        "kernel_modules": {"path": str(modules), "revision": git_revision(modules)} if modules else None,
         "components": items,
         "summary": {
             "requires_port_count": len(required),
@@ -115,9 +139,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--a31-stock", required=True, type=Path)
     parser.add_argument("--kernel-66", required=True, type=Path)
+    parser.add_argument("--kernel-modules", type=Path)
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    report = inventory(args.a31_stock, args.kernel_66)
+    report = inventory(args.a31_stock, args.kernel_66, args.kernel_modules)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     print(json.dumps(report["summary"], sort_keys=True))
