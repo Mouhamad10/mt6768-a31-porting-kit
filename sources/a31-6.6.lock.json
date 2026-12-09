@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "sources": [
+    {
+      "name": "kernel-6.6",
+      "url": "https://gitlab.com/mt6768-dev/kernel-6.6.git",
+      "branch": "android15-6.6",
+      "revision": "6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2",
+      "role": "Android 15 Linux 6.6 base"
+    },
+    {
+      "name": "a31-stock",
+      "url": "https://github.com/Mouhamad10/SM-A315F.git",
+      "branch": "A315FXXS5DXB1",
+      "revision": "7094c6dc05cfe30576d0f01bf0109bcc1c369ed5",
+      "role": "A31 DTS and device-specific source evidence"
+    },
+    {
+      "name": "kernel-modules-6.6",
+      "url": "https://gitlab.com/mt6768-dev/kernel-modules-6.6.git",
+      "branch": "dev/xiaomi",
+      "revision": "7628b5e9c3356a3cc780ff097bb2cddd5db91307",
+      "role": "MT6768 6.6 platform modules and overlay"
+    },
+    {
+      "name": "mt6768-connectivity-6.6",
+      "url": "https://gitlab.com/mt6768-dev/mt6768-connectivity-6.6.git",
+      "branch": "dev/selene",
+      "revision": "f3da62423e7995232d9b07e22f3827829ee94615",
+      "role": "MT6768 Connac1 WLAN, Bluetooth and FM sources"
+    }
+  ]
+}
