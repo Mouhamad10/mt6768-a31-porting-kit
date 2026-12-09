@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 21719)
+Total output lines: 769
+
 # MT6768 / Galaxy A31 (SM-A315F) Porting Kit
 
 A field guide and toolbox for **kernel and GSI porting** on the **MediaTek MT6768 (Helio P65)**,
@@ -114,6 +117,25 @@ This kit holds the **patches and documentation**, not gigabytes of upstream sour
 | **Lucreticus** (4.14.357 + eBPF backports) | stardustps mt6768 | [`Mouhamad10/kernel_samsung_mt6768-lucreticus`](https://github.com/Mouhamad10/kernel_samsung_mt6768-lucreticus) (branch `r1-Armaros`) |
 | **A31 4.19 port** (this kit) | Xiaomi `fire` 4.19.325-cip @ `9937de9f6` | upstream [`mt6768-dev/android_kernel_xiaomi_fire`](https://github.com/mt6768-dev/android_kernel_xiaomi_fire) + apply [`patches/`](patches/) |
 | **ROM** | One UI 8 port on stock A12 vendor | [`Mouhamad10/UN1CA`](https://github.com/Mouhamad10/UN1CA) (branch `sixteen`) |
+
+## A31 Linux 6.6 track — experimental, pinned and non-flashable
+
+The 6.6 effort is separate from the GSI system-image engine and from the
+historical 4.14/4.19 work. It uses a pinned four-tree source set, recorded in
+[`sources/a31-6.6.lock.json`](sources/a31-6.6.lock.json): Android 15 Linux 6.6,
+the A31 stock source, MT6768 platform modules and MT6768 Connac1 connectivity.
+`tools/a31_66_sources.py` clones exactly those revisions and refuses a moved
+branch tip. The `A31 Linux 6.6 source preflight` Action validates the source
+lock, native eBPF settings and the MT6768 overlay before any porting work.
+
+The 6.6 source set does provide usable MT6768 pieces: pinctrl, clocks, MMC,
+power domains, MT6358 audio and Connac1 WLAN/BT/FM. It does **not** include the
+A31 device tree, S2MU106 PMIC/USB/charger, Samsung panel, touch controller or
+the required boot integration. Those components remain mandatory port work;
+there is deliberately no AnyKernel package, boot image or flash instruction on
+this branch. A green preflight confirms provenance and source availability, not
+a successful A31 boot. The exact staged contract is in
+[`docs/a31-6.6-bringup.md`](docs/a31-6.6-bringup.md).
 
 ## Start here
 
@@ -324,69 +346,7 @@ Keep PR #12 in Draft until the missing target-specific and physical-device evide
 6. Corrected `tools/vintf_compare.py` to parse standard VINTF child elements (`name`, `version`, `transport`, `instance`) as well as legacy attributes and FQNames. Malformed/unreadable XML is now reported in `parse_errors` and marks the comparison incomplete rather than silently disappearing from the inventory. Added standard-manifest, FQName and incomplete-inventory tests.
 7. No policy rule, HAL, vendor image, or device partition is automatically modified by these diagnostics.
 
-**Verified CI at the latest code-tested commit `c0144107d61cf6677619018f89e89749c0f3e2ff`:** [A31 GSI Port Engine validation run #800](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47281068911) — PASS, all 223 repository unit tests, actionlint, pinned payload-dumper-go verification, system_ext audit, real 7z exact-member extraction, synthetic AOSP sparse-super extraction for both metadata slots, EROFS LZ4/LZ4HC build/extract, filesystem inspection and analyzer smoke tests. [Static VINTF comparison tests run #3](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47280973895) — PASS. [Port Evidence Pipeline tests run #23](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47280973805) — PASS. [ELF audit comparison run #803](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47281068861) — PASS. No physical SM-A315F boot test is claimed.
-
-Dated entries for runs done *on the repo owner's behalf, using their vendor/GSI and their
-authorization* - not every commit, just end-to-end tool runs worth a record of what was tested
-and what the result actually was.
-
-### 2026-12-03 — Generic GSI intake hardening: dynamic super, archive selection, Zstandard and system_ext audit
-
-Expanded the GSI path without changing the A31 vendor or pretending an audit is a merge:
-
-1. Added raw/sparse `super.img` geometry detection and bounded LP extraction. The workflow now accepts only an explicitly selected `system`, `system_a` or `system_b` partition, keeps LP metadata-copy selection separate, and runs AOSP LP tools in an isolated container with read-only input/tool mounts and a dedicated output mount. Multi-backing-device layouts remain rejected.
-2. Added real ZIP/TAR/7z archive inventory, exact archive-member selection for ambiguous system images, and bounded streaming Zstandard decompression. The selector rejects unsafe paths and refuses to route vendor/boot images as the system image.
-3. Added a read-only `system_ext` merge audit. It reports collisions, metadata/xattr differences, symlink and hardlink hazards, external hardlinks as blocking conflicts, file-context inventory and VINTF duplicate HALs. It never applies a merge. If the host has no mounted SELinux LSM, it explicitly marks `security.selinux` visibility incomplete.
-4. Changed standalone ext4/EROFS tree extraction to read-only mounts; ext4 uses `noload` to prevent journal replay, followed by `cp -a` and root-directory metadata restoration.
-
-**Verified CI:** [A31 GSI Port Engine validation run #774](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47174532317) — PASS: 206 total unit tests (including the system_ext and super suites); the 14 system_ext audit tests and 26 super-extraction tests are also rerun in dedicated CI steps; actionlint, pinned payload-dumper-go SHA, real 7z inventory/exact-member extraction, AOSP `lpmake` sparse-super creation and `lpdump`/`lpunpack` extraction of both A/B system slots with byte-for-byte comparisons, and real EROFS LZ4/LZ4HC build/scan/host-mount round-trips. [ELF audit comparison run #777](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47174532399) — PASS. [ELF symbol comparison run #3](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47174461713) — PASS. [Port Evidence Pipeline run #21](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/47174461767) — PASS.
-
-**Limits:** the LP integration uses a synthetic sparse super image with real AOSP host tools; it is not yet a Samsung donor firmware test. EROFS mounts are host-kernel tests, not A31-device-kernel tests. The system_ext audit is planning-only, no automatic merge/repair is claimed, and no physical SM-A315F boot test has been performed. PR #12 remains Draft.
-
-### 2026-11-25 — Android 16 GSI vs the lumi vendor: cause #1 checked, a full port run end-to-end
-
-Two things, both against the official Google AOSP ARM64 GSI
-(`aosp_arm64-exp-BP2A.250605.031.A3-13578795-82277143.zip`, Android 16 QPR1, no GMS) and the same
-`vendor_a31_lumi.img` from [`oneos-a31` release `vendor-lumi-ext4-v1`](https://github.com/Mouhamad10/oneos-a31/releases/tag/vendor-lumi-ext4-v1)
-used throughout [`crash-database.md#5`](bring-up/crash-database.md):
-
-1. **Fixed `patch-vendor.yml` first** - its GSI-mapping-check step couldn't handle a `.zip` GSI
-   (Google ships GSIs that way; the step only handled `.xz`/`.gz`/raw) and swallowed the mapping
-   check's own exit code with `set +e`, so a missing-mapping failure would have silently shown as
-   "success". Added zip extraction and `set -o pipefail`, so the step's own conclusion now *is*
-   the mapping verdict.
-2. **Ran `patch-vendor.yml`** with that GSI as `gsi_url`:
-   [run 45768318966](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/45768318966) -
-   every step succeeded, **including** "Download GSI and check sepolicy mapping", which means
-   `tools/check_sepolicy_mapping.py` exited 0: **this GSI's `/etc/selinux/mapping/` still ships
-   `31.0.cil`**, matching the vendor's `plat_sepolicy_vers.txt=31.0`. Cause #1 (sepolicy
-   mapping-version gap) is **ruled out** for this specific vendor+GSI pairing - confirmed by the
-   step's own conclusion, not by reading its log (log/artifact content isn't reachable from every
-   environment that might run this check; the step conclusion is).
-3. **Ran `gsi-port.yml`** on the same GSI as an actual port, not just the mapping check:
-   [run 45768321305](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/45768321305) -
-   every step succeeded end-to-end (download, normalize to raw ext4, apply the A31 system recipe,
-   shrink/repack, assemble the flashing kit), producing the `a31-ported-gsi` artifact (~986 MB).
-
-**What this does and does not prove:** the pipeline runs clean and cause #1 is cleared for this
-GSI - that's real signal, worth having before spending a flash cycle on it. It is **not** a
-confirmed boot on real hardware; nobody has flashed this exact output yet. If it still doesn't
-boot, the mapping gap (cause #1) and the stale `product` fstab entry (cause #2, already fixed by
-`tools/patch_vendor_fstab.sh` / the TWRP zip in [`flashable/`](flashable/)) are both now ruled
-out or fixed, so the next failure would be a genuinely new fault - worth a fresh
-`console-ramoops` capture and a `tools/triage-bootlog.py` run rather than re-suspecting either of
-these two.
-
-## Getting started
-
-New here? Start with [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) for repository orientation, then use the current workflow contract above and [docs/06-gsi-porting.md](docs/06-gsi-porting.md) for GSI-specific operation. The README's current workflow contract takes precedence over older instructions in dated historical notes.
-
-
-## GSI Port Engine development log
-
-### 2026-11-27 — permissive GSI intake foundation (MT6768 / Helio P65 / Galaxy A31 SM-A315F)
-
-- Reworked the GSI Action to accept direct image and archive URLs and preserve the payload if normalization or filesystem recognition is not possible.
+**Verified CI at the latest code-tested commit `c0144107d61cf…1719 tokens truncated…ed the GSI Action to accept direct image and archive URLs and preserve the payload if normalization or filesystem recognition is not possible.
 - Added an intake/normalization helper for ZIP, 7z (when available), XZ, gzip, LZ4, Zstandard, and Android sparse images.
 - ZIP/7z/TAR member selection requires a recognizable system-image name or an explicit exact `--member` path; multiple plausible candidates and missing/duplicate member paths fail closed.
 - Outputs include source and normalized SHA256, split image chunks, and a status file.
