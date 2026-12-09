@@ -123,7 +123,8 @@ historical 4.14/4.19 work. It uses a pinned four-tree source set, recorded in
 the A31 stock source, MT6768 platform modules and MT6768 Connac1 connectivity.
 `tools/a31_66_sources.py` clones exactly those revisions and refuses a moved
 branch tip. The `A31 Linux 6.6 source preflight` Action validates the source
-lock, native eBPF settings and the MT6768 overlay before any porting work.
+lock, native eBPF settings, the MT6768 overlay and a read-only A31-board-to-SoC
+DTS label audit before any porting work.
 
 The 6.6 source set does provide usable MT6768 pieces: SoC DTS, DT bindings,
 pinctrl, clocks, MMC, power domains, MT6358 audio and Connac1 WLAN/BT/FM. It
@@ -135,7 +136,11 @@ this branch. A green preflight confirms provenance and source availability, not
 a successful A31 boot. The exact staged contract is in
 [`docs/a31-6.6-bringup.md`](docs/a31-6.6-bringup.md).
 
-Current 6.6 status: **stage 0 complete; stages 1–6 remain porting work**.
+The initial DTS audit finds 37 A31 board label references, of which only 10 are
+defined by the current MT6768 SoC donor. The remaining 27 include panel/touch,
+audio, Type-C/PMIC, eMMC and board pin-control labels; they must be designed
+and reviewed, not copied mechanically. Current 6.6 status: **stage 0 complete;
+stage 1 audited but not ported; stages 2–6 remain porting work**.
 To reproduce the locked checkout without overwriting anything:
 
 ```sh
