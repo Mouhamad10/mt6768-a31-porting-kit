@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "a31_66_inventory.py"
 EBPF_SCRIPT = ROOT / "tools" / "a31_66_ebpf_contract.py"
 BUNDLE_SCRIPT = ROOT / "tools" / "a31_66_source_bundle.py"
+BOARD_DTS_AUDIT_SCRIPT = ROOT / "tools" / "a31_66_board_dts_audit.py"
 
 
 class A31SixSixInventoryTests(unittest.TestCase):
@@ -165,6 +166,21 @@ class A31SixSixInventoryTests(unittest.TestCase):
             data = json.loads(report.read_text())
             self.assertEqual(result.returncode, 1)
             self.assertFalse(data["source_bundle_ready"])
+
+    def test_audits_board_labels_without_claiming_a_port(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            board, soc, report = tmp / "board.dts", tmp / "soc.dts", tmp / "report.json"
+            board.write_text("&uart0 { status = \"okay\"; };\n&missing_node { };\n")
+            soc.write_text("uart0: serial@0 { };\nother: node@1 { };\n")
+            subprocess.run(
+                ["python3", str(BOARD_DTS_AUDIT_SCRIPT), "--board-dts", str(board), "--soc-dts", str(soc), "--out", str(report)],
+                check=True,
+            )
+            data = json.loads(report.read_text())
+            self.assertEqual(data["resolved_by_soc"], ["uart0"])
+            self.assertEqual(data["unresolved_by_soc"], ["missing_node"])
+            self.assertFalse(data["summary"]["flashable"])
 
 
 if __name__ == "__main__":
