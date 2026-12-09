@@ -11,6 +11,7 @@ on:
       - tools/a31_66_board_dts_audit.py
       - tools/a31_66_dts_foundations.py
       - tools/a31_66_build_gate.py
+      - tools/a31_66_s2mu106_inventory.py
       - tools/a31_66_sources.py
       - configs/a31_6.6_ebpf.fragment
       - sources/a31-6.6.lock.json
@@ -37,6 +38,12 @@ jobs:
             --manifest sources/a31-6.6.lock.json \
             --destination source-bundle \
             --out reports/a31-6.6-sources.json
+
+      - name: Materialize pinned S2MU106 donor subset
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/physwizz/A145r.git source-bundle/a145r-s2mu106
+          git -C source-bundle/a145r-s2mu106 sparse-checkout set +            kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ssdev_in_mtk +            kernel/kernel_device_modules-6.6/include/linux/ssdev_in_mtk +            kernel/kernel_device_modules-6.6/kernel/kleaf
+          test "$(git -C source-bundle/a145r-s2mu106 rev-parse HEAD)" = "652449d2c4e9e18ec41a3c4277ab8b2230534878"
 
       - name: Generate A31 6.6 port inventory
         run: |
@@ -92,6 +99,11 @@ jobs:
             --kernel-modules source-bundle/kernel-modules-6.6 \
             --out reports/a31-6.6-build-gate.json
           cat reports/a31-6.6-build-gate.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Inventory pinned S2MU106 donor
+        run: |
+          python3 tools/a31_66_s2mu106_inventory.py +            --donor source-bundle/a145r-s2mu106 +            --target source-bundle/kernel-modules-6.6 +            --out reports/a31-6.6-s2mu106.json
+          cat reports/a31-6.6-s2mu106.json >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
