@@ -103,6 +103,13 @@ class A31SixSixInventoryTests(unittest.TestCase):
                     candidate = root / path
                     candidate.parent.mkdir(parents=True, exist_ok=True)
                     candidate.touch()
+            (modules / "kernel/configs/mt6768_overlay.config").write_text("\n".join((
+                "CONFIG_PINCTRL_MT6768=m",
+                "CONFIG_MTK_COMBO_CHIP_CONSYS_6768=y",
+                "CONFIG_COMMON_CLK_MT6768=m",
+                "CONFIG_SND_SOC_MT6768=m",
+                "CONFIG_SND_SOC_MT6768_MT6358=m",
+            )) + "\n")
             subprocess.run(
                 ["python3", str(BUNDLE_SCRIPT), "--kernel-modules", str(modules), "--connectivity", str(connectivity), "--out", str(report)],
                 check=True,
