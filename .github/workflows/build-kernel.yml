@@ -116,6 +116,15 @@ jobs:
           restore-keys: |
             a41-ccache-v3-${{ runner.os }}-
 
+      - name: Restore A41 Kbuild checkpoint
+        id: kbuild_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: kernel/out
+          key: a41-kbuild-v4-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            a41-kbuild-v4-${{ runner.os }}-
+
       - name: Build Image.gz
         id: build_image
         run: |
@@ -1487,6 +1496,13 @@ jobs:
           # ccache validates compiler inputs and headers; never backdate patched files.
           make O=out CC='ccache aarch64-linux-gnu-gcc' HOSTCC=gcc -j"$(nproc)" -k Image.gz
           ls -l out/arch/arm64/boot/Image.gz
+
+      - name: Save A41 Kbuild checkpoint even after failure
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: kernel/out
+          key: ${{ steps.kbuild_cache.outputs.cache-primary-key }}
 
       - name: Report compiler cache statistics
         if: always()
