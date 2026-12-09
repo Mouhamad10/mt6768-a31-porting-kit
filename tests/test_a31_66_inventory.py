@@ -13,6 +13,7 @@ BOARD_DTS_AUDIT_SCRIPT = ROOT / "tools" / "a31_66_board_dts_audit.py"
 FOUNDATIONS_SCRIPT = ROOT / "tools" / "a31_66_dts_foundations.py"
 BUILD_GATE_SCRIPT = ROOT / "tools" / "a31_66_build_gate.py"
 S2MU106_INVENTORY_SCRIPT = ROOT / "tools" / "a31_66_s2mu106_inventory.py"
+FUEL_GAUGE_CONTRACT_SCRIPT = ROOT / "tools" / "a31_66_fuel_gauge_contract.py"
 
 
 class A31SixSixInventoryTests(unittest.TestCase):
@@ -257,6 +258,33 @@ class A31SixSixInventoryTests(unittest.TestCase):
             self.assertTrue(data["summary"]["target_has_no_s2mu106_stack"])
             self.assertTrue(data["summary"]["fuel_gauge_port_blocked"])
             self.assertEqual(data["summary"]["target_missing_donor_headers_count"], 0)
+
+    def test_fuel_gauge_contract_identifies_vendor_dependencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            stock, kernel, modules, report = tmp / "stock", tmp / "kernel", tmp / "modules", tmp / "report.json"
+            source = stock / "drivers/battery/fuelgauge/s2mu106_fuelgauge/s2mu106_fuelgauge.c"
+            source.parent.mkdir(parents=True)
+            source.write_text("\n".join((
+                "struct power_supply_desc x;",
+                "POWER_SUPPLY_EXT_PROP_FUELGAUGE_RESET",
+                "#include <sec_charging_common.h>",
+                "#include <linux/mfd/slsi/s2mu106/s2mu106.h>",
+            )))
+            (source.parent / "s2mu106_fuelgauge.h").write_text("#include <linux/mfd/slsi/s2mu106/s2mu106.h>\n")
+            api = kernel / "include/linux/power_supply.h"
+            api.parent.mkdir(parents=True)
+            api.write_text("struct power_supply_desc {};\n")
+            modules.mkdir()
+            subprocess.run(
+                ["python3", str(FUEL_GAUGE_CONTRACT_SCRIPT), "--a31-stock", str(stock), "--kernel-66", str(kernel), "--kernel-modules", str(modules), "--out", str(report)],
+                check=True,
+            )
+            data = json.loads(report.read_text())
+            self.assertTrue(data["summary"]["base_power_supply_api_available"])
+            self.assertTrue(data["summary"]["requires_vendor_extension_port"])
+            self.assertFalse(data["target_s2mu106_header_present"])
+
 
 
 
