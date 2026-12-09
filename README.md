@@ -328,3 +328,8 @@ python3 tools/port_pipeline.py boot.log target-audit.json --donor-audit donor-au
 - **Stage 12:** Expanded filesystem validation for symlink escapes, dangling links, duplicate properties, hashes, and malformed init-line indicators. Result levels remain filesystem-only and do not represent boot validation.
 - **CI:** The Compatibility Engine tests and A31 Port Engine validation workflow passed on the tested commits; ELF audit comparison tests also passed. Confirmed workflow jobs succeeded.
 - **Limitations:** No real-GSI execution, Android boot test, ABI/linker namespace validation, HAL runtime test, or SELinux policy compilation is claimed.
+
+
+## A41 incremental kernel build recovery
+
+Run 48289713052 failed compilation but successfully saved Kbuild checkpoint `a41-kbuild-v4-Linux-48289713052-1` and compiler cache `a41-ccache-v3-Linux-48289713052-1`. Subsequent runs restore both; Kbuild may rebuild objects when inputs change. The build uses `make -k` to collect independent errors. Compatibility fixes target perf event arguments, USB signal API, boottime naming and UART state. USB-PD headers and other vendor API conflicts remain unresolved. No bootable image has yet been verified. Do not flash an unverified artifact.
