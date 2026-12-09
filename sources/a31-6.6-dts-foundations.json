@@ -27,5 +27,11 @@
       "reason": "A generic MT6370 node exists, but no mt6370_pmu label or validated A31 PMIC binding is available."
     }
   },
+  "mandatory_missing_driver_port": {
+    "component": "Samsung S2MU106 MFD / charger / fuel-gauge / MUIC / USB-PD",
+    "a31_evidence": "A31 stock DTS declares samsung,s2mu106mfd at I2C 0x3d.",
+    "pinned_66_availability": "absent",
+    "reason": "MT6370 support does not replace S2MU106. No A31 DTB, recovery boot, charging or USB-PD claim is allowed until this driver stack is ported and tested."
+  },
   "flashable": false
 }
