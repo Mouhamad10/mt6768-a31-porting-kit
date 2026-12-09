@@ -22,6 +22,12 @@ FILES = (
 )
 PARENT_KCONFIG = "drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/Kconfig"
 PARENT_MAKEFILE = "drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/Makefile"
+ROOT_KCONFIG = "drivers/misc/mediatek/Kconfig"
+ROOT_MAKEFILE = "drivers/misc/mediatek/Makefile"
+KCONFIG_ANCHOR = 'source "$(KCONFIG_EXT_PREFIX)drivers/misc/mediatek/pmic_tia/Kconfig"\n'
+MAKEFILE_ANCHOR = "obj-$(CONFIG_MTK_PMIC_TIA) += pmic_tia/\n"
+KCONFIG_ENTRY = 'source "$(KCONFIG_EXT_PREFIX)drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/Kconfig"\n'
+MAKEFILE_ENTRY = "obj-$(CONFIG_MFD_S2MU106) += ssdev_in_mtk/mfd/slsi/\n"
 
 
 def plan(donor: Path, target: Path) -> list[tuple[Path, Path]]:
@@ -36,16 +42,28 @@ def apply(entries: list[tuple[Path, Path]], target: Path) -> None:
     collisions = [str(destination) for _, destination in entries if destination.exists()]
     kconfig = target / PARENT_KCONFIG
     makefile = target / PARENT_MAKEFILE
+    root_kconfig = target / ROOT_KCONFIG
+    root_makefile = target / ROOT_MAKEFILE
     if collisions:
         raise ValueError("refusing to replace existing target files: " + ", ".join(collisions))
     if kconfig.exists() or makefile.exists():
         raise ValueError("refusing to replace existing S2MU106 parent integration files")
+    if not root_kconfig.is_file() or not root_makefile.is_file():
+        raise ValueError("target MediaTek Kconfig and Makefile are required")
+    root_kconfig_text = root_kconfig.read_text(encoding="utf-8")
+    root_makefile_text = root_makefile.read_text(encoding="utf-8")
+    if KCONFIG_ENTRY in root_kconfig_text or MAKEFILE_ENTRY in root_makefile_text:
+        raise ValueError("S2MU106 MFD root integration is already present")
+    if KCONFIG_ANCHOR not in root_kconfig_text or MAKEFILE_ANCHOR not in root_makefile_text:
+        raise ValueError("target MediaTek integration anchors do not match the pinned 6.6 tree")
     for source, destination in entries:
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, destination)
     kconfig.parent.mkdir(parents=True, exist_ok=True)
     kconfig.write_text('source "$(KCONFIG_EXT_PREFIX)drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106/Kconfig"\n', encoding="utf-8")
     makefile.write_text("obj-$(CONFIG_MFD_S2MU106) += s2mu106/\n", encoding="utf-8")
+    root_kconfig.write_text(root_kconfig_text.replace(KCONFIG_ANCHOR, KCONFIG_ANCHOR + KCONFIG_ENTRY), encoding="utf-8")
+    root_makefile.write_text(root_makefile_text.replace(MAKEFILE_ANCHOR, MAKEFILE_ANCHOR + MAKEFILE_ENTRY), encoding="utf-8")
 
 
 def main() -> int:
@@ -59,7 +77,7 @@ def main() -> int:
         print(f"{source} -> {destination}")
     if args.apply:
         apply(entries, args.target)
-        print("S2MU106 MFD core staged; enable CONFIG_MFD_S2MU106 only after Kconfig parent registration review.")
+        print("S2MU106 MFD core staged and registered; charger, fuel gauge, MUIC and PD remain disabled.")
     return 0
 
 
