@@ -166,6 +166,10 @@ jobs:
           donor="$S2MU106_STAGE"
           driver="$donor/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
           make -C "$kernel" ARCH=arm64 LLVM=1 defconfig
+          # The donor uses the registered wakeup-source API in this configuration.
+          "$kernel/scripts/config" --file "$kernel/.config" -e PM_SLEEP -e PM_WAKELOCKS
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          grep -qx 'CONFIG_PM_WAKELOCKS=y' "$kernel/.config"
           make -C "$kernel" ARCH=arm64 LLVM=1 -j2 modules_prepare
           make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
             M="$driver" CONFIG_MFD_S2MU106=m \
@@ -246,7 +250,7 @@ jobs:
           muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
           make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
             M="$muic" CONFIG_MUIC_S2MU106=m \
-            KCFLAGS="-I$S2MU106_STAGE/include -I$donor/include -DCONFIG_MFD_S2MU106_MODULE=1 -DCONFIG_USE_MUIC_MODULE=1 -DCONFIG_MUIC_S2MU106_MODULE=1 -DCONFIG_MUIC_CORE_MODULE=1 -DCONFIG_MUIC_NOTIFIER_MODULE=1" \
+            KCFLAGS="-I$S2MU106_STAGE/include -I$donor/include -DCONFIG_MFD_S2MU106_MODULE=1 -DCONFIG_USE_MUIC_MODULE=1 -DCONFIG_MUIC_S2MU106_MODULE=1 -DCONFIG_MUIC_S2MU106_RID=1 -DCONFIG_MUIC_CORE_MODULE=1 -DCONFIG_MUIC_NOTIFIER_MODULE=1" \
             s2mu106-muic.o
           llvm-readelf -h "$muic/s2mu106-muic.o" | tee reports/a31-s2mu106-muic-header.txt
           grep -Eq 'Machine:.*AArch64' reports/a31-s2mu106-muic-header.txt
