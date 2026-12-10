@@ -280,6 +280,10 @@ jobs:
           start = source.index(manager_guard + signature + "\n{\n")
           end = source.index("\n}\n#endif\n", start) + len("\n}\n")
           source = source[:start] + source[start + len(manager_guard):end] + source[end + len("#endif\n"):]
+          license_line = 'MODULE_LICENSE("GPL");\n'
+          if source.count(license_line) != 1:
+              raise SystemExit("Unexpected MUIC module metadata")
+          source = source.replace(license_line, 'MODULE_ALIAS("platform:s2mu106-muic");\n' + license_line, 1)
           path.write_text(source)
           PY
           make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
@@ -346,6 +350,38 @@ jobs:
             grep -Eq 'Machine:.*AArch64' "$header"
             cp "$module" reports/s2mu106-muic-paired/
           done
+
+      - name: Verify S2MU106 MUIC module binding metadata
+        run: |
+          module="reports/s2mu106-muic-paired/mod-s2mu106-muic.ko"
+          report="reports/s2mu106-muic-paired/mod-s2mu106-muic.modinfo.txt"
+          llvm-readelf --string-dump=.modinfo "$module" | tee "$report"
+          grep -Eq 'alias=platform:s2mu106-muic
+        run: |
+          python3 tools/a31_66_s2mu106_inventory.py \
+            --donor source-bundle/a145r-s2mu106 \
+            --target source-bundle/kernel-modules-6.6 \
+            --out reports/a31-6.6-s2mu106.json
+          cat reports/a31-6.6-s2mu106.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Audit A31 fuel-gauge port contract
+        run: |
+          python3 tools/a31_66_fuel_gauge_contract.py \
+            --a31-stock source-bundle/a31-stock \
+            --kernel-66 source-bundle/kernel-6.6 \
+            --kernel-modules source-bundle/kernel-modules-6.6 \
+            --out reports/a31-6.6-fuel-gauge.json
+          cat reports/a31-6.6-fuel-gauge.json >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-6.6-source-inventory
+          path: reports/
+ "$report"
+          dependencies="$(sed -n 's/.*] *depends=//p' "$report" | tr ',' '\n' | tr '-' '_')"
+          grep -qx mod_s2mu106_core <<< "$dependencies"
+          grep -qx mod_core_muic <<< "$dependencies"
 
       - name: Inventory pinned S2MU106 donor
         run: |
