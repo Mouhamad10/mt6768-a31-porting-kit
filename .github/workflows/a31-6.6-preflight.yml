@@ -217,6 +217,20 @@ jobs:
           kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
           donor="$GITHUB_WORKSPACE/source-bundle/a145r-s2mu106/kernel/kernel_device_modules-6.6"
           muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
+          # Keep the real battery headers required in powermeter builds.
+          python3 - "$donor/include/linux/ssdev_in_mtk/muic/muic_interface.h" <<'PY'
+          import pathlib
+          import sys
+          path = pathlib.Path(sys.argv[1])
+          source = path.read_text()
+          old = ('#include <linux/ssdev_in_mtk/power_supply_ext.h>\n'
+                 '#endif\n'
+                 '#include "../drivers/misc/mediatek/ssdev_in_mtk/battery/common/include/sec_charging_common.h"\n')
+          if source.count(old) != 1:
+              raise SystemExit("Unexpected MUIC battery include block")
+          extension, endif, battery = old.splitlines(keepends=True)
+          path.write_text(source.replace(old, extension + battery + endif, 1))
+          PY
           make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
             M="$muic" CONFIG_MUIC_CORE=m CONFIG_MUIC_NOTIFIER=m \
             KCFLAGS="-I$donor/include -DCONFIG_MUIC_CORE_MODULE=1 -DCONFIG_MUIC_NOTIFIER_MODULE=1" muic_core.o
