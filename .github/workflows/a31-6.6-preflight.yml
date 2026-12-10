@@ -264,7 +264,17 @@ jobs:
                  '\t\t\t"manager disabled"\n'
                  '#endif\n'
                  '\t);\n')
-          path.write_text(source.replace(old, new, 1))
+          source = source.replace(old, new, 1)
+          def guard(signature, definition, condition):
+              global source
+              start = source.index(signature + "\n")
+              end = source.index("\n}\n", start) + 3 if definition else start + len(signature) + 1
+              source = source[:start] + "#if " + condition + "\n" + source[start:end] + "#endif\n" + source[end:]
+
+          guard("static bool s2mu106_muic_is_opmode_typeC(struct s2mu106_muic_data *muic_data);", False, "IS_ENABLED(CONFIG_MUIC_SUPPORT_PDIC) || IS_ENABLED(CONFIG_S2MU106_TYPEC_WATER) || IS_ENABLED(CONFIG_MUIC_MANAGER) || IS_ENABLED(CONFIG_MUIC_S2MU106_FAST_DETECTION)")
+          guard("static bool s2mu106_muic_is_opmode_typeC(struct s2mu106_muic_data *muic_data)", True, "IS_ENABLED(CONFIG_MUIC_SUPPORT_PDIC) || IS_ENABLED(CONFIG_S2MU106_TYPEC_WATER) || IS_ENABLED(CONFIG_MUIC_MANAGER) || IS_ENABLED(CONFIG_MUIC_S2MU106_FAST_DETECTION)")
+          guard("static int s2mu106_muic_detect_dev_rid_array(struct s2mu106_muic_data *muic_data)", True, "IS_ENABLED(CONFIG_MUIC_MANAGER)")
+          path.write_text(source)
           PY
           make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
             M="$muic" CONFIG_MUIC_S2MU106=m \
