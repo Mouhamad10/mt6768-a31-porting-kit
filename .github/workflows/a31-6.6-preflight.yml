@@ -161,7 +161,7 @@ jobs:
       - name: Compile S2MU106 core and IRQ against ARM64 Linux 6.6
         run: |
           sudo apt-get update
-          sudo apt-get install --yes clang llvm lld flex bison libelf-dev libssl-dev
+          sudo apt-get install --yes clang llvm lld flex bison libelf-dev libssl-dev kmod
           kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
           donor="$S2MU106_STAGE"
           driver="$donor/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
@@ -360,6 +360,26 @@ jobs:
           dependencies="$(sed -n 's/.*] *depends=//p' "$report" | tr ',' '\n' | tr '-' '_')"
           grep -qx mod_s2mu106_core <<< "$dependencies"
           grep -qx mod_core_muic <<< "$dependencies"
+
+      - name: Resolve S2MU106 MUIC platform alias and load order offline
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          release="$(cat "$kernel/include/config/kernel.release")"
+          root="$(mktemp -d)"
+          modules="$root/lib/modules/$release"
+          mkdir -p "$modules/extra"
+          cp "$kernel"/modules.builtin{,.modinfo} "$modules/"
+          cp reports/s2mu106-muic-paired/*.ko "$modules/extra/"
+          depmod -b "$root" "$release"
+          report="reports/s2mu106-muic-paired/module-load-order.txt"
+          modprobe -C /dev/null -d "$root" -S "$release" --show-depends \
+            platform:s2mu106-muic | tee "$report"
+          awk '
+            /\/mod-s2mu106-core\.ko$/ { parent = NR }
+            /\/mod-core-muic\.ko$/ { core = NR }
+            /\/mod-s2mu106-muic\.ko$/ { chip = NR }
+            END { exit !(parent && core && chip > parent && chip > core) }
+          ' "$report"
 
       - name: Inventory pinned S2MU106 donor
         run: |
