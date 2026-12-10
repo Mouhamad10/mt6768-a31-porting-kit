@@ -212,6 +212,19 @@ jobs:
           llvm-nm --undefined-only "$muic/muic_notifier.o" > reports/a31-muic-notifier-unresolved.txt
           cp "$muic/muic_notifier.o" reports/
 
+      - name: Compile MUIC core dependency on ARM64
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          donor="$GITHUB_WORKSPACE/source-bundle/a145r-s2mu106/kernel/kernel_device_modules-6.6"
+          muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$muic" CONFIG_MUIC_CORE=m CONFIG_MUIC_NOTIFIER=m \
+            KCFLAGS="-I$donor/include -DCONFIG_MUIC_CORE_MODULE=1 -DCONFIG_MUIC_NOTIFIER_MODULE=1" muic_core.o
+          llvm-readelf -h "$muic/muic_core.o" | tee reports/a31-muic-core-header.txt
+          grep -Eq 'Machine:.*AArch64' reports/a31-muic-core-header.txt
+          llvm-nm --undefined-only "$muic/muic_core.o" > reports/a31-muic-core-unresolved.txt
+          cp "$muic/muic_core.o" reports/
+
       - name: Build S2MU106 module with full kernel symbol validation
         timeout-minutes: 90
         run: |
