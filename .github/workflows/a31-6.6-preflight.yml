@@ -187,6 +187,19 @@ jobs:
           fi
           cp "$driver/mod-s2mu106-core.o" reports/
 
+      - name: Compile MUIC notifier dependency on ARM64
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          donor="$GITHUB_WORKSPACE/source-bundle/a145r-s2mu106/kernel/kernel_device_modules-6.6"
+          muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$muic" CONFIG_MUIC_NOTIFIER=m \
+            KCFLAGS="-I$donor/include -DCONFIG_MUIC_NOTIFIER_MODULE=1" muic_notifier.o
+          llvm-readelf -h "$muic/muic_notifier.o" | tee reports/a31-muic-notifier-header.txt
+          grep -Eq 'Machine:.*AArch64' reports/a31-muic-notifier-header.txt
+          llvm-nm --undefined-only "$muic/muic_notifier.o" > reports/a31-muic-notifier-unresolved.txt
+          cp "$muic/muic_notifier.o" reports/
+
       - name: Build S2MU106 module with full kernel symbol validation
         timeout-minutes: 90
         run: |
@@ -223,6 +236,7 @@ jobs:
           cat reports/a31-6.6-fuel-gauge.json >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: a31-6.6-source-inventory
           path: reports/
