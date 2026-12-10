@@ -274,6 +274,12 @@ jobs:
           guard("static bool s2mu106_muic_is_opmode_typeC(struct s2mu106_muic_data *muic_data);", False, "IS_ENABLED(CONFIG_MUIC_SUPPORT_PDIC) || IS_ENABLED(CONFIG_S2MU106_TYPEC_WATER) || IS_ENABLED(CONFIG_MUIC_MANAGER) || IS_ENABLED(CONFIG_MUIC_S2MU106_FAST_DETECTION)")
           guard("static bool s2mu106_muic_is_opmode_typeC(struct s2mu106_muic_data *muic_data)", True, "IS_ENABLED(CONFIG_MUIC_SUPPORT_PDIC) || IS_ENABLED(CONFIG_S2MU106_TYPEC_WATER) || IS_ENABLED(CONFIG_MUIC_MANAGER) || IS_ENABLED(CONFIG_MUIC_S2MU106_FAST_DETECTION)")
           guard("static int s2mu106_muic_detect_dev_rid_array(struct s2mu106_muic_data *muic_data)", True, "IS_ENABLED(CONFIG_MUIC_MANAGER)")
+          # Probe and delayed work both call the real rescan without MUIC_MANAGER.
+          signature = "int s2mu106_muic_bcd_rescan(struct s2mu106_muic_data *muic_data)"
+          manager_guard = "#if IS_ENABLED(CONFIG_MUIC_MANAGER)\n"
+          start = source.index(manager_guard + signature + "\n{\n")
+          end = source.index("\n}\n#endif\n", start) + len("\n}\n")
+          source = source[:start] + source[start + len(manager_guard):end] + source[end + len("#endif\n"):]
           path.write_text(source)
           PY
           make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
