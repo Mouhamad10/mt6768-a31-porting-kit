@@ -356,29 +356,7 @@ jobs:
           module="reports/s2mu106-muic-paired/mod-s2mu106-muic.ko"
           report="reports/s2mu106-muic-paired/mod-s2mu106-muic.modinfo.txt"
           llvm-readelf --string-dump=.modinfo "$module" | tee "$report"
-          grep -Eq 'alias=platform:s2mu106-muic
-        run: |
-          python3 tools/a31_66_s2mu106_inventory.py \
-            --donor source-bundle/a145r-s2mu106 \
-            --target source-bundle/kernel-modules-6.6 \
-            --out reports/a31-6.6-s2mu106.json
-          cat reports/a31-6.6-s2mu106.json >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Audit A31 fuel-gauge port contract
-        run: |
-          python3 tools/a31_66_fuel_gauge_contract.py \
-            --a31-stock source-bundle/a31-stock \
-            --kernel-66 source-bundle/kernel-6.6 \
-            --kernel-modules source-bundle/kernel-modules-6.6 \
-            --out reports/a31-6.6-fuel-gauge.json
-          cat reports/a31-6.6-fuel-gauge.json >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: a31-6.6-source-inventory
-          path: reports/
- "$report"
+          grep -Eq 'alias=platform:s2mu106-muic$' "$report"
           dependencies="$(sed -n 's/.*] *depends=//p' "$report" | tr ',' '\n' | tr '-' '_')"
           grep -qx mod_s2mu106_core <<< "$dependencies"
           grep -qx mod_core_muic <<< "$dependencies"
