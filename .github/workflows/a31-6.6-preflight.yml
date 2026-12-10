@@ -135,6 +135,15 @@ jobs:
             -o reports/a31-s2mu106-mfd.dtbo \
             reports/a31-s2mu106-mfd.preprocessed.dts
 
+      - name: Verify compiled A31 PMIC wiring
+        run: |
+          image=reports/a31-s2mu106-mfd.dtbo
+          node="$(fdtget -t s "$image" /__symbols__ s2mu106)"
+          test "$(fdtget -t s "$image" "$node" compatible)" = samsung,s2mu106mfd
+          test "$(fdtget -t x "$image" "$node" reg)" = 3d
+          test "$(fdtget -t x "$image" "$node" s2mu106,irq-gpio)" = 'ffffffff 7 1'
+          test "$(fdtget -t s "$image" "$node" status)" = okay
+
       - name: Stage and register S2MU106 MFD core
         run: |
           stage="$(mktemp -d)"
