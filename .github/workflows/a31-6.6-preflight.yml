@@ -173,6 +173,19 @@ jobs:
           llvm-readelf -h "$driver/s2mu106_core.o" "$driver/s2mu106_irq.o" \
             | tee reports/a31-s2mu106-object-headers.txt
           cp "$driver/s2mu106_core.o" "$driver/s2mu106_irq.o" reports/
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$driver" CONFIG_MFD_S2MU106=m \
+            KCFLAGS="-I$donor/include" mod-s2mu106-core.o
+          llvm-readelf -h "$driver/mod-s2mu106-core.o" \
+            | tee reports/a31-s2mu106-linked-header.txt
+          grep -Eq 'Machine:.*AArch64' reports/a31-s2mu106-linked-header.txt
+          llvm-nm --undefined-only "$driver/mod-s2mu106-core.o" \
+            | tee reports/a31-s2mu106-unresolved.txt
+          if grep -Eq '[[:space:]]s2mu106_' reports/a31-s2mu106-unresolved.txt; then
+            echo 'Unresolved internal S2MU106 symbol after composite link' >&2
+            exit 1
+          fi
+          cp "$driver/mod-s2mu106-core.o" reports/
 
       - name: Inventory pinned S2MU106 donor
         run: |
