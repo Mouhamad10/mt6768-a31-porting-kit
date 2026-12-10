@@ -192,6 +192,18 @@ jobs:
           kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
           donor="$GITHUB_WORKSPACE/source-bundle/a145r-s2mu106/kernel/kernel_device_modules-6.6"
           muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
+          # The pinned notifier uses no sec_class API; remove its stale include.
+          # Keep this exact-match guard so donor changes require a fresh review.
+          python3 - "$muic/muic_notifier.c" <<'PY'
+          import pathlib
+          import sys
+          path = pathlib.Path(sys.argv[1])
+          source = path.read_text()
+          include = '#include <linux/ssdev_in_mtk/sec_class.h>\n'
+          if source.count(include) != 1:
+              raise SystemExit("Unexpected MUIC notifier sec_class include")
+          path.write_text(source.replace(include, "", 1))
+          PY
           make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
             M="$muic" CONFIG_MUIC_NOTIFIER=m \
             KCFLAGS="-I$donor/include -DCONFIG_MUIC_NOTIFIER_MODULE=1" muic_notifier.o
