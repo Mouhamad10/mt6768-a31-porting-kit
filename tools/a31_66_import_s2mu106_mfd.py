@@ -59,6 +59,15 @@ def apply(entries: list[tuple[Path, Path]], target: Path) -> None:
     for source, destination in entries:
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, destination)
+        if destination.name == "s2mu106_irq.c":
+            # No child IRQ groups are enabled during core-only bring-up.
+            # Keep storage nonempty; group iteration still uses GROUP_NR.
+            text = destination.read_text(encoding="utf-8")
+            text = text.replace(
+                "u8 irq_reg[S2MU106_IRQ_GROUP_NR] = {0, };",
+                "u8 irq_reg[S2MU106_IRQ_GROUP_NR ? S2MU106_IRQ_GROUP_NR : 1] = {0, };",
+            )
+            destination.write_text(text, encoding="utf-8")
     kconfig.parent.mkdir(parents=True, exist_ok=True)
     kconfig.write_text('source "$(KCONFIG_EXT_PREFIX)drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106/Kconfig"\n', encoding="utf-8")
     makefile.write_text("obj-$(CONFIG_MFD_S2MU106) += s2mu106/\n", encoding="utf-8")
