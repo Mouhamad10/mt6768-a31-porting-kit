@@ -248,6 +248,24 @@ jobs:
           kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
           donor="$GITHUB_WORKSPACE/source-bundle/a145r-s2mu106/kernel/kernel_device_modules-6.6"
           muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
+          # The RID handler logs opmode even when its manager variable is absent.
+          python3 - "$muic/s2mu106-muic.c" <<'PY'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          source = path.read_text()
+          old = '\t\t\t(muic_if->opmode ? "PDIC" : "MUIC"));\n'
+          if source.count(old) != 1:
+              raise SystemExit("Unexpected MUIC RID opmode log")
+          new = ('#if IS_ENABLED(CONFIG_MUIC_MANAGER)\n'
+                 '\t\t\t(muic_if->opmode ? "PDIC" : "MUIC")\n'
+                 '#else\n'
+                 '\t\t\t"manager disabled"\n'
+                 '#endif\n'
+                 '\t);\n')
+          path.write_text(source.replace(old, new, 1))
+          PY
           make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
             M="$muic" CONFIG_MUIC_S2MU106=m \
             KCFLAGS="-I$S2MU106_STAGE/include -I$donor/include -DCONFIG_MFD_S2MU106_MODULE=1 -DCONFIG_USE_MUIC_MODULE=1 -DCONFIG_MUIC_S2MU106_MODULE=1 -DCONFIG_MUIC_S2MU106_RID=1 -DCONFIG_MUIC_CORE_MODULE=1 -DCONFIG_MUIC_NOTIFIER_MODULE=1" \
