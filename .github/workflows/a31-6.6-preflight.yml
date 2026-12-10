@@ -127,10 +127,13 @@ jobs:
 
       - name: Compile A31 S2MU106 MFD DTBO
         run: |
+          cpp -P -nostdinc -undef -x assembler-with-cpp \
+            -I source-bundle/kernel-modules-6.6/include \
+            kernel/a31-6.6/dts/a31-s2mu106-mfd.dts \
+            > reports/a31-s2mu106-mfd.preprocessed.dts
           dtc -@ -I dts -O dtb \
-            -i source-bundle/kernel-modules-6.6/include \
             -o reports/a31-s2mu106-mfd.dtbo \
-            kernel/a31-6.6/dts/a31-s2mu106-mfd.dts
+            reports/a31-s2mu106-mfd.preprocessed.dts
 
       - name: Stage and register S2MU106 MFD core
         run: |
