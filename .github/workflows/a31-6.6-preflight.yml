@@ -157,6 +157,22 @@ jobs:
           test -f "$stage/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106/s2mu106_core.c"
           grep -Fq 'CONFIG_MFD_S2MU106' "$stage/drivers/misc/mediatek/Makefile"
 
+      - name: Compile S2MU106 core and IRQ against ARM64 Linux 6.6
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang llvm lld flex bison libelf-dev libssl-dev
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          donor="$GITHUB_WORKSPACE/source-bundle/a145r-s2mu106/kernel/kernel_device_modules-6.6"
+          driver="$donor/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
+          make -C "$kernel" ARCH=arm64 LLVM=1 defconfig
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$driver" CONFIG_MFD_S2MU106=m \
+            KCFLAGS="-I$donor/include" s2mu106_core.o s2mu106_irq.o
+          llvm-readelf -h "$driver/s2mu106_core.o" "$driver/s2mu106_irq.o" \
+            | tee reports/a31-s2mu106-object-headers.txt
+          cp "$driver/s2mu106_core.o" "$driver/s2mu106_irq.o" reports/
+
       - name: Inventory pinned S2MU106 donor
         run: |
           python3 tools/a31_66_s2mu106_inventory.py \
