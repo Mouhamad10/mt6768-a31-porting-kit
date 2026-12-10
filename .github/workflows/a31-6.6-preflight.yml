@@ -147,6 +147,7 @@ jobs:
       - name: Stage and register S2MU106 MFD core
         run: |
           stage="$(mktemp -d)"
+          echo "S2MU106_STAGE=$stage" >> "$GITHUB_ENV"
           mkdir -p "$stage/drivers/misc/mediatek"
           cp source-bundle/kernel-modules-6.6/drivers/misc/mediatek/Kconfig "$stage/drivers/misc/mediatek/Kconfig"
           cp source-bundle/kernel-modules-6.6/drivers/misc/mediatek/Makefile "$stage/drivers/misc/mediatek/Makefile"
@@ -162,7 +163,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes clang llvm lld flex bison libelf-dev libssl-dev
           kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
-          donor="$GITHUB_WORKSPACE/source-bundle/a145r-s2mu106/kernel/kernel_device_modules-6.6"
+          donor="$S2MU106_STAGE"
           driver="$donor/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
           make -C "$kernel" ARCH=arm64 LLVM=1 defconfig
           make -C "$kernel" ARCH=arm64 LLVM=1 -j2 modules_prepare
