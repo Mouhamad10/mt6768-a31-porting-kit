@@ -280,6 +280,35 @@ jobs:
           start = source.index(manager_guard + signature + "\n{\n")
           end = source.index("\n}\n#endif\n", start) + len("\n}\n")
           source = source[:start] + source[start + len(manager_guard):end] + source[end + len("#endif\n"):]
+          # Stop on the first failed request and unwind the registered IRQs.
+          import re
+
+          start = source.index("static int s2mu106_muic_irq_init(")
+          end = source.index("\n}\n", start)
+          irq_init, requests = re.subn(
+              r"(^\t\tREQUEST_IRQ\([^\n]+\n\t\t\t[^\n]+\);)$",
+              r"\1\n\t\tif (ret < 0)\n\t\t\treturn ret;",
+              source[start:end], flags=re.MULTILINE,
+          )
+          if requests != 8:
+              raise SystemExit("Unexpected S2MU106 MUIC IRQ request layout")
+          source = source[:start] + irq_init + source[end:]
+          unwind = "fail_init_irq:\n"
+          if source.count(unwind) != 1:
+              raise SystemExit("Unexpected S2MU106 MUIC IRQ unwind label")
+          source = source.replace(
+              unwind,
+              unwind
+              + "\ts2mu106_muic_free_irqs(muic_data);\n"
+              + "\tcancel_delayed_work_sync(&muic_data->dcd_recheck);\n"
+              + "\tcancel_delayed_work_sync(&muic_data->rescan_validity_checker);\n"
+              + "#if IS_ENABLED(CONFIG_S2MU106_TYPEC_WATER)\n"
+              + "\tcancel_delayed_work_sync(&muic_data->water_detect_handler);\n"
+              + "\tcancel_delayed_work_sync(&muic_data->water_dry_handler);\n"
+              + "\tcancel_delayed_work_sync(&muic_data->sleep_dry_checker);\n"
+              + "#endif\n",
+              1,
+          )
           license_line = 'MODULE_LICENSE("GPL");\n'
           if source.count(license_line) != 1:
               raise SystemExit("Unexpected MUIC module metadata")
