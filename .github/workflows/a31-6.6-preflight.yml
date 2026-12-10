@@ -370,14 +370,17 @@ jobs:
           mkdir -p "$modules/extra"
           cp "$kernel"/modules.builtin{,.modinfo} "$modules/"
           cp reports/s2mu106-muic-paired/*.ko "$modules/extra/"
+          for module_path in "$modules"/extra/*.ko; do
+            printf 'extra/%s\n' "${module_path##*/}"
+          done > "$modules/modules.order"
           depmod -b "$root" "$release"
           report="reports/s2mu106-muic-paired/module-load-order.txt"
           modprobe -C /dev/null -d "$root" -S "$release" --show-depends \
             platform:s2mu106-muic | tee "$report"
           awk '
-            /\/mod-s2mu106-core\.ko$/ { parent = NR }
-            /\/mod-core-muic\.ko$/ { core = NR }
-            /\/mod-s2mu106-muic\.ko$/ { chip = NR }
+            $1 == "insmod" && $NF ~ /\/mod-s2mu106-core\.ko$/ { parent = NR }
+            $1 == "insmod" && $NF ~ /\/mod-core-muic\.ko$/ { core = NR }
+            $1 == "insmod" && $NF ~ /\/mod-s2mu106-muic\.ko$/ { chip = NR }
             END { exit !(parent && core && chip > parent && chip > core) }
           ' "$report"
 
