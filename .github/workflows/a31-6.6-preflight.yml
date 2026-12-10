@@ -230,6 +230,20 @@ jobs:
           cp "$driver/mod-s2mu106-core.ko" reports/
           cp "$kernel/.config" reports/a31-s2mu106-test-kernel.config
 
+      - name: Link MUIC notifier with full kernel symbol validation
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          donor="$GITHUB_WORKSPACE/source-bundle/a145r-s2mu106/kernel/kernel_device_modules-6.6"
+          muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
+          test -s "$kernel/Module.symvers"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$muic" CONFIG_MUIC_NOTIFIER=m \
+            KCFLAGS="-I$donor/include -DCONFIG_MUIC_NOTIFIER_MODULE=1" modules
+          test -s "$muic/mod-muic-notifier.ko"
+          llvm-readelf -h "$muic/mod-muic-notifier.ko" | tee reports/a31-muic-notifier-module-header.txt
+          grep -Eq 'Machine:.*AArch64' reports/a31-muic-notifier-module-header.txt
+          cp "$muic/mod-muic-notifier.ko" reports/
+
       - name: Inventory pinned S2MU106 donor
         run: |
           python3 tools/a31_66_s2mu106_inventory.py \
