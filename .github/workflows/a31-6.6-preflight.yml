@@ -187,6 +187,24 @@ jobs:
           fi
           cp "$driver/mod-s2mu106-core.o" reports/
 
+      - name: Build S2MU106 module with full kernel symbol validation
+        timeout-minutes: 90
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          driver="$S2MU106_STAGE/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
+          # Build actual symbol versions; modules_prepare alone cannot supply them.
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 vmlinux modules
+          test -s "$kernel/Module.symvers"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$driver" CONFIG_MFD_S2MU106=m \
+            KCFLAGS="-I$S2MU106_STAGE/include" modules
+          test -s "$driver/mod-s2mu106-core.ko"
+          llvm-readelf -h "$driver/mod-s2mu106-core.ko" \
+            | tee reports/a31-s2mu106-module-header.txt
+          grep -Eq 'Machine:.*AArch64' reports/a31-s2mu106-module-header.txt
+          cp "$driver/mod-s2mu106-core.ko" reports/
+          cp "$kernel/.config" reports/a31-s2mu106-test-kernel.config
+
       - name: Inventory pinned S2MU106 donor
         run: |
           python3 tools/a31_66_s2mu106_inventory.py \
