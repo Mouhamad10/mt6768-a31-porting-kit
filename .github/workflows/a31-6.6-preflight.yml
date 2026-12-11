@@ -583,6 +583,10 @@ jobs:
               "#if defined(CONFIG_BATTERY_AGE_FORECAST)\n\tint len, i;\n#endif\n",
               "\tint len;\n#if defined(CONFIG_BATTERY_AGE_FORECAST)\n\tint i;\n#endif\n",
           )
+          replace_once(
+              '\t\tbattery_wakeup_source_init(&client->dev, &fuelgauge->fuel_alert_ws, "fuel_alerted");\n',
+              '\t\tfuelgauge->fuel_alert_ws = wakeup_source_register(&client->dev, "fuel_alerted");\n',
+          )
           start = source.index("static int s2mu106_fuelgauge_remove(")
           end = source.index("\n}\n", start) + 3
           removal = source[start:end]
