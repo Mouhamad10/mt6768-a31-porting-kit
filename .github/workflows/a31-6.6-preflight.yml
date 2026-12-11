@@ -545,12 +545,63 @@ jobs:
           cp "$stock/include/dt-bindings/battery/sec-battery.h" "$stage/include/dt-bindings/battery/"
           sed -i '/#include <linux\/android_alarm.h>/d' "$fg/s2mu106_fuelgauge.h"
           sed -i 's#<linux/mfd/slsi/s2mu106/s2mu106.h>#<linux/ssdev_in_mtk/mfd/samsung/s2mu106.h>#' "$fg/s2mu106_fuelgauge.h"
+          python3 - "$fg/s2mu106_fuelgauge.c" "$stage/include/a31_samsung_power_supply_compat.h" <<'PY'
+          from pathlib import Path
+          import sys
+
+          source_path = Path(sys.argv[1])
+          compat_path = Path(sys.argv[2])
+          source = source_path.read_text()
+
+          def replace_once(old, new):
+              global source
+              if source.count(old) != 1:
+                  raise SystemExit(f"Unexpected fuel-gauge source layout: {old!r}")
+              source = source.replace(old, new, 1)
+
+          replace_once(
+              "const struct i2c_device_id *id)\n",
+              ")\n",
+          )
+          replace_once(
+              "#if defined(CONFIG_BATTERY_AGE_FORECAST)\n\tint len, i;\n#endif\n",
+              "\tint len;\n#if defined(CONFIG_BATTERY_AGE_FORECAST)\n\tint i;\n#endif\n",
+          )
+          start = source.index("static int s2mu106_fuelgauge_remove(")
+          end = source.index("\n}\n", start) + 3
+          removal = source[start:end]
+          old_removal = removal
+          removal = removal.replace(
+              "static int s2mu106_fuelgauge_remove(",
+              "static void s2mu106_fuelgauge_remove(", 1,
+          ).replace("\n\treturn 0;\n", "\n", 1)
+          if removal == old_removal or "return 0;" in removal:
+              raise SystemExit("Unexpected fuel-gauge remove callback layout")
+          source = source[:start] + removal + source[end:]
+          source_path.write_text(source)
+
+          compat_path.write_text("""/* A31 Samsung power-supply ABI retained for the staged 6.6 port. */
+          #include <linux/power_supply.h>
+          #define POWER_SUPPLY_HEALTH_MAX (POWER_SUPPLY_HEALTH_NO_BATTERY + 1)
+          enum a31_samsung_power_supply_property {
+          \tPOWER_SUPPLY_PROP_CHARGING_ENABLED = POWER_SUPPLY_PROP_SERIAL_NUMBER + 1,
+          \tPOWER_SUPPLY_PROP_CURRENT_FULL,
+          \tPOWER_SUPPLY_PROP_SOH,
+          \tPOWER_SUPPLY_PROP_MAX,
+          };
+          #define POWER_SUPPLY_LSI_PROP_VCHGIN 10021
+          #define POWER_SUPPLY_LSI_PROP_VWCIN 10022
+          #define POWER_SUPPLY_LSI_PROP_VSYS 10024
+          #define POWER_SUPPLY_LSI_PROP_ICHGIN 10029
+          #define POWER_SUPPLY_LSI_PROP_IWCIN 10030
+          """)
+          PY
           test -s "$kernel/Module.symvers"
           test -s "$mfd/Module.symvers"
           make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
             M="$fg" CONFIG_FUELGAUGE_S2MU106=m \
             KBUILD_EXTRA_SYMBOLS="$mfd/Module.symvers" \
-            KCFLAGS="-I$stage/include -I$S2MU106_STAGE/include" modules
+            KCFLAGS="-include $stage/include/a31_samsung_power_supply_compat.h -I$stage/include -I$S2MU106_STAGE/include" modules
           test "$(readelf -h "$fg/s2mu106_fuelgauge.ko" | awk -F: '/Machine:/{gsub(/^[[:space:]]+/, "", $2); print $2}')" = AArch64
 
       - name: Inventory pinned S2MU106 donor
