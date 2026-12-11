@@ -22,7 +22,23 @@
 			bias-disable;
 		};
 	};
+};
 
+&i2c3 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <400000>;
+	mediatek,use-open-drain;
+
+	s2mu106: s2mu106@3d {
+		compatible = "samsung,s2mu106mfd";
+		reg = <0x3d>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&a31_s2mu106_irq>;
+		s2mu106,irq-gpio = <&pio 7 1>;
+		s2mu106,wakeup;
+		status = "okay";
+	};
 	s2mu106_fuelgauge: s2mu106-fuelgauge@3b {
 		compatible = "samsung,s2mu106-fuelgauge";
 		reg = <0x3b>;
@@ -41,21 +57,5 @@
 		fuelgauge,ttf_capacity = <4370>;
 		status = "disabled";
 	};
-};
 
-&i2c3 {
-	#address-cells = <1>;
-	#size-cells = <0>;
-	clock-frequency = <400000>;
-	mediatek,use-open-drain;
-
-	s2mu106: s2mu106@3d {
-		compatible = "samsung,s2mu106mfd";
-		reg = <0x3d>;
-		pinctrl-names = "default";
-		pinctrl-0 = <&a31_s2mu106_irq>;
-		s2mu106,irq-gpio = <&pio 7 1>;
-		s2mu106,wakeup;
-		status = "okay";
-	};
 };
