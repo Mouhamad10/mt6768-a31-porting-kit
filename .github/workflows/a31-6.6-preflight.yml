@@ -407,6 +407,21 @@ jobs:
               "\tmutex_destroy(&muic_data->muic_mutex);\n"
               + "err_release_interface:\n#if IS_ENABLED(CONFIG_MUIC_MANAGER)\n",
           )
+          replace_once(
+              "\tif (muic_data->pdata->init_gpio_cb)\n"
+              + "\t\tret = muic_data->pdata->init_gpio_cb(muic_data->pdata, get_switch_sel());\n"
+              + "\tif (ret) {\n"
+              + "\t\tpr_err(\"%s failed to init gpio(%d)\\n\", __func__, ret);\n"
+              + "\t\tgoto fail_init_gpio;\n"
+              + "\t}\n",
+              "\tif (muic_data->pdata->init_gpio_cb) {\n"
+              + "\t\tret = muic_data->pdata->init_gpio_cb(muic_data->pdata, get_switch_sel());\n"
+              + "\t\tif (ret) {\n"
+              + "\t\t\tpr_err(\"%s failed to init gpio(%d)\\n\", __func__, ret);\n"
+              + "\t\t\tgoto fail_init_gpio;\n"
+              + "\t\t}\n"
+              + "\t}\n",
+          )
           license_line = 'MODULE_LICENSE("GPL");\n'
           if source.count(license_line) != 1:
               raise SystemExit("Unexpected MUIC module metadata")
