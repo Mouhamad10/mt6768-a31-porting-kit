@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 SOURCE = "drivers/battery/fuelgauge/s2mu106_fuelgauge/s2mu106_fuelgauge.c"
@@ -16,6 +17,25 @@ REQUIRED_STOCK_TOKENS = (
     "linux/mfd/slsi/s2mu106/s2mu106.h",
 )
 REQUIRED_66_API = "include/linux/power_supply.h"
+
+
+def stock_fuel_gauge_nodes(stock: Path) -> list[dict]:
+    dts_root = stock / "arch/arm64/boot/dts"
+    results = []
+    for path in sorted(dts_root.rglob("*.dts*")):
+        source = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(encoding="utf-8", errors="replace"), flags=re.S)
+        for node in re.finditer(r"([\w,.+@-]+)\s*\{([^{}]*?)\}", source):
+            body = node[2]
+            compatible = re.search(r'\bcompatible\s*=\s*([^;]+);', body)
+            if not compatible or '"samsung,s2mu106-fuelgauge"' not in compatible[1]:
+                continue
+            reg = re.search(r"\breg\s*=\s*<([^>]+)>\s*;", body)
+            results.append({
+                "source": path.relative_to(stock).as_posix(),
+                "node": node[1],
+                "reg_cells": reg[1].split() if reg else [],
+            })
+    return results
 
 
 def audit(stock: Path, kernel_66: Path, modules: Path) -> dict:
@@ -35,6 +55,7 @@ def audit(stock: Path, kernel_66: Path, modules: Path) -> dict:
         "stock_header": str(header.resolve()),
         "power_supply_api": str(api.resolve()),
         "stock_tokens": stock_tokens,
+        "stock_fuel_gauge_nodes": stock_fuel_gauge_nodes(stock),
         "stock_binding": {
             "compatible": "samsung,s2mu106-fuelgauge"
             if '"samsung,s2mu106-fuelgauge"' in driver_text
