@@ -143,6 +143,11 @@ jobs:
           test "$(fdtget -t x "$image" "$node" reg)" = 3d
           test "$(fdtget -t x "$image" "$node" s2mu106,irq-gpio)" = 'ffffffff 7 1'
           test "$(fdtget -t s "$image" "$node" status)" = okay
+          fuel_gauge="$(fdtget -t s "$image" /__symbols__ s2mu106_fuelgauge)"
+          test "$(fdtget -t s "$image" "$fuel_gauge" compatible)" = samsung,s2mu106-fuelgauge
+          test "$(fdtget -t x "$image" "$fuel_gauge" reg)" = 3b
+          test "$(fdtget -t x "$image" "$fuel_gauge" fuelgauge,fuel_int)" = 'ffffffff 1a 0'
+          test "$(fdtget -t s "$image" "$fuel_gauge" status)" = disabled
 
       - name: Stage and register S2MU106 MFD core
         run: |
