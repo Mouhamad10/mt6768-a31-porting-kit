@@ -536,11 +536,14 @@ jobs:
           kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
           stock="$GITHUB_WORKSPACE/source-bundle/a31-stock"
           mfd="$S2MU106_STAGE/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
-          stage="$(mktemp -d)"
+          stage="$S2MU106_STAGE"
           fg="$stage/drivers/battery/fuelgauge/s2mu106_fuelgauge"
           common="$stage/drivers/battery/common"
           mkdir -p "$fg" "$common" "$stage/include/dt-bindings/battery"
-          cp "$stock/drivers/battery/fuelgauge/s2mu106_fuelgauge/"{s2mu106_fuelgauge.c,s2mu106_fuelgauge.h,Makefile} "$fg/"
+          cp "$stock/drivers/battery/fuelgauge/s2mu106_fuelgauge/"{s2mu106_fuelgauge.c,s2mu106_fuelgauge.h,Kconfig,Makefile} "$fg/"
+          grep -Fqx 'config FUELGAUGE_S2MU106' "$fg/Kconfig"
+          grep -Fq 'depends on (MFD_S2MU106) && I2C' "$fg/Kconfig"
+          grep -Fq 'obj-$(CONFIG_FUELGAUGE_S2MU106)' "$fg/Makefile"
           cp "$stock/drivers/battery/common/sec_charging_common.h" "$common/"
           cp "$stock/include/dt-bindings/battery/sec-battery.h" "$stage/include/dt-bindings/battery/"
           sed -i '/#include <linux\/android_alarm.h>/d' "$fg/s2mu106_fuelgauge.h"
@@ -693,6 +696,10 @@ jobs:
             KBUILD_EXTRA_SYMBOLS="$mfd/Module.symvers" \
             KCFLAGS="-include $stage/include/a31_samsung_power_supply_compat.h -I$stage/include -I$S2MU106_STAGE/include" modules
           test "$(readelf -h "$fg/s2mu106_fuelgauge.ko" | awk -F: '/Machine:/{gsub(/^[[:space:]]+/, "", $2); print $2}')" = AArch64
+          llvm-readelf --string-dump=.modinfo "$fg/s2mu106_fuelgauge.ko" \
+            | tee reports/a31-s2mu106-fuel-gauge.modinfo.txt
+          grep -Eq 'depends=.*mod_s2mu106_core' reports/a31-s2mu106-fuel-gauge.modinfo.txt
+          cp "$fg/s2mu106_fuelgauge.ko" reports/
 
       - name: Inventory pinned S2MU106 donor
         run: |
