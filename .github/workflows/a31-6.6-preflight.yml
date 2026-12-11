@@ -309,6 +309,44 @@ jobs:
               + "#endif\n",
               1,
           )
+          def replace_once(old, new):
+              global source
+              if source.count(old) != 1:
+                  raise SystemExit("Unexpected MUIC cleanup anchor: " + old)
+              source = source.replace(old, new, 1)
+
+          # Share IRQ/work teardown between late probe failure and remove.
+          start = source.index(unwind) + len(unwind)
+          end = source.index("\nfail:\n", start) + 1
+          cleanup = source[start:end]
+          source = source[:start] + "\ts2mu106_muic_stop_detection(muic_data);\n" + source[end:]
+          probe = "static int s2mu106_muic_probe(struct platform_device *pdev)\n"
+          replace_once(
+              probe,
+              "static void s2mu106_muic_stop_detection(struct s2mu106_muic_data *muic_data)\n{\n"
+              + cleanup
+              + "#if IS_ENABLED(CONFIG_S2MU106_TYPEC_WATER)\n"
+              + "\twake_lock_destroy(&muic_data->water_dry_wake_lock);\n"
+              + "\twake_lock_destroy(&muic_data->water_wake_lock);\n"
+              + "#endif\n}\n\n" + probe,
+          )
+          failed_gpio = "fail_init_gpio:\n"
+          replace_once(failed_gpio, failed_gpio + "\twake_lock_destroy(&muic_data->wake_lock);\n")
+
+          start = source.index("static int s2mu106_muic_remove(")
+          end = source.index("\n}\n", start)
+          removal = source[start:end]
+          old = "\t\tdisable_irq_wake(muic_data->i2c->irq);\n\t\ts2mu106_muic_free_irqs(muic_data);\n"
+          anchor = "\tif (muic_data) {\n"
+          if removal.count(old) != 1 or removal.count(anchor) != 1:
+              raise SystemExit("Unexpected MUIC remove cleanup layout")
+          removal = removal.replace(old, "", 1).replace(
+              anchor, anchor
+              + "\t\tdisable_irq_wake(muic_data->i2c->irq);\n"
+              + "\t\ts2mu106_muic_stop_detection(muic_data);\n"
+              + "\t\twake_lock_destroy(&muic_data->wake_lock);\n", 1,
+          )
+          source = source[:start] + removal + source[end:]
           license_line = 'MODULE_LICENSE("GPL");\n'
           if source.count(license_line) != 1:
               raise SystemExit("Unexpected MUIC module metadata")
