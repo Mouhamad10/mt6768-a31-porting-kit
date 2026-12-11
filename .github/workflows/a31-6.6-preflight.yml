@@ -347,6 +347,25 @@ jobs:
               + "\t\twake_lock_destroy(&muic_data->wake_lock);\n", 1,
           )
           source = source[:start] + removal + source[end:]
+          replace_once(
+              "\tif (unlikely(!muic_pdata))\n\t\tgoto err_kfree1;\n",
+              "\tif (unlikely(!muic_pdata)) {\n\t\tret = -ENOMEM;\n\t\tgoto err_kfree1;\n\t}\n",
+          )
+          replace_once(
+              "\t\tgoto err_init_if;\n",
+              "\t\tret = -ENOMEM;\n\t\tgoto err_init_if;\n",
+          )
+          replace_once(
+              "\tmutex_destroy(&muic_data->muic_mutex);\nerr_init_if:\n",
+              "\tplatform_set_drvdata(pdev, NULL);\n"
+              + "\tmutex_destroy(&muic_data->bcd_rescan_mutex);\n"
+              + "\tmutex_destroy(&muic_data->switch_mutex);\n"
+              + "\tmutex_destroy(&muic_data->muic_mutex);\n"
+              + "#if IS_ENABLED(CONFIG_MUIC_MANAGER)\n"
+              + "\tmuic_manager_exit(muic_if);\n"
+              + "#else\n\tkfree(muic_if);\n#endif\n"
+              + "err_init_if:\n\tmuic_core_exit(muic_pdata);\n",
+          )
           license_line = 'MODULE_LICENSE("GPL");\n'
           if source.count(license_line) != 1:
               raise SystemExit("Unexpected MUIC module metadata")
