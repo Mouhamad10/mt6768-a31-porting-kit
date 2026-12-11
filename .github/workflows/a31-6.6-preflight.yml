@@ -585,8 +585,26 @@ jobs:
           )
           replace_once(
               '\t\tbattery_wakeup_source_init(&client->dev, &fuelgauge->fuel_alert_ws, "fuel_alerted");\n',
-              '\t\tfuelgauge->fuel_alert_ws = wakeup_source_register(&client->dev, "fuel_alerted");\n',
+              '\t\tfuelgauge->fuel_alert_ws = wakeup_source_register(&client->dev, "fuel_alerted");\n'
+              + "\t\tif (!fuelgauge->fuel_alert_ws) {\n"
+              + "\t\t\tret = -ENOMEM;\n"
+              + "\t\t\tgoto err_supply_unreg;\n"
+              + "\t\t}\n",
           )
+          alert_start = source.index("\tfuelgauge->is_fuel_alerted = false;\n")
+          alert_end = source.index("\nerr_supply_unreg:\n", alert_start)
+          alert_body = source[alert_start:alert_end]
+          if alert_body.count("goto err_supply_unreg;") != 3:
+              raise SystemExit("Unexpected fuel-gauge alert error paths")
+          # The first branch is wakeup-source allocation failure; the two later
+          # branches must release the successfully registered wakeup source.
+          first = alert_body.index("goto err_supply_unreg;")
+          alert_body = (alert_body[:first + len("goto err_supply_unreg;")]
+                        + alert_body[first + len("goto err_supply_unreg;"):].replace(
+                            "goto err_supply_unreg;",
+                            "goto err_wakeup_source_unregister;",
+                        ))
+          source = source[:alert_start] + alert_body + source[alert_end:]
           replace_once(
               "\tfuelgauge->psy_fg = power_supply_register(\n",
               "\tfuelgauge->psy_fg = devm_power_supply_register(\n",
@@ -610,6 +628,8 @@ jobs:
               "\tif (client->dev.of_node)\n"
               "\t\tkfree(fuelgauge->pdata);\n\n"
               "err_parse_dt:\n",
+              "err_wakeup_source_unregister:\n"
+              "\twakeup_source_unregister(fuelgauge->fuel_alert_ws);\n"
               "err_supply_unreg:\n"
               "err_data_free:\n"
               "err_parse_dt:\n",
@@ -617,13 +637,35 @@ jobs:
           start = source.index("static int s2mu106_fuelgauge_remove(")
           end = source.index("\n}\n", start) + 3
           removal = source[start:end]
-          old_removal = removal
-          removal = removal.replace(
-              "static int s2mu106_fuelgauge_remove(",
-              "static void s2mu106_fuelgauge_remove(", 1,
-          ).replace("\n\treturn 0;\n", "\n", 1)
-          if removal == old_removal or "return 0;" in removal:
+          if "wakeup_source_unregister(fuelgauge->fuel_alert_ws);" not in removal:
               raise SystemExit("Unexpected fuel-gauge remove callback layout")
+          removal = """static void s2mu106_fuelgauge_remove(struct i2c_client *client)
+          {
+          \tstruct s2mu106_fuelgauge_data *fuelgauge = i2c_get_clientdata(client);
+
+          \tif (!fuelgauge)
+          \t\treturn;
+
+          \tif (fuelgauge->pdata && fuelgauge->pdata->fuel_alert_soc >= 0) {
+          \t\tif (fuelgauge->pdata->fg_irq > 0) {
+          \t\t\tif (fuelgauge->fg_irq > 0) {
+          \t\t\t\tdisable_irq_wake(fuelgauge->fg_irq);
+          \t\t\t\tfree_irq(fuelgauge->fg_irq, fuelgauge);
+          \t\t\t}
+          \t\t\tcancel_delayed_work_sync(&fuelgauge->isr_work);
+          \t\t}
+          \t\tif (fuelgauge->fuel_alert_ws)
+          \t\t\twakeup_source_unregister(fuelgauge->fuel_alert_ws);
+          \t}
+          \tif (fuelgauge->psy_chg)
+          \t\tpower_supply_put(fuelgauge->psy_chg);
+          \tif (fuelgauge->psy_bat)
+          \t\tpower_supply_put(fuelgauge->psy_bat);
+          \ti2c_set_clientdata(client, NULL);
+          \tmutex_destroy(&fuelgauge->fg_lock);
+          \tkfree(fuelgauge);
+          }
+          """
           source = source[:start] + removal + source[end:]
           source_path.write_text(source)
 
