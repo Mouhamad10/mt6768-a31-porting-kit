@@ -342,9 +342,13 @@ jobs:
               raise SystemExit("Unexpected MUIC remove cleanup layout")
           removal = removal.replace(old, "", 1).replace(
               anchor, anchor
-              + "\t\tdisable_irq_wake(muic_data->i2c->irq);\n"
               + "\t\ts2mu106_muic_stop_detection(muic_data);\n"
               + "\t\twake_lock_destroy(&muic_data->wake_lock);\n", 1,
+          )
+          removal = removal.replace(
+              "\t\ti2c_set_clientdata(muic_data->i2c, NULL);\n",
+              "\t\tmutex_destroy(&muic_data->bcd_rescan_mutex);\n"
+              + "\t\tplatform_set_drvdata(pdev, NULL);\n", 1,
           )
           source = source[:start] + removal + source[end:]
           replace_once(
