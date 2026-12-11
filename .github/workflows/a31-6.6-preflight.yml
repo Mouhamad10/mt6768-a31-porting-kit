@@ -366,6 +366,43 @@ jobs:
               + "#else\n\tkfree(muic_if);\n#endif\n"
               + "err_init_if:\n\tmuic_core_exit(muic_pdata);\n",
           )
+          replace_once(
+              '\t\t\t"muic,discharging", 0);\n',
+              '\t\t\t"muic,discharging", 0);\n'
+              + "\t\tif (muic_data->vbus_discharging == -EPROBE_DEFER) {\n"
+              + "\t\t\tof_node_put(np_muic);\n"
+              + "\t\t\treturn -EPROBE_DEFER;\n\t\t}\n",
+          )
+          replace_once(
+              'np_muic = of_find_node_by_name(np, "muic");',
+              'np_muic = of_find_node_by_name(of_node_get(np), "muic");',
+          )
+          replace_once(
+              '\t    (const char *)of_get_property(np_muic, "muic,uart_rxd", NULL);\n'
+              + "#endif\n\n\treturn ret;\n",
+              '\t    (const char *)of_get_property(np_muic, "muic,uart_rxd", NULL);\n'
+              + "#endif\n\n\tof_node_put(np_muic);\n\treturn ret;\n",
+          )
+          replace_once(
+              "\tret = of_s2mu106_muic_dt(&pdev->dev, muic_data);\n",
+              "\tret = of_s2mu106_muic_dt(&pdev->dev, muic_data);\n"
+              + "\tif (ret == -EPROBE_DEFER)\n\t\tgoto err_release_interface;\n",
+          )
+          replace_once(
+              "\tif (muic_data->discharging_en)\n"
+              + '\t\tgpio_request(muic_data->vbus_discharging, "s2mu106-discharging");\n',
+              "\tif (muic_data->discharging_en) {\n"
+              + "\t\tret = devm_gpio_request(&pdev->dev, muic_data->vbus_discharging,\n"
+              + '\t\t\t\t       "s2mu106-discharging");\n'
+              + "\t\tif (ret) {\n"
+              + '\t\t\tdev_err_probe(&pdev->dev, ret, "Failed to request VBUS discharge GPIO\\n");\n'
+              + "\t\t\tgoto err_release_interface;\n\t\t}\n\t}\n",
+          )
+          replace_once(
+              "\tmutex_destroy(&muic_data->muic_mutex);\n#if IS_ENABLED(CONFIG_MUIC_MANAGER)\n",
+              "\tmutex_destroy(&muic_data->muic_mutex);\n"
+              + "err_release_interface:\n#if IS_ENABLED(CONFIG_MUIC_MANAGER)\n",
+          )
           license_line = 'MODULE_LICENSE("GPL");\n'
           if source.count(license_line) != 1:
               raise SystemExit("Unexpected MUIC module metadata")
