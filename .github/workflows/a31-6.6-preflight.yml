@@ -587,6 +587,33 @@ jobs:
               '\t\tbattery_wakeup_source_init(&client->dev, &fuelgauge->fuel_alert_ws, "fuel_alerted");\n',
               '\t\tfuelgauge->fuel_alert_ws = wakeup_source_register(&client->dev, "fuel_alerted");\n',
           )
+          replace_once(
+              "\tfuelgauge->psy_fg = power_supply_register(\n",
+              "\tfuelgauge->psy_fg = devm_power_supply_register(\n",
+          )
+          replace_once(
+              "\tif (!fuelgauge->psy_fg) {\n"
+              '\t\tpr_err("%s: Failed to Register psy_fg\\n", __func__);\n'
+              "\t\tret = PTR_ERR(fuelgauge->psy_fg);\n"
+              "\t\tgoto err_data_free;\n"
+              "\t}\n",
+              "\tif (IS_ERR(fuelgauge->psy_fg)) {\n"
+              '\t\tpr_err("%s: Failed to Register psy_fg\\n", __func__);\n'
+              "\t\tret = PTR_ERR(fuelgauge->psy_fg);\n"
+              "\t\tgoto err_data_free;\n"
+              "\t}\n",
+          )
+          replace_once(
+              "err_supply_unreg:\n"
+              "\tpower_supply_unregister(fuelgauge->psy_fg);\n"
+              "err_data_free:\n"
+              "\tif (client->dev.of_node)\n"
+              "\t\tkfree(fuelgauge->pdata);\n\n"
+              "err_parse_dt:\n",
+              "err_supply_unreg:\n"
+              "err_data_free:\n"
+              "err_parse_dt:\n",
+          )
           start = source.index("static int s2mu106_fuelgauge_remove(")
           end = source.index("\n}\n", start) + 3
           removal = source[start:end]
