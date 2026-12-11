@@ -531,6 +531,28 @@ jobs:
             END { exit !(parent && core && chip > parent && chip > core) }
           ' "$report"
 
+      - name: Compile stock A31 S2MU106 fuel-gauge probe against ARM64 Linux 6.6
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          stock="$GITHUB_WORKSPACE/source-bundle/a31-stock"
+          mfd="$S2MU106_STAGE/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
+          stage="$(mktemp -d)"
+          fg="$stage/drivers/battery/fuelgauge/s2mu106_fuelgauge"
+          common="$stage/drivers/battery/common"
+          mkdir -p "$fg" "$common" "$stage/include/dt-bindings/battery"
+          cp "$stock/drivers/battery/fuelgauge/s2mu106_fuelgauge/"{s2mu106_fuelgauge.c,s2mu106_fuelgauge.h,Makefile} "$fg/"
+          cp "$stock/drivers/battery/common/sec_charging_common.h" "$common/"
+          cp "$stock/include/dt-bindings/battery/sec-battery.h" "$stage/include/dt-bindings/battery/"
+          sed -i '/#include <linux\/android_alarm.h>/d' "$fg/s2mu106_fuelgauge.h"
+          sed -i 's#<linux/mfd/slsi/s2mu106/s2mu106.h>#<linux/ssdev_in_mtk/mfd/samsung/s2mu106.h>#' "$fg/s2mu106_fuelgauge.h"
+          test -s "$kernel/Module.symvers"
+          test -s "$mfd/Module.symvers"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$fg" CONFIG_FUELGAUGE_S2MU106=m \
+            KBUILD_EXTRA_SYMBOLS="$mfd/Module.symvers" \
+            KCFLAGS="-I$stage/include -I$S2MU106_STAGE/include" modules
+          test "$(readelf -h "$fg/s2mu106_fuelgauge.ko" | awk -F: '/Machine:/{gsub(/^[[:space:]]+/, "", $2); print $2}')" = AArch64
+
       - name: Inventory pinned S2MU106 donor
         run: |
           python3 tools/a31_66_s2mu106_inventory.py \
