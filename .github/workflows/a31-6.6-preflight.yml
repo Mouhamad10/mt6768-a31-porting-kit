@@ -560,9 +560,25 @@ jobs:
               source = source.replace(old, new, 1)
 
           replace_once(
-              "const struct i2c_device_id *id)\n",
-              ")\n",
+              "static int s2mu106_fuelgauge_probe(struct i2c_client *client,\n"
+              "\t\t\t\tconst struct i2c_device_id *id)\n",
+              "static int s2mu106_fuelgauge_probe(struct i2c_client *client)\n",
           )
+          replace_once(
+              "static int s2mu106_fg_get_property(struct power_supply *psy,\n"
+              "\t\tenum power_supply_property psp,\n"
+              "\t\tunion power_supply_propval *val)\n"
+              "{\n",
+              "static int s2mu106_fg_get_property(struct power_supply *psy,\n"
+              "\t\tenum power_supply_property psp,\n"
+              "\t\tunion power_supply_propval *val)\n"
+              "{\n",
+          )
+          get_property = source.index("static int s2mu106_fg_get_property(")
+          get_property_switch = source.index("\tswitch (psp) {\n", get_property)
+          source = (source[:get_property_switch]
+                    + "\tswitch ((int)psp) {\n"
+                    + source[get_property_switch + len("\tswitch (psp) {\n"):])
           replace_once(
               "#if defined(CONFIG_BATTERY_AGE_FORECAST)\n\tint len, i;\n#endif\n",
               "\tint len;\n#if defined(CONFIG_BATTERY_AGE_FORECAST)\n\tint i;\n#endif\n",
@@ -589,6 +605,7 @@ jobs:
           \tPOWER_SUPPLY_PROP_SOH,
           \tPOWER_SUPPLY_PROP_MAX,
           };
+          #define POWER_SUPPLY_EXT_PROP_MAX (POWER_SUPPLY_PROP_MAX + 256)
           #define POWER_SUPPLY_LSI_PROP_VCHGIN 10021
           #define POWER_SUPPLY_LSI_PROP_VWCIN 10022
           #define POWER_SUPPLY_LSI_PROP_VSYS 10024
