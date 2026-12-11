@@ -24,16 +24,26 @@ def audit(stock: Path, kernel_66: Path, modules: Path) -> dict:
     api = kernel_66 / REQUIRED_66_API
     if not source.is_file() or not header.is_file() or not api.is_file() or not modules.is_dir():
         raise ValueError("stock fuel-gauge source/header, 6.6 power-supply header and module tree are required")
-    text = source.read_text(encoding="utf-8") + "\n" + header.read_text(encoding="utf-8")
+    driver_text = source.read_text(encoding="utf-8")
+    text = driver_text + "\n" + header.read_text(encoding="utf-8")
     api_text = api.read_text(encoding="utf-8")
     stock_tokens = {token: token in text for token in REQUIRED_STOCK_TOKENS}
     return {
-        "schema": 1,
+        "schema": 2,
         "mode": "read-only-fuel-gauge-contract",
         "stock_source": str(source.resolve()),
         "stock_header": str(header.resolve()),
         "power_supply_api": str(api.resolve()),
         "stock_tokens": stock_tokens,
+        "stock_binding": {
+            "compatible": "samsung,s2mu106-fuelgauge"
+            if '"samsung,s2mu106-fuelgauge"' in driver_text
+            else None,
+            "registers_i2c_driver": "i2c_add_driver(&s2mu106_fuelgauge_driver)" in driver_text,
+            "uses_bound_i2c_client": "fuelgauge->i2c = client;" in driver_text,
+            "uses_legacy_probe_signature": "const struct i2c_device_id *id)" in driver_text,
+            "uses_legacy_remove_signature": "static int s2mu106_fuelgauge_remove(" in driver_text,
+        },
         "power_supply_desc_available": "struct power_supply_desc" in api_text,
         "target_s2mu106_header_present": (modules / "include/linux/ssdev_in_mtk/mfd/samsung/s2mu106.h").is_file(),
         "summary": {
