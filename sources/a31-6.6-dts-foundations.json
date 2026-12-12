@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "purpose": "Explicit source-selection record for direct A31 DTS labels not provided by the MT6768 root DTS.",
+  "labels": {
+    "accdet": {
+      "state": "candidate-requires-api-review",
+      "candidate": "arch/arm64/boot/dts/mediatek/mt6358_6768.dtsi",
+      "reason": "Same MT6768/MT6358 family; A31 headset properties and the 6.6 driver binding must still be compared."
+    },
+    "mt6370_typec": {
+      "state": "candidate-requires-board-review",
+      "candidate": "arch/arm64/boot/dts/mediatek/mt6370.dtsi",
+      "reason": "The candidate defines a Type-C node but its I2C address, interrupt GPIO, USB PHY and charger wiring must be proved for A31."
+    },
+    "msdc1": {
+      "state": "candidate-requires-api-review",
+      "candidate": "arch/arm64/boot/dts/mediatek/mt6768.dts",
+      "reason": "The pinned MT6768 DTS has an unlabeled mediatek,msdc node at 0x11240000. It needs a reviewed A31-local label and property port; do not import the MT6785 node."
+    },
+    "mt6358_snd": {
+      "state": "candidate-requires-api-review",
+      "candidate": "arch/arm64/boot/dts/mediatek/mt6358_6768.dtsi",
+      "reason": "The matching 6.6 binding is the mt6358codec node, not the stock mt6358_snd label; properties require driver-level review."
+    },
+    "mt6370_pmu": {
+      "state": "blocked-label-and-binding-review",
+      "reason": "A generic MT6370 node exists, but no mt6370_pmu label or validated A31 PMIC binding is available."
+    }
+  },
+  "s2mu106_partial_66_donor": {
+    "repository": "https://github.com/physwizz/A145r.git",
+    "revision": "652449d2c4e9e18ec41a3c4277ab8b2230534878",
+    "subtree": "kernel/kernel_device_modules-6.6",
+    "available": [
+      "MFD core and IRQ",
+      "MUIC and AFC",
+      "USB-PD"
+    ],
+    "not_available": [
+      "S2MU106 fuel-gauge implementation"
+    ],
+    "reason": "This is a 6.6 Mediatek/Samsung donor for API review, not a device-compatible drop-in."
+  },
+  "mandatory_missing_driver_port": {
+    "component": "Samsung S2MU106 fuel-gauge and A31 integration",
+    "a31_evidence": "A31 stock DTS declares samsung,s2mu106mfd at I2C 0x3d.",
+    "pinned_66_availability": "MFD/MUIC/USB-PD donor found; fuel-gauge still absent",
+    "reason": "MT6370 support does not replace S2MU106. No A31 DTB, recovery boot, charging or USB-PD claim is allowed until the donor is integrated, the fuel gauge is ported and the complete stack is tested."
+  },
+  "flashable": false
+}

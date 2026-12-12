@@ -115,6 +115,59 @@ This kit holds the **patches and documentation**, not gigabytes of upstream sour
 | **A31 4.19 port** (this kit) | Xiaomi `fire` 4.19.325-cip @ `9937de9f6` | upstream [`mt6768-dev/android_kernel_xiaomi_fire`](https://github.com/mt6768-dev/android_kernel_xiaomi_fire) + apply [`patches/`](patches/) |
 | **ROM** | One UI 8 port on stock A12 vendor | [`Mouhamad10/UN1CA`](https://github.com/Mouhamad10/UN1CA) (branch `sixteen`) |
 
+## A31 Linux 6.6 track — experimental, pinned and non-flashable
+
+The 6.6 effort is separate from the GSI system-image engine and from the
+historical 4.14/4.19 work. It uses a pinned four-tree source set, recorded in
+[`sources/a31-6.6.lock.json`](sources/a31-6.6.lock.json): Android 15 Linux 6.6,
+the A31 stock source, MT6768 platform modules and MT6768 Connac1 connectivity.
+`tools/a31_66_sources.py` clones exactly those revisions and refuses a moved
+branch tip. The `A31 Linux 6.6 source preflight` Action validates the source
+lock, native eBPF settings, the MT6768 overlay and a read-only A31-board-to-SoC
+DTS label audit before any porting work.
+
+The 6.6 source set does provide usable MT6768 pieces: SoC DTS, DT bindings,
+pinctrl, clocks, MMC, power domains, MT6358 audio and Connac1 WLAN/BT/FM. It
+does **not** include the A31 board tree, S2MU106 PMIC/USB/charger, Samsung
+panel, touch controller or the required boot integration. Those components
+remain mandatory port work;
+there is deliberately no AnyKernel package, boot image or flash instruction on
+this branch. A green preflight confirms provenance and source availability, not
+a successful A31 boot. The exact staged contract is in
+[`docs/a31-6.6-bringup.md`](docs/a31-6.6-bringup.md).
+The preflight also requires an explicit A31 DTB target before any build or
+boot-image packaging can be considered.
+
+The initial DTS audit finds 37 A31 board label references: 22 are defined by
+the A31 board DTS itself, 10 by the MT6768 SoC donor, and five are absent from
+those two direct files (\`accdet\`, \`msdc1\`, \`mt6358_snd\`, \`mt6370_pmu\`,
+\`mt6370_typec\`). This is a structural baseline, not a port: properties,
+include graphs and drivers for panel/touch, audio, Type-C/PMIC, eMMC and board
+pin-control still require an API-reviewed implementation. Current 6.6 status:
+**stage 0 complete; stage 1 structurally audited but not ported; stages 2–6
+remain porting work**.
+
+[`sources/a31-6.6-dts-foundations.json`](sources/a31-6.6-dts-foundations.json)
+records four source candidates in the pinned module tree (`accdet`,
+`mt6370_typec`, the native unlabeled MT6768 eMMC node, and `mt6358codec`).
+It still blocks the old `mt6370_pmu` binding and prevents an accidental import
+of an MT6785 eMMC node.
+
+For Samsung S2MU106, a pinned 6.6 donor has now been identified:
+physwizz/A145r at revision 652449d2c4e9e18ec41a3c4277ab8b2230534878. It has
+the MFD, MUIC/AFC and USB-PD pieces, but not the fuel-gauge implementation.
+MT6370 support in the base donor does not replace S2MU106. No recovery boot,
+charging or USB-PD claim is permitted until the donor is integrated, the fuel
+gauge is ported and the full stack is tested.
+To reproduce the locked checkout without overwriting anything:
+
+```sh
+python3 tools/a31_66_sources.py \
+  --manifest sources/a31-6.6.lock.json \
+  --destination ../a31-6.6-source-bundle \
+  --out ../a31-6.6-sources.json
+```
+
 ## Start here
 
 1. [`docs/01-device-facts.md`](docs/01-device-facts.md) — SoC, partitions, boot image layout, encryption.

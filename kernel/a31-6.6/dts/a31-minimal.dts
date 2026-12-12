@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * First-stage A31 DTBO for the MT6768 6.6 bring-up tree.
+ *
+ * This is intentionally limited to board identity. It establishes a
+ * compile/package target without importing Samsung 4.14 power, display,
+ * touch, camera or modem properties into a 6.6 tree before their drivers
+ * exist. It is not sufficient for booting an A31.
+ */
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "samsung,a31", "mediatek,mt6768";
+
+	fragment@0 {
+		target-path = "/";
+
+		__overlay__ {
+			model = "Samsung Galaxy A31";
+		};
+	};
+};
