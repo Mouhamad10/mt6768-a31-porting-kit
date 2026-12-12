@@ -723,7 +723,7 @@ jobs:
           llvm-readelf --string-dump=.modinfo "$fg/s2mu106_fuelgauge.ko" \
             | tee reports/a31-s2mu106-fuel-gauge.modinfo.txt
           grep -Eq 'alias=i2c:s2mu106-fuelgauge$' reports/a31-s2mu106-fuel-gauge.modinfo.txt
-          grep -Eq 'alias=of:N\\*T\\*Csamsung,s2mu106-fuelgauge' reports/a31-s2mu106-fuel-gauge.modinfo.txt
+          grep -Fq 'alias=of:N*T*Csamsung,s2mu106-fuelgauge' reports/a31-s2mu106-fuel-gauge.modinfo.txt
           grep -Eq 'depends=$' reports/a31-s2mu106-fuel-gauge.modinfo.txt
           cp "$fg/s2mu106_fuelgauge.ko" reports/
 
