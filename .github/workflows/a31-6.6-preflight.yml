@@ -670,6 +670,30 @@ jobs:
           }
           """
           source = source[:start] + removal + source[end:]
+          replace_once(
+              'static const struct of_device_id s2mu106_fuelgauge_match_table[] = {\n'
+              '\t{ .compatible = "samsung,s2mu106-fuelgauge",},\n'
+              '\t{},\n'
+              '};\n'
+              '#else\n',
+              'static const struct of_device_id s2mu106_fuelgauge_match_table[] = {\n'
+              '\t{ .compatible = "samsung,s2mu106-fuelgauge",},\n'
+              '\t{},\n'
+              '};\n'
+              'MODULE_DEVICE_TABLE(of, s2mu106_fuelgauge_match_table);\n'
+              '#else\n',
+          )
+          replace_once(
+              'static const struct i2c_device_id s2mu106_fuelgauge_id[] = {\n'
+              '\t{"s2mu106-fuelgauge", 0},\n'
+              '\t{}\n'
+              '};\n',
+              'static const struct i2c_device_id s2mu106_fuelgauge_id[] = {\n'
+              '\t{"s2mu106-fuelgauge", 0},\n'
+              '\t{}\n'
+              '};\n'
+              'MODULE_DEVICE_TABLE(i2c, s2mu106_fuelgauge_id);\n',
+          )
           source_path.write_text(source)
 
           compat_path.write_text("""/* A31 Samsung power-supply ABI retained for the staged 6.6 port. */
@@ -698,7 +722,57 @@ jobs:
           test "$(readelf -h "$fg/s2mu106_fuelgauge.ko" | awk -F: '/Machine:/{gsub(/^[[:space:]]+/, "", $2); print $2}')" = AArch64
           llvm-readelf --string-dump=.modinfo "$fg/s2mu106_fuelgauge.ko" \
             | tee reports/a31-s2mu106-fuel-gauge.modinfo.txt
-          grep -Eq 'depends=.*mod_s2mu106_core' reports/a31-s2mu106-fuel-gauge.modinfo.txt
+          grep -Eq 'alias=i2c:s2mu106-fuelgauge          cp "$fg/s2mu106_fuelgauge.ko" reports/
+
+      - name: Inventory pinned S2MU106 donor
+        run: |
+          python3 tools/a31_66_s2mu106_inventory.py \
+            --donor source-bundle/a145r-s2mu106 \
+            --target source-bundle/kernel-modules-6.6 \
+            --out reports/a31-6.6-s2mu106.json
+          cat reports/a31-6.6-s2mu106.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Audit A31 fuel-gauge port contract
+        run: |
+          python3 tools/a31_66_fuel_gauge_contract.py \
+            --a31-stock source-bundle/a31-stock \
+            --kernel-66 source-bundle/kernel-6.6 \
+            --kernel-modules source-bundle/kernel-modules-6.6 \
+            --out reports/a31-6.6-fuel-gauge.json
+          cat reports/a31-6.6-fuel-gauge.json >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-6.6-source-inventory
+          path: reports/
+ reports/a31-s2mu106-fuel-gauge.modinfo.txt
+          grep -Eq 'alias=of:N\\*T\\*Csamsung,s2mu106-fuelgauge' reports/a31-s2mu106-fuel-gauge.modinfo.txt
+          grep -Eq 'depends=          cp "$fg/s2mu106_fuelgauge.ko" reports/
+
+      - name: Inventory pinned S2MU106 donor
+        run: |
+          python3 tools/a31_66_s2mu106_inventory.py \
+            --donor source-bundle/a145r-s2mu106 \
+            --target source-bundle/kernel-modules-6.6 \
+            --out reports/a31-6.6-s2mu106.json
+          cat reports/a31-6.6-s2mu106.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Audit A31 fuel-gauge port contract
+        run: |
+          python3 tools/a31_66_fuel_gauge_contract.py \
+            --a31-stock source-bundle/a31-stock \
+            --kernel-66 source-bundle/kernel-6.6 \
+            --kernel-modules source-bundle/kernel-modules-6.6 \
+            --out reports/a31-6.6-fuel-gauge.json
+          cat reports/a31-6.6-fuel-gauge.json >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-6.6-source-inventory
+          path: reports/
+ reports/a31-s2mu106-fuel-gauge.modinfo.txt
           cp "$fg/s2mu106_fuelgauge.ko" reports/
 
       - name: Inventory pinned S2MU106 donor
