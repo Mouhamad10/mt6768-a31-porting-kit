@@ -448,8 +448,14 @@ jobs:
           kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
           driver="$S2MU106_STAGE/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
           # Build actual symbol versions; modules_prepare alone cannot supply them.
-          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 vmlinux modules
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 Image vmlinux modules
+          image="$kernel/arch/arm64/boot/Image"
+          test -s "$image"
+          test "$(od -An -tx1 -j 56 -N 4 "$image" | tr -d ' \n')" = 41524d64
+          sha256sum "$image" | tee reports/a31-generic-arm64-Image.sha256
+          cp "$image" reports/a31-generic-arm64-Image
           test -s "$kernel/Module.symvers"
+          cp "$kernel/Module.symvers" reports/a31-generic-arm64-Module.symvers
           make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
             M="$driver" CONFIG_MFD_S2MU106=m \
             KCFLAGS="-I$S2MU106_STAGE/include" modules
