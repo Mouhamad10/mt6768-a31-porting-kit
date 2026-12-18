@@ -1,0 +1,182 @@
+name: A31 updated native kernel isolated legacy header hint
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-clock-provider-legacy-hint.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-clock-provider-source-NOT-FLASHABLE
+          run-id: 49509411992
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-provider-arm64-NOT-FLASHABLE
+          run-id: 49507624424
+          github-token: ${{ github.token }}
+          path: provider
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-provider-full-native-NOT-FLASHABLE
+          run-id: 49508339834
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Reconstruct source with the verified provider patch
+        run: |
+          set -euo pipefail
+          for d in source provider baseline; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          test ! -e upstream-kernel
+          mkdir -p upstream-kernel output/board output/patches
+          # Restore the original SCM identity; a tarball alone loses setlocalversion metadata.
+          git init upstream-kernel
+          git -C upstream-kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C upstream-kernel fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel checkout --detach FETCH_HEAD
+          test "$(git -C upstream-kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel apply --check --index "$PWD/source/complete-kernel.patch"
+          git -C upstream-kernel apply --index "$PWD/source/complete-kernel.patch"
+          old_tree="$(git -C upstream-kernel write-tree)"
+          test "$old_tree" = "$(cat source/source-tree.sha1)"
+          cmp upstream-kernel/drivers/clk/mediatek/clk-a31-mt6768-candidate.c provider/clk-a31-mt6768-candidate.c
+          python3 - <<'PY'
+          import json,re
+          from pathlib import Path
+          e=json.loads(Path("sources/a31-6.6-load-address-evidence.json").read_text())
+          assert e["stock"]["text_offset"]==e["working_legacy"]["text_offset"]=="0x80000"
+          assert e["stock"]["kernel_addr"]==e["working_legacy"]["kernel_addr"]=="0x40080000"
+          p=Path("upstream-kernel/arch/arm64/kernel/head.S")
+          s=p.read_text()
+          updated,n=re.subn(r"(?m)^(\s*\.quad\s+)0(\s*// Image load offset from start of RAM, little-endian\s*)$",r"\g<1>0x80000\g<2>",s)
+          assert n==1 and len(updated)-len(s)==6
+          p.write_text(updated)
+          PY
+          git -C upstream-kernel diff -- arch/arm64/kernel/head.S > output/patches/legacy-header-hint.patch
+          test "$(git -C upstream-kernel diff --name-only)" = arch/arm64/kernel/head.S
+          test "$(grep -c '^+[^+]' output/patches/legacy-header-hint.patch)" -eq 1
+          test "$(grep -c '^-[^-]' output/patches/legacy-header-hint.patch)" -eq 1
+          git -C upstream-kernel add arch/arm64/kernel/head.S
+          git -C upstream-kernel write-tree > output/source-tree.sha1
+          git -C upstream-kernel diff --cached --binary HEAD > output/complete-kernel.patch
+          git -C upstream-kernel diff --exit-code
+          cp source/kernel.config upstream-kernel/.config
+          cp source/board/a31-bootdevice-name-candidate.dtb source/board/contract.json output/board/
+          cp source/complete-kernel.patch output/patches/validated-base.patch
+          cp source/source-lock.txt source/source-manifest.json output/
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt
+          p=Path("output/board/a31-bootdevice-name-candidate.dtb")
+          assert "samsung,a31-clock-ownership-reviewed" not in Fdt(p).nodes["/"]
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==json.loads(Path("output/board/contract.json").read_text())["dtb_sha256"]
+          PY
+      - name: Compile and link full native kernel and modules
+        run: |
+          set -euo pipefail
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc cpio rsync lz4 zstd kmod
+          make -C upstream-kernel ARCH=arm64 LLVM=1 olddefconfig
+          cmp source/kernel.config upstream-kernel/.config
+          make -s -C upstream-kernel ARCH=arm64 LLVM=1 kernelrelease > output/kernel.release
+          printf 'expected: %s\nactual: %s\n' "$(cat source/kernel.release)" "$(cat output/kernel.release)"
+          cmp source/kernel.release output/kernel.release
+          make -C upstream-kernel ARCH=arm64 LLVM=1 -j"$(nproc)" Image modules 2>&1 | tee output/kernel-build.log
+          cp upstream-kernel/.config output/kernel.config
+          cp upstream-kernel/Module.symvers upstream-kernel/System.map upstream-kernel/vmlinux upstream-kernel/arch/arm64/boot/Image output/
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          from a31_66_boot_memory_gate import arm64_header,aligned
+          image=Path("output/Image").read_bytes()
+          offset,size,flags=arm64_header(image)
+          assert offset==0x80000 and aligned(0x40080000,offset)
+          report={"image_sha256":hashlib.sha256(image).hexdigest(),"text_offset":hex(offset),"effective_bytes":size,"flags":flags,"legacy_header_alignment":True,"bootloader_relocation_verified":False,"physical_boot_verified":False,"flashable":False}
+          Path("output/legacy-hint-contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          llvm-nm output/vmlinux > output/vmlinux-symbols.txt
+          grep -E '[[:space:]]a31_early_clock_init$' output/vmlinux-symbols.txt
+          llvm-readelf -h output/vmlinux > output/vmlinux-elf.txt
+          grep -E 'Machine:.*AArch64' output/vmlinux-elf.txt
+          llvm-readelf -SW output/vmlinux > output/vmlinux-sections.txt
+          grep -E '\.BTF[[:space:]]' output/vmlinux-sections.txt
+          gzip -n -9 -c output/Image > output/Image.gz
+          gzip -dc output/Image.gz | cmp - output/Image
+          cp upstream-kernel/modules.builtin upstream-kernel/modules.builtin.modinfo upstream-kernel/modules.order output/
+      - name: Verify ABI and native module closure
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,subprocess,shutil
+          from pathlib import Path,PurePosixPath
+          out=Path("output")
+          def symbols(p):
+              result={}
+              for line in p.read_text().splitlines():
+                  crc,name,*_=line.split()
+                  assert name not in result or result[name]==int(crc,16),name
+                  result[name]=int(crc,16)
+              return result
+          old=symbols(Path("baseline/Module.symvers"))
+          new=symbols(out/"Module.symvers")
+          removed=sorted(old.keys()-new.keys())
+          changed=sorted(k for k in old.keys()&new.keys() if old[k]!=new[k])
+          added=sorted(new.keys()-old.keys())
+          release=(out/"kernel.release").read_text().strip()
+          root=out/"module-tree/lib/modules"/release
+          root.mkdir(parents=True)
+          for name in ("modules.builtin","modules.builtin.modinfo"):
+              shutil.copy2(out/name,root/name)
+          entries=[]
+          checks=0
+          for item in (out/"modules.order").read_text().splitlines():
+              p=PurePosixPath(item)
+              assert item and not p.is_absolute() and ".." not in p.parts and p.suffix in (".o",".ko"),item
+              p=p.with_suffix(".ko")
+              assert p not in entries,p
+              entries.append(p)
+              src=Path("upstream-kernel")/p
+              assert src.is_file() and src.stat().st_size
+              assert "AArch64" in subprocess.check_output(["llvm-readelf","-h",str(src)],text=True)
+              assert subprocess.check_output(["modinfo","-F","vermagic",str(src)],text=True).split()[0]==release
+              for line in subprocess.check_output(["modprobe","--show-modversions",str(src)],text=True).splitlines():
+                  crc,name=line.split()
+                  assert new.get(name)==int(crc,16),(p,name)
+                  checks+=1
+              dst=root/"kernel"/p
+              dst.parent.mkdir(parents=True,exist_ok=True)
+              shutil.copy2(src,dst)
+          assert len(entries)==98,len(entries)
+          (root/"modules.order").write_text("".join("kernel/"+str(p)+"\n" for p in entries))
+          report={"kernel_release":release,"native_modules":len(entries),"checked_module_crcs":checks,"removed_exports":removed,"changed_export_crcs":changed,"added_exports":added,"previous_build":49508339834,"isolated_legacy_header_hint":True,"provider_build":49507624424,"clock_ownership_gate_present":False,"samsung_modules_rebuilt":False,"physical_boot_verified":False,"flashable":False}
+          (out/"native-integration.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert not removed and not changed,"Previously exported ABI changed"
+          PY
+          release="$(cat output/kernel.release)"
+          depmod -b "$PWD/output/module-tree" "$release"
+          depmod -b "$PWD/output/module-tree" -e -F "$PWD/output/System.map" "$release" 2>&1 | tee output/depmod-symbols.txt
+          test ! -s output/depmod-symbols.txt
+      - name: Record result hashes
+        if: always()
+        run: |
+          mkdir -p output
+          (cd output && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-clock-provider-legacy-hint-NOT-FLASHABLE
+          path: output/
+          if-no-files-found: error

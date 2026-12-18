@@ -1,0 +1,80 @@
+name: A31 virtual GPIO and output error contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_gpio_output.py
+      - .github/workflows/a31-6.6-gpio-output.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-paris-lifetime-NOT-FLASHABLE
+          run-id: 49332486230
+          github-token: ${{ github.token }}
+          path: paris
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-rtc-btf-NOT-FLASHABLE
+          run-id: 49304056593
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Verify original failure and test corrected callbacks
+        run: |
+          set -euo pipefail
+          mkdir -p reports/test
+          for artifact in paris baseline; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          python3 tools/a31_66_gpio_output.py paris/pinctrl-paris.c reports/pinctrl-paris.c reports/test
+          cat reports/test/before.log reports/test/after.log
+          grep -Fx 'PASS: 3230 GPIO direction, latch, virtual pin and bounds cases' reports/test/after.log
+      - name: Compile corrected GPIO callbacks in native ARM64 object
+        run: |
+          set -euo pipefail
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel apply --check --include=drivers/pinctrl/mediatek/pinctrl-paris.c "$PWD/baseline/unified-rtc-btf.patch"
+          git -C kernel apply --include=drivers/pinctrl/mediatek/pinctrl-paris.c "$PWD/baseline/unified-rtc-btf.patch"
+          git -C kernel apply --check "$PWD/paris/paris-lifetime.patch"
+          git -C kernel apply "$PWD/paris/paris-lifetime.patch"
+          cmp kernel/drivers/pinctrl/mediatek/pinctrl-paris.c paris/pinctrl-paris.c
+          git -C kernel add drivers/pinctrl/mediatek/pinctrl-paris.c
+          cp reports/pinctrl-paris.c kernel/drivers/pinctrl/mediatek/pinctrl-paris.c
+          git -C kernel diff -- drivers/pinctrl/mediatek/pinctrl-paris.c > reports/gpio-output.patch
+          test -s reports/gpio-output.patch
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves
+          cp baseline/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx CONFIG_PINCTRL_MTK_PARIS=y kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C kernel ARCH=arm64 LLVM=1 -j2 drivers/pinctrl/mediatek/pinctrl-paris.o 2>&1 | tee reports/build.log
+          cp kernel/drivers/pinctrl/mediatek/pinctrl-paris.o reports/
+          llvm-readelf -h reports/pinctrl-paris.o > reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm reports/pinctrl-paris.o > reports/symbols.txt
+          for sym in mtk_gpio_direction_output mtk_gpio_to_irq mtk_gpio_set_config; do
+            grep -Eq "[[:space:]]${sym}$" reports/symbols.txt
+          done
+          printf '%s\n' 'Host callback model plus native ARM64 compile; no MMIO access or driver activation. NOT FLASHABLE.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-gpio-output-NOT-FLASHABLE
+          path: reports/

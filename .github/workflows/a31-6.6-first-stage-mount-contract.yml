@@ -1,0 +1,66 @@
+name: A31 first-stage mount and storage kernel contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-first-stage-mount-contract.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-registered-core-NOT-FLASHABLE
+          run-id: 49467596020
+          github-token: ${{ github.token }}
+          path: kernel
+      - name: Check actual stock ramdisk mount requirements against registered kernel
+        run: |
+          set -euo pipefail
+          (cd kernel && sha256sum -c SHA256SUMS)
+          mkdir -p reports
+          PYTHONPATH=tools python3 - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,audit
+          stock=json.loads(Path("sources/a31-stock-boot-a315fxxu5dxj1.json").read_text())
+          assert stock["stock_boot_sha256"]=="af9ef4265e3d15bb0cc3ff8c0b968eeb6da0253db305e37908aa649cfba176f1"
+          assert stock["stock_ramdisk_sha256"]=="2fd0c06bc73a1ac50895c124816c7f547f897e97d2149427606ceb0090729f7e"
+          # Observed directly in the user's hash-verified stock boot, not
+          # inferred from a generic Android device. Only metadata is stored.
+          mount_contract={"fstab_sha256":"b63a9b3f42af1d2d88398f1b2792a4ebb3d014fd7e59173f933556e88bf4514c","fstab_rows":48,"logical_ext4":["/system","/vendor","/product","/odm"],"physical_ext4":["/metadata","/prism","/optics"],"raw_emmc":["/misc","/recovery","/boot"],"metadata_partition":"md_udc","userdata_fs":"f2fs","userdata_encryption":"aes-256-xts:aes-256-cts:v1","stock_emmc_node":"/msdc@11230000","stock_emmc_reg":[0,0x11230000,0,0x10000],"stock_emmc_bus_width":8,"stock_chosen_bootargs":"root=/dev/ram vmalloc=400M swiotlb=noforce cgroup.memory=nosocket,nokmem firmware_class.path=/vendor/firmware page_owner=on loop.max_part=7"}
+          cfg=dict(l.split("=",1) for l in Path("kernel/kernel.config").read_text().splitlines() if l.startswith("CONFIG_") and "=" in l)
+          mandatory=["CONFIG_BLOCK","CONFIG_BLK_DEV_INITRD","CONFIG_RD_GZIP","CONFIG_MMC","CONFIG_MMC_BLOCK","CONFIG_MMC_MTK","CONFIG_EFI_PARTITION","CONFIG_BLK_DEV_DM","CONFIG_DM_VERITY","CONFIG_EXT4_FS"]
+          userdata=["CONFIG_F2FS_FS","CONFIG_FS_ENCRYPTION","CONFIG_BLK_INLINE_ENCRYPTION"]
+          gsi=["CONFIG_EROFS_FS","CONFIG_EROFS_FS_ZIP","CONFIG_CRYPTO_LZ4"]
+          requirements={k:cfg.get(k,"not_set") for k in mandatory+userdata+gsi}
+          missing=[k for k in mandatory if requirements[k]!="y"]
+          f=Fdt(Path("kernel/board/mt6768-a31-native-eint-candidate.dtb"))
+          assert audit(f)["summary"]["pass"]
+          node="/mmc@11230000"
+          assert node in f.nodes
+          props=f.nodes[node]
+          reg=f.cells(node,"reg")
+          assert reg[:4]==mount_contract["stock_emmc_reg"],reg
+          width=f.cells(node,"bus-width")
+          assert width==[8],width
+          assert "non-removable" in props
+          chosen=f.strings("/chosen","bootargs") if "bootargs" in f.nodes.get("/chosen",{}) else []
+          android=f.nodes.get("/firmware/android",{})
+          boot_devices=android.get("boot_devices",b"").rstrip(b"\0").decode(errors="replace")
+          report={"stock_boot_sha256":stock["stock_boot_sha256"],"stock_ramdisk_contract":mount_contract,"kernel_requirements":requirements,"missing_builtin_first_stage_requirements":missing,"candidate_emmc_node":node,"candidate_emmc_reg":reg,"candidate_emmc_bus_width":width,"candidate_chosen_bootargs":chosen,"candidate_android_boot_devices":boot_devices,"stock_to_candidate_platform_path_changed":True,"bootdevice_symlink_verified":False,"stock_fstab_accepts_erofs":False,"clock_ownership_gate_present":"samsung,a31-clock-ownership-reviewed" in f.nodes["/"],"physical_first_stage_mount_verified":False,"flashable":False}
+          Path("reports/first-stage-mount-contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          # A completed inventory is not a successful first-stage mount.
+          PY
+          (cd reports && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-first-stage-mount-contract-NOT-FLASHABLE
+          path: reports/

@@ -1,0 +1,92 @@
+name: A31 EINT probe and IRQ lifetime compile gate
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_eint_lifetime.py
+      - .github/workflows/a31-6.6-eint-lifetime.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-eint-descriptor-NOT-FLASHABLE
+          run-id: 49162640890
+          github-token: ${{ github.token }}
+          path: pins
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-eint-debounce-NOT-FLASHABLE
+          run-id: 49162964321
+          github-token: ${{ github.token }}
+          path: debounce
+      - name: Verify inputs and stage lifetime port
+        run: |
+          set -euo pipefail
+          for artifact in pins debounce; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          mkdir -p reports/source original
+          cp debounce/mtk-eint-a31.c original/mtk-eint.c
+          cp pins/link/pinctrl-paris.c original/
+          cp pins/link/a31-pinctrl-common-native.c original/pinctrl-mtk-common-v2.c
+          python3 tools/a31_66_eint_lifetime.py original reports/source
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel apply --check "$PWD/pins/full/a31-pinctrl-kbuild.patch"
+          git -C kernel apply "$PWD/pins/full/a31-pinctrl-kbuild.patch"
+          git -C kernel apply --check "$PWD/debounce/a31-eint-debounce.patch"
+          git -C kernel apply "$PWD/debounce/a31-eint-debounce.patch"
+          dir=drivers/pinctrl/mediatek
+          for src in mtk-eint.c pinctrl-paris.c pinctrl-mtk-common-v2.c; do
+            cmp "original/$src" "kernel/$dir/$src"
+            diff -u --label "a/$dir/$src" --label "b/$dir/$src" "original/$src" "reports/source/$src" >> reports/eint-lifetime.patch || test "$?" -eq 1
+          done
+          git -C kernel apply --check "$PWD/reports/eint-lifetime.patch"
+          git -C kernel apply "$PWD/reports/eint-lifetime.patch"
+      - name: Compile and link native EINT lifetime adaptation
+        run: |
+          set -euo pipefail
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev
+          cp pins/full/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx CONFIG_EINT_MTK=y kernel/.config
+          grep -Fx CONFIG_PINCTRL_MTK_PARIS=y kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          dir=drivers/pinctrl/mediatek
+          make -C kernel ARCH=arm64 LLVM=1 -j2 "$dir/mtk-eint.o" "$dir/pinctrl-paris.o" "$dir/pinctrl-mtk-common-v2.o" "$dir/pinctrl-a31-mt6768-candidate.o" 2>&1 | tee reports/build.log
+          for obj in mtk-eint pinctrl-paris pinctrl-mtk-common-v2 pinctrl-a31-mt6768-candidate; do
+            cp "kernel/$dir/$obj.o" reports/
+          done
+          ld.lld -r -o reports/eint-lifetime-linked.o reports/mtk-eint.o reports/pinctrl-paris.o reports/pinctrl-mtk-common-v2.o reports/pinctrl-a31-mt6768-candidate.o
+          llvm-readelf -h reports/eint-lifetime-linked.o > reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm --defined-only reports/eint-lifetime-linked.o > reports/defined.txt
+          llvm-nm --undefined-only reports/eint-lifetime-linked.o > reports/undefined.txt
+          for symbol in mtk_eint_do_init mtk_build_eint mtk_paris_pinctrl_probe a31_eint_release; do
+            grep -Eq "[[:space:]]${symbol}$" reports/defined.txt
+            ! grep -Eq "[[:space:]]${symbol}$" reports/undefined.txt
+          done
+          cp kernel/.config reports/kernel.config
+          printf '%s\n' 'MT6768 probe failure and IRQ teardown adaptation compiled/linked; no live driver registration, fault injection, runtime unbind or bank geometry certification.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-eint-lifetime-NOT-FLASHABLE
+          path: reports/

@@ -1,0 +1,70 @@
+name: A31 validated clock provider ARM64 integration
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-clock-provider-arm64.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-bootdevice-source-NOT-FLASHABLE
+          run-id: 49501324906
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-provider-validation-NOT-FLASHABLE
+          run-id: 49507322597
+          github-token: ${{ github.token }}
+          path: validation
+      - name: Apply the tested provider identity patch to the exact kernel tree
+        run: |
+          set -euo pipefail
+          for d in source validation; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          grep -Fx 'PASS: 384 provider identity and reference lifetime cases' validation/test.log
+          mkdir -p kernel reports/provider-arm64
+          tar -xzf source/a31-linux-6.6-bootdevice-source.tar.gz -C kernel
+          unit=drivers/clk/mediatek/clk-a31-mt6768-candidate.c
+          cmp "kernel/$unit" validation/before.c
+          git -C kernel apply --check "$PWD/validation/provider-validation.patch"
+          git -C kernel apply "$PWD/validation/provider-validation.patch"
+          cmp "kernel/$unit" validation/after.c
+          cp source/kernel.config kernel/.config
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev bc dwarves
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          cmp source/kernel.config kernel/.config
+          grep -Fx CONFIG_A31_MT6768_CLOCK_BRINGUP=y kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C kernel ARCH=arm64 LLVM=1 -j2 drivers/clk/mediatek/clk-a31-mt6768-candidate.o 2>&1 | tee reports/provider-arm64/build.log
+          cp "kernel/${unit%.c}.o" reports/provider-arm64/
+          cp validation/provider-validation.patch reports/provider-arm64/
+          cp "kernel/$unit" reports/provider-arm64/
+          llvm-readelf -h "kernel/${unit%.c}.o" > reports/provider-arm64/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/provider-arm64/elf.txt
+          llvm-nm "kernel/${unit%.c}.o" > reports/provider-arm64/symbols.txt
+          grep -E 'a31_early_clock_init' reports/provider-arm64/symbols.txt
+          grep -E 'of_find_compatible_node' reports/provider-arm64/symbols.txt
+          PYTHONPATH=tools python3 - <<'PY'
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt
+          f=Fdt(Path("source/board/a31-bootdevice-name-candidate.dtb"))
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          print("PASS: ownership gate remains absent")
+          PY
+          printf '%s\n' 'Exact ARM64 clock object compile only; no provider registration or physical boot.' > reports/provider-arm64/status.txt
+          (cd reports/provider-arm64 && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-clock-provider-arm64-NOT-FLASHABLE
+          path: reports/provider-arm64/

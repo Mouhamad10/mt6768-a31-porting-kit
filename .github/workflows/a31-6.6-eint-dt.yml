@@ -1,0 +1,42 @@
+name: A31 offline EINT DT resource candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_eint_dt.py
+      - tests/test_a31_66_eint_dt.py
+      - .github/workflows/a31-6.6-eint-dt.yml
+permissions:
+  actions: read
+  contents: read
+jobs:
+  dt-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test strict resource and interrupt geometry
+        run: python3 -m unittest discover -s tests -p test_a31_66_eint_dt.py -v
+      - name: Fetch known composed DTB from successful preflight 122
+        uses: actions/download-artifact@v4
+        with:
+          name: a31-6.6-integration-bundle-319c93cd92f9de5ec0390094c452deb452a1478d
+          run-id: 49127662271
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Build and inspect non-flashable resource candidate
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y device-tree-compiler
+          mkdir -p reports
+          python3 tools/a31_66_eint_dt.py baseline/dt/mt6768-a31-boot-composed.dtb \
+            reports/a31-eint-resource-candidate.dtb reports/eint-contract.json
+          dtc -I dtb -O dts reports/a31-eint-resource-candidate.dtb > reports/a31-eint-resource-candidate.dts
+          cat reports/eint-contract.json
+          (cd reports && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-eint-resource-candidate-NOT-FLASHABLE
+          path: reports/

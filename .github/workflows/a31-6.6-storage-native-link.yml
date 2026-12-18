@@ -1,0 +1,133 @@
+name: A31 MT6768 native early storage Image link
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-storage-native-link.yml
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ARM64 LLVM build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang llvm lld flex bison libelf-dev libssl-dev dwarves kmod
+      - name: Materialize locked kernel and platform sources
+        run: |
+          python3 - <<'PY'
+          import sys,json
+          from pathlib import Path
+          sys.path.insert(0,"tools")
+          from a31_66_sources import load_manifest,materialize
+          lock=load_manifest(Path("sources/a31-6.6.lock.json"))
+          sources=[s for s in lock if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(sources)==2
+          Path("evidence").mkdir()
+          Path("evidence/sources.json").write_text(json.dumps(materialize(sources,Path("source-bundle")),indent=2)+"\n")
+          PY
+      - name: Integrate native PWRAP and active PINCTRL EINT into A31 GKI
+        run: |
+          set -euo pipefail
+          kernel="$PWD/source-bundle/kernel-6.6"
+          donor="$PWD/source-bundle/kernel-modules-6.6"
+          source="$donor/drivers/soc/mediatek/mtk-pmic-wrap.c"
+          test "$(sha256sum "$source" | cut -d' ' -f1)" = 0237268b9d355fce8ac61b17ddb4016a9ecb1dabad3dfb75e9489da91d5c0e81
+          grep -Fq '"mediatek,mt6768-pwrap"' "$source"
+          grep -Fq '"mediatek,mt6358"' "$source"
+          pin="$donor/drivers/pinctrl/mediatek"
+          parent="$kernel/drivers/pinctrl/mediatek"
+          stage="$parent/a31-native"
+          test ! -e "$stage"
+          mkdir "$stage"
+          # Keep a single MediaTek pinctrl implementation in this A31-only
+          # disposable kernel. The ordinary GKI build remains unchanged.
+          for src in pinctrl-mt6768 pinctrl-paris pinctrl-mtk-common-v2 mtk-eint; do
+            test -s "$pin/$src.c"
+            cp "$pin/$src.c" "$stage/"
+          done
+          cp "$pin/"*.h "$stage/"
+          grep -Fq 'CONFIG_DEVICE_MODULES_EINT_MTK' "$stage/mtk-eint.h"
+          mapfile -t binding < <(grep -rlE '^#define[[:space:]]+MTK_PULL_SET_RSEL_MAX[[:space:]]' "$donor/include/dt-bindings" | sort)
+          test "${#binding[@]}" -eq 1
+          binding_header="${binding[0]}"
+          sha256sum "$binding_header" > evidence/rsel-binding.sha256
+          # Import a real Kconfig selection, not the object-probe -D alias.
+          python3 - "$parent" "$donor" <<'PY'
+          import sys,re
+          from pathlib import Path
+          p,d=map(Path,sys.argv[1:])
+          assert not re.search(r"(?m)^\s*(?:menu)?config\s+DEVICE_MODULES_EINT_MTK\b",(p/"Kconfig").read_text())
+          candidates=[x for x in (d/"drivers/pinctrl").rglob("Kconfig*") if x.is_file() and re.search(r"(?m)^\s*(?:menu)?config\s+DEVICE_MODULES_EINT_MTK\b",x.read_text(errors="replace"))]
+          assert candidates
+          Path("evidence/eint-donor-kconfig.txt").write_text("\n".join(x.read_text() for x in candidates))
+          k=p/"Kconfig"
+          k.write_text(k.read_text()+"\nconfig PINCTRL_A31_MT6768\n\tbool \"A31 MT6768 native pinctrl integration test\"\n\tdepends on ARCH_MEDIATEK && PINCTRL\n\tselect DEVICE_MODULES_EINT_MTK\n\nconfig DEVICE_MODULES_EINT_MTK\n\tbool\n")
+          m=p/"Makefile"
+          m.write_text("ifeq ($(CONFIG_PINCTRL_A31_MT6768),y)\nobj-y += a31-native/\nelse\n"+m.read_text()+"\nendif\n")
+          PY
+          printf '%s\n' 'obj-y := pinctrl-mt6768.o pinctrl-paris.o pinctrl-mtk-common-v2.o mtk-eint.o' > "$stage/Makefile"
+          printf 'ccflags-y += -include %s -I%s -I%s -I%s -I%s\n' "$binding_header" "$pin" "$donor/include" "$parent" "$kernel/drivers/pinctrl" >> "$stage/Makefile"
+          sha256sum "$stage/"*.c "$stage/"*.h > evidence/pinctrl-source.sha256
+          make -C "$kernel" ARCH=arm64 LLVM=1 gki_defconfig
+          "$kernel/scripts/kconfig/merge_config.sh" -m -O "$kernel" "$kernel/.config" \
+            "$PWD/configs/a31_6.6_ebpf.fragment" "$PWD/configs/a31_6.6_boot.fragment" "$PWD/configs/a31_6.6_storage.fragment"
+          "$kernel/scripts/config" --file "$kernel/.config" -e PM_SLEEP -e PM_WAKELOCKS -e PINCTRL_A31_MT6768
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          # PWRAP is an early storage dependency, not a late loadable module.
+          for symbol in MTK_PMIC_WRAP MFD_MT6397 REGULATOR_MT6358 MMC_MTK PINCTRL_A31_MT6768 DEVICE_MODULES_EINT_MTK; do
+            grep -qx "CONFIG_${symbol}=y" "$kernel/.config"
+          done
+          mapfile -t aee < <(find "$donor" -type f -path '*/mt-plat/aee.h' | sort)
+          test "${#aee[@]}" -eq 1
+          aee_include="$(dirname "$(dirname "${aee[0]}")")"
+          sha256sum "${aee[0]}" > evidence/aee-header.sha256
+          target="$kernel/drivers/soc/mediatek/mtk-pmic-wrap.c"
+          test "$(sha256sum "$target" | cut -d' ' -f1)" = ca9acc633b81d35742530e1ba7437d646fba63f63032931cd144a57cbbc66c0e
+          grep -Eq 'CONFIG_MTK_PMIC_WRAP.*mtk-pmic-wrap[.]o' "$kernel/drivers/soc/mediatek/Makefile"
+          # Replace the single generic implementation in a disposable checkout;
+          # do not add a duplicate platform driver or change clock review gates.
+          cp "$source" "$target"
+          printf '\nCFLAGS_mtk-pmic-wrap.o += -I%s -I%s -I%s\n' "$donor/include" "$donor/drivers/soc/mediatek" "$aee_include" >> "$kernel/drivers/soc/mediatek/Makefile"
+          git -C "$kernel" diff --stat > evidence/source-diff-stat.txt
+          git -C "$kernel" diff -- drivers/soc/mediatek > evidence/pwrap-integration.patch
+          git -C "$kernel" diff -- drivers/pinctrl/mediatek > evidence/pinctrl-kbuild.patch
+          cp "$stage/Makefile" evidence/pinctrl-native.Makefile
+          cp "$kernel/.config" evidence/gki.config
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 drivers/pinctrl/mediatek/a31-native/ 2>&1 | tee evidence/pinctrl-builtin.log
+          test -s "$stage/built-in.a"
+          llvm-ar t "$stage/built-in.a" | tee evidence/pinctrl-archive.txt
+          for obj in pinctrl-mt6768 pinctrl-paris pinctrl-mtk-common-v2 mtk-eint; do
+            grep -Eq "(^|/)$obj[.]o$" evidence/pinctrl-archive.txt
+          done
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 Image vmlinux modules 2>&1 | tee evidence/build.log
+          image="$kernel/arch/arm64/boot/Image"
+          test -s "$image"
+          test "$(od -An -tx1 -j 56 -N 4 "$image" | tr -d ' \n')" = 41524d64
+          test -s "$kernel/vmlinux"
+          test -s "$kernel/System.map"
+          test -s "$kernel/Module.symvers"
+          llvm-readelf -h "$kernel/vmlinux" | tee evidence/vmlinux-elf.txt
+          grep -Eq 'Machine:.*AArch64' evidence/vmlinux-elf.txt
+          grep -E 'pwrap_(probe|mt6768|driver)' "$kernel/System.map" > evidence/pwrap-symbols.txt
+          strings "$kernel/vmlinux" > "$RUNNER_TEMP/a31-vmlinux-strings.txt"
+          grep -Fx 'mediatek,mt6768-pwrap' "$RUNNER_TEMP/a31-vmlinux-strings.txt" > evidence/pwrap-compatible.txt
+          grep -Fx 'mediatek,mt6768-pinctrl' "$RUNNER_TEMP/a31-vmlinux-strings.txt" > evidence/pinctrl-compatible.txt
+          for sym in mtk_eint_do_init mtk_eint_find_irq mtk_paris_pinctrl_probe; do
+            grep -E "[[:space:]]$sym$" "$kernel/System.map" >> evidence/pinctrl-linked-symbols.txt
+          done
+          cp "$image" "$kernel/System.map" "$kernel/Module.symvers" evidence/
+          cp "$kernel/include/config/kernel.release" evidence/
+          sha256sum "$kernel/vmlinux" > evidence/vmlinux.sha256
+          printf '%s\n' 'A31-only PWRAP and PINCTRL/EINT built-in link test; no reviewed board DT, clock ownership, handoff or physical boot validation. NOT FLASHABLE.' > evidence/README.txt
+          (cd evidence && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-storage-native-link-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "component": "A31 MT6768 storage wiring",
+  "a31_stock": {
+    "repository": "https://github.com/Mouhamad10/SM-A315F",
+    "revision": "7094c6dc05cfe30576d0f01bf0109bcc1c369ed5",
+    "board_dts": "arch/arm64/boot/dts/mediatek/k68v1_64_titan.dts",
+    "board_dts_git_blob": "318c785e11df4a00eb3717b86d669f9faf0cf63e",
+    "evidence": "msdc1 card-detect is GPIO9, active high"
+  },
+  "linux_6_6_base": {
+    "revision": "7628b5e9c3356a3cc780ff097bb2cddd5db91307",
+    "evidence": "base DT provides eMMC /mmc@11230000 and removable SD /mmc@11240000"
+  },
+  "port_boundary": {
+    "legacy_cd_level_copied": false,
+    "emmc_node_recreated": false,
+    "physical_storage_verified": false
+  }
+}

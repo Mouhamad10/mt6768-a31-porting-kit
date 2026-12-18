@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "scope": "SM-A315F actual user-supplied boot header and decompressed ARM64 Image header",
+  "stock": {
+    "boot_sha256": "af9ef4265e3d15bb0cc3ff8c0b968eeb6da0253db305e37908aa649cfba176f1",
+    "kernel_sha256": "54ce324f7fa87f57afe5fc2be8eccbccb3027efd09983ae148451ed18b95dc64",
+    "kernel_addr": "0x40080000",
+    "ramdisk_addr": "0x47c80000",
+    "tags_addr": "0x4bc80000",
+    "dtb_addr": "0x4bc80000",
+    "text_offset": "0x80000",
+    "effective_image_bytes": 37806080,
+    "flags": "0xa"
+  },
+  "working_legacy": {
+    "boot_sha256": "015e1261036d62db53c3544541b795d30e0ecc20cb80e9998ca5dfd5bc15c7be",
+    "kernel_sha256": "a2d2a80a1e5fda4d166bd914783538d78fa21391f6ca6c8f8d1475b13c36e107",
+    "kernel_addr": "0x40080000",
+    "ramdisk_addr": "0x47c80000",
+    "tags_addr": "0x4bc80000",
+    "dtb_addr": "0x4bc80000",
+    "text_offset": "0x80000",
+    "effective_image_bytes": 45993984,
+    "flags": "0xa"
+  },
+  "native_candidate_run": 49505027389,
+  "native_text_offset": "0x0",
+  "bootloader_final_relocation_verified": false,
+  "source_or_header_address_change_authorized_by_evidence": false,
+  "physical_boot_verified": false,
+  "flashable": false
+}

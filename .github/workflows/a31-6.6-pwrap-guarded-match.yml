@@ -1,0 +1,91 @@
+name: A31 guarded MT6768 wrapper match compile
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-guarded-match.yml
+      - tools/a31_66_pwrap_guarded_match.py
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: delivery
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-compile-candidate-NOT-FLASHABLE
+          run-id: 49534857106
+          github-token: ${{ github.token }}
+          path: first
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-descriptor-candidate-NOT-FLASHABLE
+          run-id: 49535892986
+          github-token: ${{ github.token }}
+          path: second
+      - name: Reproduce both patches and stage guarded match
+        run: |
+          set -euo pipefail
+          for d in delivery first second; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p kernel-src evidence
+          tar -xzf delivery/source/a31-linux-6.6-legacy-hint-source.tar.gz -C kernel-src
+          cp delivery/kernel/kernel.config kernel-src/.config
+          (cd kernel-src && patch -p1 --batch < ../first/mt6768-pwrap-compile-candidate.patch && patch -p1 --batch < ../second/mt6768-pwrap-descriptor-candidate.patch)
+          PYTHONPATH=tools python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt
+          m=json.loads(Path("second/manifest.json").read_text())
+          assert m["arm64_object_compiled"] and m["descriptor_symbols_retained"] and not m["hardware_binding_enabled"]
+          f=Fdt(Path("delivery/board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb"))
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          assert "samsung,a31-pwrap-handoff-reviewed" not in f.nodes["/pwrap@1000d000"]
+          PY
+          python3 tools/a31_66_pwrap_guarded_match.py --source kernel-src/drivers/soc/mediatek/mtk-pmic-wrap.c --output evidence
+          cp first/mt6768-pwrap-compile-candidate.patch second/mt6768-pwrap-descriptor-candidate.patch evidence/
+      - name: Verify compiled object and retained match
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc
+          make -C kernel-src ARCH=arm64 LLVM=1 olddefconfig
+          cmp delivery/kernel/kernel.config kernel-src/.config
+          make -C kernel-src ARCH=arm64 LLVM=1 -j"$(nproc)" drivers/soc/mediatek/mtk-pmic-wrap.o 2>&1 | tee evidence/compile.log
+          cp kernel-src/drivers/soc/mediatek/mtk-pmic-wrap.o evidence/
+          llvm-nm evidence/mtk-pmic-wrap.o > evidence/symbols.txt
+          grep -E '[[:space:]]pwrap_mt6768_candidate$' evidence/symbols.txt
+          llvm-readelf -h evidence/mtk-pmic-wrap.o > evidence/elf-header.txt
+          grep -E 'Machine:.*AArch64' evidence/elf-header.txt
+          python3 - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          p=Path("evidence/guarded-match.json")
+          m=json.loads(p.read_text())
+          obj=Path("evidence/mtk-pmic-wrap.o").read_bytes()
+          assert b"mediatek,mt6768-pwrap\0" in obj
+          assert b"samsung,a31-pwrap-handoff-reviewed\0" in obj
+          m.update(arm64_object_compiled=True,review_markers_absent_from_candidate_dtb=True,object_sha256=hashlib.sha256(obj).hexdigest())
+          p.write_text(json.dumps(m,indent=2)+"\n")
+          print(json.dumps(m,indent=2))
+          PY
+      - name: Record evidence checksums
+        if: always()
+        run: |
+          mkdir -p evidence
+          (cd evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-pwrap-guarded-match-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

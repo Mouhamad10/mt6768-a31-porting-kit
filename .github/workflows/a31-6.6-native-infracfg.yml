@@ -1,0 +1,366 @@
+name: A31 native infracfg compile probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_native_infracfg.py
+      - tools/a31_66_native_top_fixed.py
+      - tools/a31_66_native_top_mux.py
+      - tools/a31_66_native_pll.py
+      - tools/a31_66_native_other_gates.py
+      - tools/a31_66_native_gate_provider.py
+      - tools/a31_66_native_top_transaction.py
+      - tools/a31_66_native_top_complete.py
+      - tools/a31_66_native_apmixed_transaction.py
+      - tools/a31_66_native_peri_transaction.py
+      - 'tools/a31_native_clock/**'
+      - tests/a31_mm_switch_test.c
+      - tests/a31_mm_rdma_guard_test.c
+      - tools/a31_66_native_audio.py
+      - tests/test_a31_66_native_top_fixed.py
+      - .github/workflows/a31-6.6-native-infracfg.yml
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test numeric clock slot policy
+        run: python3 -m unittest discover -s tests -p 'test_a31_66_native_top_fixed.py' -v
+      - name: Test MM switch ordering and fail-closed behavior on host
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -Itools/a31_native_clock \
+            tests/a31_mm_switch_test.c -o /tmp/a31-mm-switch-test
+          /tmp/a31-mm-switch-test
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined \
+            -Itools/a31_native_clock tests/a31_mm_rdma_guard_test.c -o /tmp/a31-rdma-guard-test
+          /tmp/a31-rdma-guard-test
+      - name: Materialize pinned sources
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess as s
+          for entry in json.load(open("sources/a31-6.6.lock.json"))["sources"]:
+              n = entry["name"]
+              if n not in ("kernel-6.6", "kernel-modules-6.6"):
+                  continue
+              def git(*args): s.run(["git", "-C", n, *args], check=True)
+              s.run(["git", "init", n], check=True)
+              git("remote", "add", "origin", entry["url"])
+              if n == "kernel-modules-6.6":
+                  git("sparse-checkout", "init", "--cone")
+                  git("sparse-checkout", "set", "drivers/clk/mediatek", "include/dt-bindings/clock")
+              git("fetch", "--depth=1", "--no-tags", "origin", entry["revision"])
+              git("checkout", "--detach", "FETCH_HEAD")
+              assert s.check_output(["git","-C",n,"rev-parse","HEAD"],text=True).strip() == entry["revision"]
+          PY
+      - name: Generate native C code and verify source pin rejection
+        run: |
+          mkdir -p probe/include/dt-bindings/clock reports
+          donor=kernel-modules-6.6/drivers/clk/mediatek/clk-mt6768.c
+          python3 tools/a31_66_native_infracfg.py "$donor" probe/a31-infracfg.c
+          cp "$donor" probe/invalid-source.c
+          echo '/* changed */' >> probe/invalid-source.c
+          if python3 tools/a31_66_native_infracfg.py probe/invalid-source.c probe/rejected.c; then
+            exit 1
+          fi
+          rm probe/invalid-source.c
+          cp kernel-modules-6.6/include/dt-bindings/clock/mt6768-clk.h probe/include/dt-bindings/clock/
+          cp probe/a31-infracfg.c reports/
+          python3 tools/a31_66_native_top_fixed.py "$donor" probe/a31-top-fixed.c \
+            --bindings probe/include/dt-bindings/clock/mt6768-clk.h
+          cp probe/a31-top-fixed.c reports/
+          python3 tools/a31_66_native_top_mux.py "$donor" probe/a31-top-mux.c
+          cp probe/a31-top-mux.c reports/
+          python3 tools/a31_66_native_pll.py "$donor" probe/a31-pll.c
+          cp probe/a31-pll.c reports/
+          python3 tools/a31_66_native_other_gates.py "$donor" probe/a31-other-gates.c
+          cp probe/a31-other-gates.c reports/
+          python3 tools/a31_66_native_gate_provider.py "$donor" probe/a31-gate-provider.c
+          cp probe/a31-gate-provider.c reports/
+          # Both pinned donor gate registration paths require the parent
+          # clock to be enabled around operations; ACK adds only SET_RATE_PARENT.
+          test "$(grep -Fc 'init.flags = gate->flags | CLK_SET_RATE_PARENT | CLK_OPS_PARENT_ENABLE;' kernel-modules-6.6/drivers/clk/mediatek/clk-gate.c)" -eq 2
+          test "$(grep -Fc 'init.flags = flags | CLK_SET_RATE_PARENT;' kernel-6.6/drivers/clk/mediatek/clk-gate.c)" -eq 1
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          counts = {}
+          for name, expected in [("a31-infracfg", 86), ("a31-other-gates", 98)]:
+              lines = Path(f"probe/{name}.c").read_text().splitlines()
+              rows = [line.strip() for line in lines if line.strip().startswith("GATE_MTK")]
+              assert len(rows) == expected
+              assert all(row.startswith("GATE_MTK_FLAGS(") and row.endswith(", CLK_OPS_PARENT_ENABLE),") for row in rows)
+              counts[name] = len(rows)
+          Path("reports/gate-parent-enable.json").write_text(json.dumps({"gate_counts": counts, "donor_parent_enable_preserved": True, "hardware_verified": False}, indent=2) + "\n")
+          PY
+          python3 tools/a31_66_native_audio.py "$donor" probe/a31-audio.c
+          cp probe/a31-audio.c reports/
+          python3 tools/a31_66_native_top_transaction.py probe probe/a31-top-transaction.c
+          cp probe/a31-top-transaction.c reports/
+          python3 tools/a31_66_native_apmixed_transaction.py probe probe/a31-apmixed-transaction.c
+          cp probe/a31-apmixed-transaction.c reports/
+          python3 tools/a31_66_native_peri_transaction.py "$donor" probe/a31-other-gates.c probe/a31-peri-transaction.c
+          cp probe/a31-peri-transaction.c reports/
+          curl --fail --location --retry 3 \
+            https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/clk/mediatek/clk-mux.c \
+            -o stock-mux.c
+          test "$(git hash-object stock-mux.c)" = 960c1ef1b87cd0020fd93e32b66e3a11c3ca1b01
+          python3 - "$donor" <<'PY'
+          import hashlib
+          import json
+          import re
+          import sys
+          from pathlib import Path
+          donor = Path(sys.argv[1]).read_text()
+          helper = Path("kernel-modules-6.6/drivers/clk/mediatek/clk-mux.c")
+          assert hashlib.sha256(helper.read_bytes()).hexdigest() == "c8f44b1dfd607fba92387e62cdee6b658405936549099478910923f0ca771a68"
+          assert re.search(r'MUX_GATE_CLR_SET_UPD_FLAGS\(CLK_TOP_MM_SEL,\s*"mm_sel",\s*mm_parents,\s*CLK_CFG_0,\s*CLK_CFG_0_SET,\s*CLK_CFG_0_CLR,\s*16,\s*3,\s*23,\s*CLK_CFG_UPDATE,\s*2,\s*QUICK_SWITCH_CHK\)', donor)
+          for name, value in {"CLK_CFG_0": 0x40, "CLK_CFG_0_SET": 0x44, "CLK_CFG_0_CLR": 0x48, "CLK_CFG_UPDATE": 4}.items():
+              match = re.search(r'^#define\s+' + name + r'\s+(0x[0-9a-fA-F]+)\s*$', donor, re.M)
+              assert match and int(match[1], 16) == value
+          stock = Path("stock-mux.c").read_text().split("static int mtk_mux_set_parent_setclr(", 1)[1].split("const struct clk_ops", 1)[0]
+          order = [stock.index(x) for x in ["regmap_write(mux->regmap, mux->clr_ofs", "regmap_write(mux->regmap, mux->set_ofs", "mm_polling(hw)", "regmap_write(mux->regmap, mux->upd_ofs"]]
+          assert order == sorted(order)
+          Path("reports/mm-switch-scope.json").write_text(json.dumps({"stock_order": ["clear", "set", "display_guard", "update"], "parent_count": 8, "actual_display_callback_ported": False, "hardware_verified": False, "provider_published": False}, indent=2) + "\n")
+          PY
+          cp tools/a31_native_clock/mm_switch.c probe/a31-mm-switch.c
+          cp tools/a31_native_clock/mm_switch.h probe/
+          curl --fail --location --retry 3 \
+            https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/clk/mediatek/clk-mt6768-pg.c \
+            -o stock-pg.c
+          curl --fail --location --retry 3 \
+            https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/misc/mediatek/video/mt6768/dispsys/ddp_rdma_ex.c \
+            -o stock-rdma.c
+          test "$(git hash-object stock-pg.c)" = 64b7f7ec69147ef114ac8383009e504da0a3b7b0
+          test "$(git hash-object stock-rdma.c)" = 059d0112e30123cb54193a2dbee180efd9fffd6e
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          pg = Path("stock-pg.c").read_text()
+          rdma = Path("stock-rdma.c").read_text()
+          assert 'if (!strcmp(clk_name, "mm_sel") && subsys_is_on(SYS_DIS))' in pg
+          body = rdma.split("void polling_rdma_output_line_is_not_zero(void)", 1)[1].split("struct DDP_MODULE_DRIVER", 1)[0]
+          for token in ["polling_rdma_output_line_enable", "!primary_display_is_video_mode()", "while (loop_cnt < 1*1000)", "DISP_REG_RDMA_OUT_LINE_CNT", "DISP_REG_RDMA_DBG_OUT1", "udelay(1)"]:
+              assert token in body, token
+          Path("reports/rdma-guard-scope.json").write_text(json.dumps({
+              "stock_power_gate": "SYS_DIS", "stock_poll_limit": 1000,
+              "timeout_behavior": "return error and block latch instead of legacy diagnostic only",
+              "live_display_callbacks_ported": False, "hardware_activation": False
+          }, indent=2) + "\n")
+          PY
+          # Verify register geometry and display power check from the pinned stock source.
+          stock=https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          curl --fail --location --retry 3 "$stock/drivers/clk/mediatek/clk-mt6768-pg.c" -o stock-pg.c
+          curl --fail --location --retry 3 "$stock/drivers/misc/mediatek/video/mt6768/dispsys/ddp_reg_dma.h" -o stock-dma.h
+          test "$(git hash-object stock-pg.c)" = 64b7f7ec69147ef114ac8383009e504da0a3b7b0
+          test "$(git hash-object stock-dma.h)" = cc5c4ae2cb448bb5c4b17ee5d31e6068f47acbff
+          python3 - <<'PY'
+          from pathlib import Path
+          pg = Path("stock-pg.c").read_text()
+          dma = Path("stock-dma.h").read_text()
+          assert 'subsys_is_on(SYS_DIS)' in pg.split('void mm_polling(', 1)[1].split('#if CLK_DEBUG', 1)[0]
+          assert '(DISPSYS_RDMA0_BASE+0x0fc)' in dma.split('#define DISP_REG_RDMA_OUT_LINE_CNT', 1)[1].splitlines()[0]
+          assert '(DISPSYS_RDMA0_BASE+0x10c)' in dma.split('#define DISP_REG_RDMA_DBG_OUT1', 1)[1].splitlines()[0]
+          PY
+          cp tools/a31_native_clock/mm_rdma_mmio.h probe/
+          cp probe/mm_rdma_mmio.h reports/
+          cp tools/a31_native_clock/mm_rdma_guard.h probe/
+          cp probe/mm_rdma_guard.h reports/
+          cp probe/a31-mm-switch.c probe/mm_switch.h reports/
+          python3 tools/a31_66_native_top_complete.py probe probe/a31-top-complete.c
+          cp probe/a31-top-complete.c reports/
+          PYTHONPATH=tools python3 - <<'PY'
+          import re
+          import shutil
+          import tempfile
+          from pathlib import Path
+          from a31_66_native_top_complete import generate
+          s = Path("probe")
+          out = generate(s)
+          ids = re.search(r'static const unsigned int top_fixture_ids\[\] = \{(.*?)\n\};', out, re.S)[1]
+          assert len(set(re.findall(r'CLK_TOP_\w+', ids))) == 131
+          assert out.index('data->hws[CLK_TOP_MM_SEL] = &mm->hw;') < out.index('ret = a31_mux_register(dev, dev->of_node, lock, data);')
+          assert out.count('a31_mm_ccf_unregister_fixture(mm);') == 2
+          for old, new in [('case CLK_TOP_MM_SEL:', 'case CLK_TOP_AXI_SEL:'),
+                           ('undo_fixed:\n    a31_top_fixed_unregister(data);', 'undo_fixed:\n    return 0;'),
+                           ('static const unsigned int top_fixture_ids[] = {', 'static const unsigned int top_fixture_ids[] = {\nCLK_TOP_MM_SEL,')]:
+              with tempfile.TemporaryDirectory() as d:
+                  p = Path(d)
+                  shutil.copy(s / 'a31-mm-switch.c', p)
+                  (p / 'a31-top-transaction.c').write_text((s / 'a31-top-transaction.c').read_text().replace(old, new, 1))
+                  try:
+                      generate(p)
+                  except ValueError:
+                      pass
+                  else:
+                      raise AssertionError(old)
+          print("PASS: 131 slots, MM registration and rollback order, 3 negative cases")
+          PY
+          python3 - "$donor" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+          donor = Path(sys.argv[1]).read_text()
+          native = Path("probe/a31-mm-switch.c").read_text()
+          def parents(source, name):
+              match, = re.findall(r'static const char \* const ' + name + r'\[\] = \{([^{}]*)\};', source)
+              return re.findall(r'"([^"]+)"', match)
+          assert parents(donor, "mm_parents") == parents(native, "a31_mm_parents")
+          assert len(parents(native, "a31_mm_parents")) == 8
+          assert re.search(r'\bstatic const struct clk_ops a31_mm_ccf_ops\b', native)
+          for token in ("clk_hw_register(dev, &m->hw)", "clk_hw_unregister(&m->hw)", "m->snapshot(m->snapshot_data, &rdma)"):
+              assert token in native
+          PY
+          PYTHONPATH=tools python3 - "$donor" <<'PY'
+          from pathlib import Path
+          import sys
+          from a31_66_native_peri_transaction import generate
+          raw = Path(sys.argv[1]).read_bytes()
+          gates = Path("probe/a31-other-gates.c").read_text()
+          assert generate(raw, gates) == Path("probe/a31-peri-transaction.c").read_text()
+          for source, table in [(raw + b"\n", gates),
+                                (raw, gates.replace('"periaxi_disable", "axi_ck", &peri_cg_regs, 31', '"periaxi_disable", "axi_ck", &peri_cg_regs, 30')),
+                                (raw, gates.replace(".set_ofs = 0x20C,", ".set_ofs = 0x208,"))]:
+              try:
+                  generate(source, table)
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("invalid PERICFG input accepted")
+          PY
+          mkdir -p collision-test
+          cp probe/a31-pll.c probe/a31-other-gates.c collision-test/
+          sed -i 's/GATE_MTK_FLAGS(CLK_APMIXED_SSUSB26M,/GATE_MTK_FLAGS(CLK_APMIXED_ARMPLL,/' collision-test/a31-other-gates.c
+          if python3 tools/a31_66_native_apmixed_transaction.py collision-test collision-test/rejected.c; then exit 1; fi
+          test ! -e collision-test/rejected.c
+          printf 'obj-m := a31-infracfg.o a31-top-fixed.o a31-top-mux.o a31-pll.o a31-other-gates.o a31-audio.o a31-gate-provider.o a31-top-transaction.o a31-apmixed-transaction.o a31-peri-transaction.o a31-mm-switch.o a31-top-complete.o\n' > probe/Makefile
+      - name: Compile against native kernel clock headers only
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev
+          make -C kernel-6.6 ARCH=arm64 LLVM=1 gki_defconfig
+          make -C kernel-6.6 ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C kernel-6.6 ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel-6.6/drivers/clk/mediatek -I$PWD/probe/include" \
+            a31-infracfg.o 2>&1 | tee reports/compile.log
+          llvm-readelf -h probe/a31-infracfg.o | tee reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm --undefined-only probe/a31-infracfg.o > reports/unresolved.txt
+          cp probe/a31-infracfg.o reports/
+          make -C kernel-6.6 ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel-6.6/drivers/clk/mediatek -I$PWD/probe/include" \
+            a31-top-fixed.o 2>&1 | tee reports/top-fixed-compile.log
+          llvm-readelf -h probe/a31-top-fixed.o | tee reports/top-fixed-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/top-fixed-elf.txt
+          llvm-nm --undefined-only probe/a31-top-fixed.o > reports/top-fixed-unresolved.txt
+          cp probe/a31-top-fixed.o reports/
+          make -C kernel-6.6 ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel-6.6/drivers/clk/mediatek -I$PWD/probe/include" \
+            a31-top-mux.o 2>&1 | tee reports/top-mux-compile.log
+          llvm-readelf -h probe/a31-top-mux.o | tee reports/top-mux-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/top-mux-elf.txt
+          llvm-nm --undefined-only probe/a31-top-mux.o > reports/top-mux-unresolved.txt
+          cp probe/a31-top-mux.o reports/
+          make -C kernel-6.6 ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel-6.6/drivers/clk/mediatek -I$PWD/probe/include" \
+            a31-pll.o 2>&1 | tee reports/pll-compile.log
+          llvm-readelf -h probe/a31-pll.o | tee reports/pll-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/pll-elf.txt
+          llvm-nm --undefined-only probe/a31-pll.o > reports/pll-unresolved.txt
+          cp probe/a31-pll.o reports/
+          make -C kernel-6.6 ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel-6.6/drivers/clk/mediatek -I$PWD/probe/include" \
+            a31-other-gates.o 2>&1 | tee reports/other-gates-compile.log
+          llvm-readelf -h probe/a31-other-gates.o | tee reports/other-gates-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/other-gates-elf.txt
+          llvm-nm --undefined-only probe/a31-other-gates.o > reports/other-gates-unresolved.txt
+          cp probe/a31-other-gates.o reports/
+          make -C kernel-6.6 ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel-6.6/drivers/clk/mediatek -I$PWD/probe/include" \
+            a31-audio.o 2>&1 | tee reports/audio-compile.log
+          llvm-readelf -h probe/a31-audio.o | tee reports/audio-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/audio-elf.txt
+          llvm-nm --undefined-only probe/a31-audio.o > reports/audio-unresolved.txt
+          cp probe/a31-audio.o reports/
+          make -C kernel-6.6 ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel-6.6/drivers/clk/mediatek -I$PWD/probe/include" \
+            a31-gate-provider.o 2>&1 | tee reports/gate-provider-compile.log
+          llvm-readelf -h probe/a31-gate-provider.o | tee reports/gate-provider-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/gate-provider-elf.txt
+          llvm-nm --undefined-only probe/a31-gate-provider.o > reports/gate-provider-unresolved.txt
+          llvm-nm --defined-only probe/a31-gate-provider.o > reports/gate-provider-defined.txt
+          grep -q ' a31_gate_provider_probe$' reports/gate-provider-defined.txt
+          grep -q ' a31_gate_provider_remove$' reports/gate-provider-defined.txt
+          if grep -Eq ' (init_module|cleanup_module)$' reports/gate-provider-defined.txt; then exit 1; fi
+          cp probe/a31-gate-provider.o reports/
+          make -C kernel-6.6 ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel-6.6/drivers/clk/mediatek -I$PWD/probe/include" \
+            a31-top-transaction.o 2>&1 | tee reports/top-transaction-compile.log
+          llvm-readelf -h probe/a31-top-transaction.o | tee reports/top-transaction-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/top-transaction-elf.txt
+          llvm-nm --undefined-only probe/a31-top-transaction.o > reports/top-transaction-unresolved.txt
+          llvm-nm --defined-only probe/a31-top-transaction.o > reports/top-transaction-defined.txt
+          grep -q ' a31_top_fixture_prepare$' reports/top-transaction-defined.txt
+          grep -q ' a31_top_fixture_cleanup$' reports/top-transaction-defined.txt
+          if grep -Eq ' (init_module|cleanup_module|of_clk_add_hw_provider|platform_driver_register)$' reports/top-transaction-defined.txt reports/top-transaction-unresolved.txt; then exit 1; fi
+          cp probe/a31-top-transaction.o reports/
+          make -C kernel-6.6 ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel-6.6/drivers/clk/mediatek -I$PWD/probe/include" \
+            a31-apmixed-transaction.o 2>&1 | tee reports/apmixed-transaction-compile.log
+          llvm-readelf -h probe/a31-apmixed-transaction.o | tee reports/apmixed-transaction-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/apmixed-transaction-elf.txt
+          llvm-nm --undefined-only probe/a31-apmixed-transaction.o > reports/apmixed-transaction-unresolved.txt
+          llvm-nm --defined-only probe/a31-apmixed-transaction.o > reports/apmixed-transaction-defined.txt
+          grep -q ' a31_apmixed_fixture_prepare$' reports/apmixed-transaction-defined.txt
+          grep -q ' a31_apmixed_fixture_cleanup$' reports/apmixed-transaction-defined.txt
+          if grep -Eq ' (init_module|cleanup_module|of_clk_add_hw_provider|platform_driver_register)$' reports/apmixed-transaction-defined.txt reports/apmixed-transaction-unresolved.txt; then exit 1; fi
+          cp probe/a31-apmixed-transaction.o reports/
+          make -C kernel-6.6 ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel-6.6/drivers/clk/mediatek -I$PWD/probe/include" \
+            a31-peri-transaction.o 2>&1 | tee reports/peri-transaction-compile.log
+          llvm-readelf -h probe/a31-peri-transaction.o | tee reports/peri-transaction-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/peri-transaction-elf.txt
+          llvm-nm --undefined-only probe/a31-peri-transaction.o > reports/peri-transaction-unresolved.txt
+          llvm-nm --defined-only probe/a31-peri-transaction.o > reports/peri-transaction-defined.txt
+          grep -q ' a31_peri_fixture_prepare$' reports/peri-transaction-defined.txt
+          grep -q ' a31_peri_fixture_cleanup$' reports/peri-transaction-defined.txt
+          if grep -Eq ' (init_module|cleanup_module|of_clk_add_hw_provider|platform_driver_register)$' reports/peri-transaction-defined.txt reports/peri-transaction-unresolved.txt; then exit 1; fi
+          cp probe/a31-peri-transaction.o reports/
+          make -C kernel-6.6 ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel-6.6/drivers/clk/mediatek -I$PWD/probe/include" \
+            a31-mm-switch.o 2>&1 | tee reports/mm-switch-compile.log
+          llvm-readelf -h probe/a31-mm-switch.o | tee reports/mm-switch-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/mm-switch-elf.txt
+          llvm-nm --undefined-only probe/a31-mm-switch.o > reports/mm-switch-unresolved.txt
+          llvm-nm --defined-only probe/a31-mm-switch.o > reports/mm-switch-defined.txt
+          grep -q ' a31_mm_fixture_set_parent$' reports/mm-switch-defined.txt
+          grep -q ' a31_mm_fixture_guarded_set_parent$' reports/mm-switch-defined.txt
+          grep -q ' a31_mm_fixture_mmio_set_parent$' reports/mm-switch-defined.txt
+          if grep -Eq ' (init_module|cleanup_module|of_clk_add_hw_provider|platform_driver_register)$' reports/mm-switch-defined.txt reports/mm-switch-unresolved.txt; then exit 1; fi
+          grep -q ' a31_mm_ccf_register_fixture$' reports/mm-switch-defined.txt
+          grep -q ' a31_mm_ccf_unregister_fixture$' reports/mm-switch-defined.txt
+          grep -q ' clk_hw_register$' reports/mm-switch-unresolved.txt
+          grep -q ' clk_hw_unregister$' reports/mm-switch-unresolved.txt
+          cp probe/a31-mm-switch.o reports/
+          make -C kernel-6.6 ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel-6.6/drivers/clk/mediatek -I$PWD/probe/include" \
+            a31-top-complete.o 2>&1 | tee reports/top-complete-compile.log
+          llvm-readelf -h probe/a31-top-complete.o | tee reports/top-complete-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/top-complete-elf.txt
+          llvm-nm --defined-only probe/a31-top-complete.o > reports/top-complete-defined.txt
+          llvm-nm --undefined-only probe/a31-top-complete.o > reports/top-complete-unresolved.txt
+          grep -q ' a31_top_complete_prepare$' reports/top-complete-defined.txt
+          grep -q ' a31_top_complete_cleanup$' reports/top-complete-defined.txt
+          if grep -Eq ' (init_module|cleanup_module|of_clk_add_hw_provider|platform_driver_register)$' reports/top-complete-defined.txt reports/top-complete-unresolved.txt; then exit 1; fi
+          cp probe/a31-top-complete.o reports/
+          (cd reports && sha256sum a31-infracfg.* a31-top-fixed.* a31-top-mux.* a31-pll.* a31-other-gates.* a31-audio.* a31-gate-provider.* a31-top-transaction.* a31-apmixed-transaction.* a31-peri-transaction.* a31-mm-switch.* a31-top-complete.* mm_switch.h mm_rdma_guard.h mm_rdma_mmio.h > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-native-infracfg-probe
+          path: reports/

@@ -1,0 +1,89 @@
+name: A31 native MSDCPLL register correction probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_native_msdcpll.py
+      - tools/a31_66_native_mm_readonly.py
+      - .github/workflows/a31-6.6-msdcpll.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-fixed-NOT-FLASHABLE
+          run-id: 49165990430
+          github-token: ${{ github.token }}
+          path: clocks
+      - name: Stage and validate MSDCPLL register correction
+        run: |
+          set -euo pipefail
+          (cd clocks && sha256sum -c SHA256SUMS)
+          mkdir -p reports probe
+          python3 tools/a31_66_native_msdcpll.py clocks/clk-mt6768.c clocks/stock-clk-mt6768.c clocks/link/a31-clock-candidate.c probe/candidate.c reports/msdcpll-contract.json
+          cp probe/candidate.c reports/
+          cat reports/msdcpll-contract.json
+          diff -u clocks/link/a31-clock-candidate.c probe/candidate.c > reports/msdcpll.diff || test "$?" -eq 1
+          test "$(grep -c '^+ {' reports/msdcpll.diff)" -eq 1
+      - name: Compile corrected 236-descriptor candidate
+        run: |
+          set -euo pipefail
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          mkdir -p headers/dt-bindings/clock
+          cp clocks/mt6768-clk.h headers/dt-bindings/clock/
+          cp clocks/link/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          printf 'obj-m := candidate.o\n' > probe/Makefile
+          make -C kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" KCFLAGS="-I$PWD/kernel/drivers/clk/mediatek -I$PWD/headers" candidate.o 2>&1 | tee reports/build.log
+          cp probe/candidate.o reports/
+          llvm-readelf -h reports/candidate.o > reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm --undefined-only reports/candidate.o > reports/undefined.txt
+          grep -Eq '[[:space:]]mtk_clk_register_plls$' reports/undefined.txt
+          ! grep -Eq '[[:space:]](__platform_driver_register|of_clk_add_hw_provider)$' reports/undefined.txt
+          printf '%s\n' 'Corrected register descriptor compile only. Requires physical register evidence before activation; no flashable boot.' > reports/status.txt
+      - name: Compile diagnostic read-only Multimedia mux candidate
+        run: |
+          set -euo pipefail
+          mkdir -p reports/mm
+          python3 tools/a31_66_native_mm_readonly.py clocks/clk-mt6768.c clocks/stock-clk-mt6768.c probe/candidate.c probe/mm-readonly.c reports/mm/contract.json
+          cp probe/mm-readonly.c reports/mm/
+          cat reports/mm/contract.json
+          printf 'obj-m := mm-readonly.o\n' > probe/Makefile
+          make -C kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel/drivers/clk/mediatek -I$PWD/headers" mm-readonly.o 2>&1 | tee reports/mm/build.log
+          cp probe/mm-readonly.o reports/mm/
+          llvm-readelf -h reports/mm/mm-readonly.o > reports/mm/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/mm/elf.txt
+          llvm-nm --defined-only reports/mm/mm-readonly.o > reports/mm/defined.txt
+          llvm-nm --undefined-only reports/mm/mm-readonly.o > reports/mm/undefined.txt
+          for symbol in a31_mm_ro_get_parent a31_mm_ro_is_enabled a31_mm_ro_enable a31_mm_ro_disable a31_mm_ro_ops; do
+            grep -Eq "[[:space:]]${symbol}$" reports/mm/defined.txt
+          done
+          ! grep -Eq '[[:space:]](__platform_driver_register|of_clk_add_hw_provider)$' reports/mm/undefined.txt
+          printf '%s\n' '237 candidate core descriptors; MM mux only observes firmware state. No display DVFS, hardware verification or provider activation.' > reports/mm/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-msdcpll-NOT-FLASHABLE
+          path: reports/

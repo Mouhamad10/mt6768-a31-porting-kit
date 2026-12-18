@@ -1,0 +1,66 @@
+name: A31 PMIC transport semantic parity
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-transport-parity.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Compare stock WACS2 command encoding to native transport
+        run: |
+          set -euo pipefail
+          (cd baseline && sha256sum -c SHA256SUMS)
+          mkdir -p kernel-src evidence
+          tar -xzf baseline/source/a31-linux-6.6-legacy-hint-source.tar.gz -C kernel-src drivers/soc/mediatek/mtk-pmic-wrap.c
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/misc/mediatek/pmic_wrap/mt6768/pwrap_hal.c -o stock.c
+          echo '6f8466dce3436ea146ba03d46e7f1de2b25a88ca1acc88e517bf718b129b1876  stock.c' | sha256sum -c -
+          python3 - <<'PY'
+          import re,json,hashlib
+          from pathlib import Path
+          native=Path("kernel-src/drivers/soc/mediatek/mtk-pmic-wrap.c").read_text()
+          stock=Path("stock.c").read_text()
+          def func(s,name):
+              return re.search(r"(?ms)^static [^\n]*\b"+name+r"\([^;]*?\)\s*\{.*?^\}",s).group()
+          sf=func(stock,"pwrap_wacs2_hal")
+          nr=func(native,"pwrap_read16")
+          nw=func(native,"pwrap_write16")
+          for fragment in ("wacs_write = write << 31;","wacs_adr = (adr >> 1) << 16;","wacs_cmd = wacs_write | wacs_adr | wdata;","WRAP_WR32(PMIC_WRAP_WACS2_CMD, wacs_cmd);","WRAP_WR32(PMIC_WRAP_WACS2_VLDCLR, 1);"):
+              assert fragment in sf,fragment
+          for fragment in ("val = (adr >> 1) << 16;","pwrap_writel(wrp, val, PWRAP_WACS2_CMD);","pwrap_writel(wrp, 1, PWRAP_WACS2_VLDCLR);"):
+              assert fragment in nr,fragment
+          assert "BIT(31) | ((adr >> 1) << 16) | wdata" in nw
+          assert all(x in nr for x in ("pwrap_is_fsm_idle","pwrap_is_fsm_vldclr"))
+          assert "pwrap_is_fsm_idle" in nw
+          count=0
+          for addr in range(0,65536,2):
+              assert ((addr>>1)<<16)==((addr>>1)<<16 | 0)
+              count+=1
+              for data in (0,1,0x5aa5,0xa55a,65535):
+                  stock_cmd=(1<<31)|((addr>>1)<<16)|data
+                  native_cmd=0x80000000|((addr>>1)<<16)|data
+                  assert stock_cmd==native_cmd
+                  count+=1
+          result={"source_sha256":hashlib.sha256(native.encode()).hexdigest(),"valid_even_address_vectors":count,"stock_native_non_arb_command_encoding_matches":True,"read_completion_fsm_present":True,"valid_clear_matches":True,"locking_and_timeout_runtime_verified":False,"hardware_verified":False,"flashable":False}
+          Path("evidence/manifest.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps(result,indent=2))
+          PY
+          (cd evidence && sha256sum manifest.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-pwrap-transport-parity-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

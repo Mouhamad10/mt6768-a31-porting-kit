@@ -1,0 +1,95 @@
+name: A31 native RTC alarm preservation and NVMEM evidence
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_rtc_alarm.py
+      - .github/workflows/a31-6.6-rtc-alarm.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-rtc-contract-NOT-FLASHABLE
+          run-id: 49298252931
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Reproduce native IRQ enable corruption and verify correction
+        run: |
+          set -euo pipefail
+          mkdir -p reports/test
+          (cd baseline && sha256sum -c SHA256SUMS)
+          python3 tools/a31_66_rtc_alarm.py baseline/source/rtc-mt6397.c reports/rtc-mt6397.c reports/test
+          cat reports/test/before.log reports/test/after.log
+          grep -Fx 'PASS: 1024 RTC alarm enable preservation cases' reports/test/after.log
+          printf '%s  %s\n' 33be6263275382eb0f01fd68f3dd3006382d36c28fb7081f4254ebae69060ee3 reports/rtc-mt6397.c | sha256sum -c -
+      - name: Compile corrected native RTC with the pinned ARM64 source
+        run: |
+          set -euo pipefail
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          cmp kernel/drivers/rtc/rtc-mt6397.c baseline/source/rtc-mt6397.c
+          cp reports/rtc-mt6397.c kernel/drivers/rtc/rtc-mt6397.c
+          git -C kernel diff -- drivers/rtc/rtc-mt6397.c > reports/rtc-alarm.patch
+          test -s reports/rtc-alarm.patch
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves
+          cp baseline/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          for sym in RTC_DRV_MT6397 RTC_NVMEM NVMEM MFD_MT6397; do
+            grep -Fx "CONFIG_${sym}=y" kernel/.config
+          done
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C kernel ARCH=arm64 LLVM=1 -j2 drivers/rtc/rtc-mt6397.o 2>&1 | tee reports/build.log
+          cp kernel/drivers/rtc/rtc-mt6397.o reports/
+          llvm-readelf -h reports/rtc-mt6397.o > reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm reports/rtc-mt6397.o > reports/symbols.txt
+          grep -Eq '[[:space:]]mtk_rtc_irq_handler_thread$' reports/symbols.txt
+          mkdir -p reports/native
+          cp kernel/include/linux/mfd/mt6397/rtc.h kernel/include/linux/mfd/mt6358/core.h reports/native/ || true
+          printf '%s\n' 'RTC IRQ enable update validated by host model and ARM64 compile; no NVMEM implementation or physical boot claim.' > reports/status.txt
+      - name: Capture exact stock and donor RTC register and NVMEM evidence
+        run: |
+          set -euo pipefail
+          mkdir -p reports/stock reports/donor
+          base=https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          curl --fail --location --retry 3 "$base/drivers/rtc/rtc-mt6358.c" -o reports/stock/rtc-mt6358.c
+          test "$(git hash-object reports/stock/rtc-mt6358.c)" = ea7aeffb93e273029d795b9a0afb426fcb4b414a
+          curl --fail --location --retry 3 "$base/drivers/rtc/rtc-mt6397.c" -o reports/stock/rtc-mt6397.c
+          test "$(git hash-object reports/stock/rtc-mt6397.c)" = b09f8767d6547a5be4d3ef4d883c47b350bed8d1
+          git init donor
+          git -C donor remote add origin https://gitlab.com/mt6768-dev/kernel-modules-6.6.git
+          git -C donor fetch --depth=1 --filter=blob:none origin 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          test "$(git -C donor rev-parse FETCH_HEAD)" = 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          git -C donor ls-tree -r --name-only FETCH_HEAD | grep -Ei '(^|/)(rtc[^/]*\.(c|h)|mtk[_-](gauge|battery)[^/]*\.(c|h)|mt6358[^/]*(gauge|rtc)[^/]*\.(c|h))$' > reports/donor/paths.txt || true
+          while IFS= read -r f; do
+            case "$f" in
+              */rtc-mt6397.c|*/rtc-mt6358.c|*/mt6358-gauge.c|*/mtk_gauge.c|*/mtk-gauge.c|*/rtc-mtk.c|*/rtc-mtk.h|*/rtc-mt6397.h)
+                mkdir -p "reports/donor/$(dirname "$f")"
+                git -C donor show "FETCH_HEAD:$f" > "reports/donor/$f"
+                ;;
+            esac
+          done < reports/donor/paths.txt
+          grep -RniE 'nvmem|fg_init|fg_soc|ext_32k|RTC_SPAR[01]|RTC_PDN[12]' reports/donor reports/stock > reports/register-evidence.txt || true
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-rtc-alarm-NOT-FLASHABLE
+          path: reports/

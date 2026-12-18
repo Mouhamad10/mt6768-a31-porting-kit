@@ -1,0 +1,87 @@
+name: A31 storage readiness cross-artifact gate
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-storage-closure-gate.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-first-stage-storage-NOT-FLASHABLE
+          run-id: 49506668675
+          github-token: ${{ github.token }}
+          path: storage
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-current-clock-parent-closure-NOT-FLASHABLE
+          run-id: 49466378413
+          github-token: ${{ github.token }}
+          path: clocks
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-matched-ccci-reservation-NOT-FLASHABLE
+          run-id: 49505902609
+          github-token: ${{ github.token }}
+          path: board
+      - name: Fail closed if built-in or clock descriptor evidence regresses
+        run: |
+          set -euo pipefail
+          for d in storage clocks board; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p reports/storage-closure
+          PYTHONPATH=tools python3 - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,audit,provider_map
+          s=json.loads(Path("storage/contract.json").read_text())
+          c=json.loads(Path("clocks/parent-closure.json").read_text())
+          b=json.loads(Path("board/contract.json").read_text())
+          p=Path("board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb")
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==b["output_sha256"]
+          assert all(not missing for missing in s["missing_builtin"].values())
+          assert all(s["linked_symbols"].values())
+          assert c["resolved_paths"]==len(c["references"])==9
+          f=Fdt(p)
+          providers=provider_map(f)
+          expected={"/mmc@11230000":{"source":60,"hclk":28,"source_cg":76,"crypto_clk":68},
+                    "/mmc@11240000":{"source":61,"hclk":29,"source_cg":77},
+                    "/pwrap@1000d000":{"spi":None,"wrap":None}}
+          rows=[]
+          for node,names in expected.items():
+              cells=f.cells(node,"clocks")
+              actual=f.strings(node,"clock-names")
+              assert len(actual)==len(names) and set(actual)==set(names)
+              cursor=0
+              for name in actual:
+                  provider=providers[cells[cursor]]
+                  count,=f.cells(provider,"#clock-cells")
+                  args=cells[cursor+1:cursor+1+count]
+                  assert len(args)==count
+                  if names[name] is None:
+                      assert count==0 and f.cells(provider,"clock-frequency")==[26000000]
+                  else:
+                      assert args==[names[name]]
+                  rows.append({"consumer":node,"clock":name,"provider":provider,"args":args})
+                  cursor+=count+1
+              assert cursor==len(cells)
+          assert len(rows)==9
+          assert audit(f)["summary"]["pass"]
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          report={"builtin_requirements_verified":sum(len(x) for x in s["config"].values()),"linked_symbols":len(s["linked_symbols"]),"dt_clock_refs":rows,"all_static_storage_gates_pass":True,"clock_runtime_registration_allowed":False,"remaining":["shared MMIO ownership","bootloader relocation","PMIC and eMMC physical probe"],"physical_boot_verified":False,"flashable":False}
+          Path("reports/storage-closure/contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          (cd reports/storage-closure && sha256sum contract.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-storage-closure-gate-NOT-FLASHABLE
+          path: reports/storage-closure/

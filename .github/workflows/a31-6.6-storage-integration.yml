@@ -1,0 +1,226 @@
+name: A31 cumulative clock and storage integration
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-storage-integration.yml
+permissions:
+  contents: read
+jobs:
+  link:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch immutable native kernel and donor clock sources
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess as s
+          for entry in json.load(open("sources/a31-6.6.lock.json"))["sources"]:
+              n = entry["name"]
+              if n not in ("kernel-6.6", "kernel-modules-6.6"):
+                  continue
+              def git(*args): s.run(["git", "-C", n, *args], check=True)
+              s.run(["git", "init", n], check=True)
+              git("remote", "add", "origin", entry["url"])
+              if n == "kernel-modules-6.6":
+                  git("sparse-checkout", "init", "--cone")
+                  git("sparse-checkout", "set", "drivers/clk/mediatek", "drivers/pinctrl/mediatek", "drivers/soc/mediatek", "drivers/mmc/host", "drivers/regulator", "include")
+              git("fetch", "--depth=1", "--no-tags", "origin", entry["revision"])
+              git("checkout", "--detach", "FETCH_HEAD")
+              assert s.check_output(["git", "-C", n, "rev-parse", "HEAD"], text=True).strip() == entry["revision"]
+          PY
+      - name: Generate complete clock fixtures and compare PLL table with A31 stock
+        run: |
+          set -euo pipefail
+          mkdir -p probe/include/dt-bindings/clock link-reports
+          donor=kernel-modules-6.6/drivers/clk/mediatek/clk-mt6768.c
+          cp kernel-modules-6.6/include/dt-bindings/clock/mt6768-clk.h probe/include/dt-bindings/clock/
+          python3 tools/a31_66_native_infracfg.py "$donor" probe/a31-infracfg.c
+          python3 tools/a31_66_native_top_fixed.py "$donor" probe/a31-top-fixed.c --bindings probe/include/dt-bindings/clock/mt6768-clk.h
+          python3 tools/a31_66_native_top_mux.py "$donor" probe/a31-top-mux.c
+          python3 tools/a31_66_native_pll.py "$donor" probe/a31-pll.c
+          python3 tools/a31_66_native_other_gates.py "$donor" probe/a31-other-gates.c
+          python3 tools/a31_66_native_audio.py "$donor" probe/a31-audio.c
+          python3 tools/a31_66_native_gate_provider.py "$donor" probe/a31-gate-provider.c
+          python3 tools/a31_66_native_top_transaction.py probe probe/a31-top-transaction.c
+          python3 tools/a31_66_native_apmixed_transaction.py probe probe/a31-apmixed-transaction.c
+          python3 tools/a31_66_native_peri_transaction.py "$donor" probe/a31-other-gates.c probe/a31-peri-transaction.c
+          cp tools/a31_native_clock/mm_switch.c probe/a31-mm-switch.c
+          cp tools/a31_native_clock/*.h probe/
+          python3 tools/a31_66_native_top_complete.py probe probe/a31-top-complete.c
+          echo '2b03c0c8347c13460ddb165eb333ccd44a195d36a4d5d3648b70d565e147a2ae  probe/a31-top-complete.c' | sha256sum -c -
+          curl --fail --location --retry 3 \
+            https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/clk/mediatek/clk-mt6768.c \
+            -o stock-clock.c
+          test "$(git hash-object stock-clock.c)" = a6a64b0f444b72c0d93de1f2931b3cfeae89629d
+          python3 - "$donor" <<'PY'
+          import hashlib
+          import json
+          import re
+          import sys
+          from pathlib import Path
+          def table(path):
+              source = Path(path).read_text()
+              match, = re.findall(r'static const struct mtk_pll_data plls\[\]\s*=\s*\{(.*?)\n\};', source, re.S)
+              return re.sub(r'\s+', '', re.sub(r'/\*.*?\*/|//[^\n]*', '', match, flags=re.S))
+          stock, donor = table("stock-clock.c"), table(sys.argv[1])
+          assert stock == donor, "PLL table differs from A31 stock"
+          assert len(re.findall(r'PLL\(CLK_APMIXED_', donor)) == 10
+          assert 'PLL(CLK_APMIXED_MSDCPLL,"msdcpll",0x033C,0x0348,BIT(0),0,22,8,0x0320,24,0,0,0,0x0340,0)' in donor
+          report = {"stock_revision": "7094c6dc05cfe30576d0f01bf0109bcc1c369ed5",
+                    "stock_blob": "a6a64b0f444b72c0d93de1f2931b3cfeae89629d",
+                    "table_sha256": hashlib.sha256(stock.encode()).hexdigest(),
+                    "identical_pll_entries": 10, "msdcpll_pd_reg": "0x0320",
+                    "hardware_register_verified": False, "hardware_activation": False}
+          Path("link-reports/stock-pll-evidence.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report, indent=2))
+          PY
+          printf '%s\n' 'obj-m := a31-native-clock-probe.o' \
+            'a31-native-clock-probe-y := a31-infracfg.o a31-top-fixed.o a31-top-mux.o a31-pll.o a31-other-gates.o a31-audio.o' \
+            'obj-m += a31-gate-provider.o a31-top-complete.o a31-apmixed-transaction.o a31-peri-transaction.o a31-pinctrl-native.o' > probe/Makefile
+          # No init, exit, OF table or platform registration: this is a link-only fixture.
+          if grep -nE 'module_init|module_exit|platform_driver_register|MODULE_DEVICE_TABLE' probe/*.c; then
+            exit 1
+          fi
+          cp probe/*.c probe/Makefile link-reports/
+      - name: Reproduce successful storage candidates and stage one cumulative source tree
+        run: |
+          set -euo pipefail
+          k="$PWD/kernel-6.6"
+          d="$PWD/kernel-modules-6.6"
+          mkdir -p staged contracts link-reports/patches
+          python3 tools/a31_66_native_pinctrl.py "$d/drivers/pinctrl/mediatek/pinctrl-mt6768.c" \
+            "$d/drivers/pinctrl/mediatek/pinctrl-mtk-common-v2.c" \
+            "$k/drivers/pinctrl/mediatek/pinctrl-mtk-common-v2.c" staged
+          python3 tools/a31_66_native_pwrap.py "$d/drivers/soc/mediatek/mtk-pmic-wrap.c" staged/pwrap-native-diagnostics.c
+          python3 tools/a31_66_native_mmc.py "$k/drivers/mmc/host/mtk-sd.c" \
+            "$d/drivers/mmc/host/mtk-mmc.c" "$d/drivers/mmc/host/mtk-mmc.h" staged/a31-mmc-native.c
+          cp "$k/drivers/regulator/mt6358-regulator.c" contracts/native.c
+          cp "$d/drivers/regulator/mt6358-regulator.c" contracts/donor.c
+          cp "$k/include/linux/mfd/mt6358/registers.h" contracts/native-registers.h
+          cp "$d/include/linux/mfd/mt6358/registers.h" contracts/donor-registers.h
+          cp "$k/drivers/mfd/mt6397-core.c" contracts/native-mfd-core.c
+          python3 tools/a31_66_native_regulator.py contracts staged/a31-regulator-native.c link-reports/regulator-contract.json
+          cp "$d/include/linux/soc/mediatek/pmic_wrap.h" staged/
+          # Exact byte-for-byte reproduction of the successful run #6 sources.
+          (cd staged && sha256sum -c <<'SUMS'
+          8a0243299c2dd7d8c4e12dc40595d50d9652f9e6e5c7db11035d18cac9f40e46  a31-pinctrl-native.c
+          a51ddca462708b033f769b72ff54e9f4459fbef6dae98c6c42d4802f29c93745  a31-pinctrl-common-native.c
+          8d66afe8efb7b38d9451b715fc45cabd3b63bc739faeecb0a9a440381c2e4f08  pwrap-native-diagnostics.c
+          fd26846d5186b856ca2f70f404a29e5ac32880e0c3db901e5cea18ce5e4b5075  a31-mmc-native.c
+          9522241ba59841e1f6c650c2e0268c8255697da45137c5d2557fbb5ef5cc42e9  a31-regulator-native.c
+          4a589ade4a29f568fbee1d02f0cba4d5932165c08ae558c66d8e366f58135fb7  pmic_wrap.h
+          SUMS
+          )
+          cp staged/a31-pinctrl-native.c probe/
+          cp "$d/drivers/pinctrl/mediatek/"*6768*.h probe/
+          cp staged/a31-pinctrl-common-native.c "$k/drivers/pinctrl/mediatek/pinctrl-mtk-common-v2.c"
+          cp staged/pwrap-native-diagnostics.c "$k/drivers/soc/mediatek/mtk-pmic-wrap.c"
+          cp staged/a31-mmc-native.c "$k/drivers/mmc/host/mtk-sd.c"
+          cp staged/a31-regulator-native.c "$k/drivers/regulator/mt6358-regulator.c"
+          mkdir -p "$k/include/linux/soc/mediatek"
+          test ! -e "$k/include/linux/soc/mediatek/pmic_wrap.h"
+          cp staged/pmic_wrap.h "$k/include/linux/soc/mediatek/"
+          git -C "$k" diff --binary > link-reports/patches/native-storage.patch
+          cp staged/pmic_wrap.h link-reports/patches/
+          cp staged/*.c link-reports/
+          cp probe/a31-top-complete.c probe/a31-peri-transaction.c probe/mm*.h link-reports/
+          git rev-parse HEAD > link-reports/project-revision.txt
+          # The pin descriptor and clocks are intentionally NOT activated.
+          # This kernel is a non-flashable integration fixture.
+      - name: Build full native GKI integration kernel
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves kmod
+          kernel="$PWD/kernel-6.6"
+          make -C "$kernel" ARCH=arm64 LLVM=1 gki_defconfig
+          "$kernel/scripts/kconfig/merge_config.sh" -m -O "$kernel" "$kernel/.config" \
+            "$PWD/configs/a31_6.6_ebpf.fragment" \
+            "$PWD/configs/a31_6.6_boot.fragment" \
+            "$PWD/configs/a31_6.6_storage.fragment"
+          "$kernel/scripts/config" --file "$kernel/.config" -e PM_SLEEP -e PM_WAKELOCKS
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          python3 tools/a31_66_boot_config.py --config "$kernel/.config" \
+            --requirements configs/a31_6.6_storage.fragment --out link-reports/storage-config.json
+          for opt in PINCTRL_MTK_PARIS MTK_PMIC_WRAP MFD_MT6397 REGULATOR_MT6358 MMC_MTK; do
+            grep -Fx "CONFIG_$opt=y" "$kernel/.config"
+          done
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 Image vmlinux modules
+          llvm-nm --defined-only "$kernel/vmlinux" > link-reports/vmlinux-symbols.txt
+          for name in pwrap_node_to_regmap pmic_wrap_eint_status mtk_pinconf_drive_set_raw; do
+            grep -Eq "[[:space:]]$name$" link-reports/vmlinux-symbols.txt
+          done
+          for name in drivers/soc/mediatek/mtk-pmic-wrap drivers/mmc/host/mtk-sd drivers/regulator/mt6358-regulator drivers/pinctrl/mediatek/pinctrl-mtk-common-v2; do
+            test -s "$kernel/$name.o"
+            cp "$kernel/$name.o" link-reports/
+          done
+          test -s "$kernel/Module.symvers"
+          test -s "$kernel/arch/arm64/boot/Image"
+          cp "$kernel/Module.symvers" link-reports/
+          cp "$kernel/.config" link-reports/kernel.config
+          cp "$kernel/include/config/kernel.release" link-reports/
+          sha256sum "$kernel/arch/arm64/boot/Image" > link-reports/Image.sha256
+      - name: Link all native probes with strict modpost
+        run: |
+          set -euo pipefail
+          kernel="$PWD/kernel-6.6"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$kernel/drivers/clk/mediatek -I$kernel/drivers/pinctrl/mediatek -I$PWD/probe/include" modules \
+            2>&1 | tee link-reports/link.log
+          release="$(cat "$kernel/include/config/kernel.release")"
+          for name in a31-native-clock-probe a31-gate-provider a31-top-complete a31-apmixed-transaction a31-peri-transaction a31-pinctrl-native; do
+            module="probe/$name.ko"
+            test -s "$module"
+            llvm-readelf -h "$module" | tee "link-reports/$name-elf.txt"
+            grep -Eq 'Machine:.*AArch64' "link-reports/$name-elf.txt"
+            test "$(modinfo -F vermagic "$module" | cut -d' ' -f1)" = "$release"
+            modinfo "$module" > "link-reports/$name-modinfo.txt"
+            llvm-nm --undefined-only "$module" > "link-reports/$name-unresolved.txt"
+            llvm-nm --defined-only "$module" > "link-reports/$name-defined.txt"
+            if grep -Eq ' [Tt] (init_module|cleanup_module)$' "link-reports/$name-defined.txt"; then
+              exit 1
+            fi
+            modprobe --show-modversions "$module" > "link-reports/$name-modversions.txt"
+            cp "$module" link-reports/
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("link-reports")
+          versions = {}
+          for line in (p / "Module.symvers").read_text().splitlines():
+              fields = line.split()
+              if len(fields) >= 3:
+                  crc, name = fields[:2]
+                  if name in versions and versions[name] != crc:
+                      raise ValueError("ambiguous kernel symbol: " + name)
+                  versions[name] = crc
+          report = {}
+          for path in sorted(p.glob("*-modversions.txt")):
+              entries = [line.split() for line in path.read_text().splitlines()]
+              assert entries, "missing symbol versions"
+              assert len({name for crc, name in entries}) == len(entries)
+              for crc, name in entries:
+                  assert versions.get(name) == crc, (path.name, name, crc, versions.get(name))
+              report[path.name] = len(entries)
+          assert len(report) == 6
+          (p / "crc-verification.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report))
+          (p / "scope.json").write_text(json.dumps({
+              "linked_native_subsets": ["infracfg", "top_fixed", "top_mux_ordinary", "pll", "other_gates", "audio"],
+              "separate_lifecycle_fixtures": ["gate_provider", "top_complete", "apmixed_transaction", "peri_transaction", "pinctrl"],
+              "built_in_candidate_drivers": ["pmic_wrapper", "mt6358_regulator", "mmc", "pinctrl_common"],
+              "physical_boot_verified": False, "hardware_activation": False,
+              "flashable": False, "module_intended_for_loading": False,
+              "remaining": ["live_display_snapshot", "clock_provider_activation", "pinctrl_eint", "device_specific_initialization", "runtime_validation"]
+          }, indent=2) + "\n")
+          PY
+          (cd link-reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-cumulative-storage-link-only
+          path: link-reports/

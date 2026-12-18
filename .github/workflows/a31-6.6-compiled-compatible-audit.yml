@@ -1,0 +1,112 @@
+name: A31 compiled device compatible evidence audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-compiled-compatible-audit.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: delivery
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-loader-board-audit-NOT-FLASHABLE
+          run-id: 49532833440
+          github-token: ${{ github.token }}
+          path: loader
+      - name: Correlate device compatible literals with driver source and compiled binaries
+        run: |
+          set -euo pipefail
+          for d in delivery loader; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import collections, hashlib, json, re, subprocess, tarfile
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt, audit, optional_strings
+          base=Path("delivery")
+          manifest=json.loads((base/"delivery-manifest.json").read_text())
+          rows=json.loads(Path("loader/board-alias-candidates.json").read_text())
+          previous=json.loads(Path("loader/audit-manifest.json").read_text())
+          assert previous["validated_loader_plans"]==104
+          assert previous["kernel_release"]==manifest["kernel_release"]
+          assert previous["board_run"]==manifest["board_run"]
+          dtb=base/"board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb"
+          assert hashlib.sha256(dtb.read_bytes()).hexdigest()==manifest["candidate_dtb_sha256"]
+          f=Fdt(dtb)
+          critical=audit(f)
+          assert critical["summary"]["pass"]
+          critical_paths={critical["node"]}
+          for group in critical["dependencies"].values():
+              for entry in group:
+                  critical_paths.update(p for p in (entry["path"],entry["compatible_owner"]) if p)
+          wanted={c.encode() for row in rows for c in row["compatible"]}
+          assert all(row["compatible"]==optional_strings(f,row["node"],"compatible") for row in rows)
+          # Exact C initializer literals, not all strings in source. This
+          # deliberately omits macro-expanded and dynamically populated tables.
+          pattern=re.compile(rb'\.compatible\s*=\s*"([^"\\\n]+)"')
+          comments=re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',re.S)
+          def strip_comments(data):
+              return comments.sub(lambda m: b" " if m.group().startswith(b"/") else m.group(),data)
+          sources=collections.defaultdict(set)
+          archive=base/"source/a31-linux-6.6-legacy-hint-source.tar.gz"
+          examined=0
+          with tarfile.open(archive,"r|gz") as t:
+              for member in t:
+                  name=member.name.removeprefix("./")
+                  if not member.isfile() or not name.endswith((".c",".h")):continue
+                  if not name.startswith(("drivers/","arch/arm64/","arch/arm/","sound/","net/","kernel/","fs/")):continue
+                  data=t.extractfile(member).read()
+                  examined+=1
+                  if b".compatible" not in data:continue
+                  for match in pattern.finditer(strip_comments(data)):
+                      if match.group(1) in wanted:sources[match.group(1)].add(name)
+          assert examined>1000
+          # Use NUL-delimited exact strings, not substring hits. An exact
+          # compiled literal may still be in a non-driver table or debug data.
+          def binary_matches(path):
+              found=set()
+              p=subprocess.Popen(["strings","-a","-n","3",str(path)],stdout=subprocess.PIPE)
+              with p.stdout as stream:
+                  for line in stream:
+                      key=line.rstrip(b"\n")
+                      if key in wanted:found.add(key)
+              assert p.wait()==0
+              return found
+          builtin=binary_matches(base/"kernel/vmlinux")
+          modules=collections.defaultdict(set)
+          paths=sorted((base/"modules").rglob("*.ko"))
+          assert len(paths)==104
+          for path in paths:
+              for key in binary_matches(path):modules[key].add(path.relative_to(base).as_posix())
+          result=[]
+          for row in rows:
+              entries=[]
+              for c in row["compatible"]:
+                  key=c.encode()
+                  entries.append({"compatible":c,"source_initializer_paths":sorted(sources[key]),"vmlinux_exact_string":key in builtin,"module_exact_string_paths":sorted(modules[key])})
+              result.append({"node":row["node"],"storage_provider":row["node"] in critical_paths,"previous_alias_matches":row["alias_matches"],"compatible_evidence":entries,"source_and_binary_literal":any(e["source_initializer_paths"] and (e["vmlinux_exact_string"] or e["module_exact_string_paths"]) for e in entries)})
+          storage=[r for r in result if r["storage_provider"]]
+          report={"target":"SM-A315F","kernel_release":manifest["kernel_release"],"source_files_examined":examined,"enabled_compatible_nodes":len(result),"nodes_with_source_initializer":sum(any(e["source_initializer_paths"] for e in r["compatible_evidence"]) for r in result),"nodes_with_compiled_literal":sum(any(e["vmlinux_exact_string"] or e["module_exact_string_paths"] for e in r["compatible_evidence"]) for r in result),"nodes_with_source_and_binary_literal":sum(r["source_and_binary_literal"] for r in result),"storage_provider_nodes_with_compatible":len(storage),"storage_provider_nodes_with_source_and_binary_literal":sum(r["source_and_binary_literal"] for r in storage),"storage_provider_nodes_without_joint_evidence":[r["node"] for r in storage if not r["source_and_binary_literal"]],"provider_paths_without_compatible_row":sorted(critical_paths-{r["node"] for r in storage}),"clock_ownership_verified":False,"runtime_probe_verified":False,"physical_boot_verified":False,"flashable":False}
+          for name,data in (("compatible-evidence",result),("storage-provider-evidence",storage),("audit-manifest",report)):
+              Path("evidence",name+".json").write_text(json.dumps(data,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          printf '%s\n' 'Source initializer and exact compiled string correlation is supporting evidence only, not proof of a linked OF table, driver registration, successful probe or hardware ownership. No boot or vendor image was changed.' > evidence/README.txt
+          (cd evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-compiled-compatible-audit-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

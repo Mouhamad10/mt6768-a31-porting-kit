@@ -1,0 +1,70 @@
+name: A31 EINT stock debounce selector port
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_eint_debounce.py
+      - .github/workflows/a31-6.6-eint-debounce.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-eint-descriptor-NOT-FLASHABLE
+          run-id: 49161716293
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Reproduce source patch and execute boundary tests
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          (cd baseline && sha256sum -c SHA256SUMS)
+          python3 tools/a31_66_eint_debounce.py baseline/link/mtk-eint.c reports/mtk-eint-a31.c reports/debounce-test.c
+          cc -std=c11 -Wall -Wextra -Werror -O2 reports/debounce-test.c -o /tmp/debounce-test
+          /tmp/debounce-test
+          printf '%s\n' 'Eight boundary cases passed for MT6768 and unchanged selector behavior for other SoCs.' > reports/test-status.txt
+          diff -u baseline/link/mtk-eint.c reports/mtk-eint-a31.c > reports/debounce.diff || test "$?" -eq 1
+          test -s reports/debounce.diff
+      - name: Compile actual patched native EINT object
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          dir=drivers/pinctrl/mediatek
+          cmp "kernel/$dir/mtk-eint.c" baseline/link/mtk-eint.c
+          cp reports/mtk-eint-a31.c "kernel/$dir/mtk-eint.c"
+          cp baseline/link/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx CONFIG_EINT_MTK=y kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C kernel ARCH=arm64 LLVM=1 -j2 "$dir/mtk-eint.o" 2>&1 | tee reports/build.log
+          cp "kernel/$dir/mtk-eint.o" reports/
+          llvm-readelf -h reports/mtk-eint.o > reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm --defined-only reports/mtk-eint.o > reports/symbols.txt
+          grep -Eq '[[:space:]]mtk_eint_set_debounce$' reports/symbols.txt
+          git -C kernel diff -- "$dir/mtk-eint.c" > reports/a31-eint-debounce.patch
+          cp kernel/.config reports/kernel.config
+          printf '%s\n' 'Compile only. Hardware reset delay, software debounce, IRQ bank geometry and physical operation are not certified.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-eint-debounce-NOT-FLASHABLE
+          path: reports/

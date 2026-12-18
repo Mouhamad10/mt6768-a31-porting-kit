@@ -1,0 +1,85 @@
+name: A31 read-only PWRAP warm handoff diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_pwrap_handoff_diagnostic.py
+      - .github/workflows/a31-6.6-pwrap-handoff.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-readtest-NOT-FLASHABLE
+          run-id: 49282017502
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-unwind-NOT-FLASHABLE
+          run-id: 49172562061
+          github-token: ${{ github.token }}
+          path: stock
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-core-NOT-FLASHABLE
+          run-id: 49277456120
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Verify pinned Samsung initialization evidence and test handoff predicate
+        run: |
+          set -euo pipefail
+          mkdir -p reports/test
+          for artifact in source stock baseline; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          curl --fail --location --retry 3 https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/misc/mediatek/pmic_wrap/mt6768/pwrap_hal.c -o reports/stock-pwrap-hal.c
+          python3 tools/a31_66_pwrap_handoff_diagnostic.py source/mtk-pmic-wrap.c reports/stock-pwrap-hal.c stock/stock-pwrap-hal.h reports/mtk-pmic-wrap.c reports/test
+          grep -Fx 'PASS: 5184 PWRAP handoff snapshot cases' reports/test/handoff-test.log
+      - name: Compile read-only diagnostic into native ARM64 object
+        run: |
+          set -euo pipefail
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel apply --check --include=drivers/soc/mediatek/mtk-pmic-wrap.c "$PWD/baseline/unified-core.patch"
+          git -C kernel apply --include=drivers/soc/mediatek/mtk-pmic-wrap.c "$PWD/baseline/unified-core.patch"
+          git -C kernel apply --check "$PWD/source/pwrap-readtest.patch"
+          git -C kernel apply "$PWD/source/pwrap-readtest.patch"
+          cmp kernel/drivers/soc/mediatek/mtk-pmic-wrap.c source/mtk-pmic-wrap.c
+          git -C kernel add drivers/soc/mediatek/mtk-pmic-wrap.c
+          cp reports/mtk-pmic-wrap.c kernel/drivers/soc/mediatek/mtk-pmic-wrap.c
+          git -C kernel diff -- drivers/soc/mediatek/mtk-pmic-wrap.c > reports/pwrap-handoff.patch
+          test -s reports/pwrap-handoff.patch
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev
+          cp baseline/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx CONFIG_MTK_PMIC_WRAP=y kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C kernel ARCH=arm64 LLVM=1 -j2 drivers/soc/mediatek/mtk-pmic-wrap.o 2>&1 | tee reports/build.log
+          cp kernel/drivers/soc/mediatek/mtk-pmic-wrap.o reports/
+          llvm-readelf -h reports/mtk-pmic-wrap.o > reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm --defined-only reports/mtk-pmic-wrap.o > reports/defined.txt
+          grep -Eq '[[:space:]]a31_pwrap_handoff_diagnostic$' reports/defined.txt
+          ! grep -E '\.compatible\s*=\s*"mediatek,mt6768-pwrap"' reports/mtk-pmic-wrap.c
+          printf '%s\n' 'Unregistered diagnostic only, no writes, no child registration, hardware not tested. NOT FLASHABLE.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-pwrap-handoff-NOT-FLASHABLE
+          path: reports/

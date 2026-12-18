@@ -1,0 +1,85 @@
+name: A31 MT6768 DSI preconfig failure gate
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-dsi-preconfig-gate.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  patch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-dsi-ulps-result-NOT-FLASHABLE
+          run-id: 49577541731
+          github-token: ${{ github.token }}
+          path: ulps
+      - name: Gate single MT6768 host on synchronous ULPS completion
+        run: |
+          set -euo pipefail
+          (cd ulps && sha256sum -c SHA256SUMS)
+          mkdir evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from a31_66_sources import load_manifest,materialize
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"]=="kernel-modules-6.6"]
+          assert len(selected)==1
+          Path("evidence/sources.json").write_text(json.dumps(materialize(selected,Path("source-bundle")),indent=2)+"\n")
+          PY
+          git -C source-bundle/kernel-modules-6.6 apply --check "$PWD/ulps/0001-dsi-exit-ulps-result.patch"
+          git -C source-bundle/kernel-modules-6.6 apply "$PWD/ulps/0001-dsi-exit-ulps-result.patch"
+          python3 - <<'PY'
+          import difflib,hashlib,json,re
+          from pathlib import Path
+          rel="drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.c"
+          p=Path("source-bundle/kernel-modules-6.6")/rel
+          raw=p.read_text()
+          prior=json.loads(Path("ulps/ulps-result.json").read_text())
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==prior["patched_sha256"]
+          start=raw.index("static int mtk_preconfig_dsi_enable(struct mtk_dsi *dsi)\n{")
+          end=raw.index("\n}",start)+2
+          body=raw[start:end]
+          anchor="\tmtk_dsi_exit_ulps(dsi, false);\n\tif (is_bdg_supported())"
+          assert body.count(anchor)==1
+          # Single MT6768 path only; leave other SoCs and dual DSI unchanged.
+          rollback="\tret = mtk_dsi_exit_ulps(dsi, false);\n"
+          rollback+="\tif (ret < 0 && !dsi->is_slave && !dsi->slave_dsi &&\n"
+          rollback+="\t    of_device_is_compatible(dsi->dev->of_node, \"mediatek,mt6768-dsi\")) {\n"
+          rollback+="\t\tdev_err(dsi->dev, \"MT6768 DSI ULPS exit failed: %d\\n\", ret);\n"
+          rollback+="\t\tmtk_dsi_stop(dsi);\n\t\tmtk_dsi_poweroff(dsi);\n\t\treturn ret;\n\t}\n"
+          rollback+="\tif (is_bdg_supported())"
+          body=body.replace(anchor,rollback,1)
+          patched=raw[:start]+body+raw[end:]
+          # Native output-enable path already exits before panel prepare.
+          out_start=raw.index("static void mtk_output_dsi_enable(struct mtk_dsi *dsi,")
+          out_end=raw.index("\n}",out_start)+2
+          output=raw[out_start:out_end]
+          call=output.index("ret = mtk_preconfig_dsi_enable(dsi);")
+          err=output.index("goto out;",call)
+          prepare=output.index("drm_panel_prepare(dsi->panel)",call)
+          assert call<err<prepare
+          assert "err_dsi_power_off:\n\tmtk_dsi_stop(dsi);\n\tmtk_dsi_poweroff(dsi);" in output
+          assert re.search(r'\bmtk_dsi_stop\s*\(',raw[:start])
+          assert re.search(r'\bmtk_dsi_poweroff\s*\(',raw[:start])
+          diff="".join(difflib.unified_diff(raw.splitlines(True),patched.splitlines(True),fromfile="a/"+rel,tofile="b/"+rel))
+          assert diff
+          Path("evidence/0002-dsi-preconfig-gate.patch").write_text(diff)
+          Path("evidence/preconfig-gate.json").write_text(json.dumps({"base_sha256":prior["patched_sha256"],"patched_sha256":hashlib.sha256(patched.encode()).hexdigest(),"scope":"single native MT6768 DSI host","timeout_stops_before_panel_prepare":True,"rollback":"existing native stop then poweroff pattern","compile_verified":False,"physical_verified":False,"flashable":False},indent=2)+"\n")
+          print(diff)
+          PY
+          git -C source-bundle/kernel-modules-6.6 apply --check "$PWD/evidence/0002-dsi-preconfig-gate.patch"
+          cp ulps/0001-dsi-exit-ulps-result.patch evidence/
+          (cd evidence && sha256sum *.json *.patch > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-dsi-preconfig-gate-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

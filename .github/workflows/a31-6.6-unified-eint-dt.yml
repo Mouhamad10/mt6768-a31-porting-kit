@@ -1,0 +1,94 @@
+name: A31 unify EINT DT resource and IRQ translation
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-unified-eint-dt.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  dt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-root-identity-NOT-FLASHABLE
+          run-id: 49374356406
+          github-token: ${{ github.token }}
+          path: board
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-eint-irq-candidate-NOT-FLASHABLE
+          run-id: 49159115163
+          github-token: ${{ github.token }}
+          path: irq
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-eint-resource-candidate-NOT-FLASHABLE
+          run-id: 49157171929
+          github-token: ${{ github.token }}
+          path: resources
+      - name: Replay reviewed EINT property changes into current composed A31 DT
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          for artifact in board irq resources; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          sudo apt-get update
+          sudo apt-get install -y device-tree-compiler
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,copy,shutil,subprocess
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,audit
+          from a31_66_eint_irq import plan,validate_domain,PCTL
+          old=Fdt(Path("resources/a31-eint-resource-candidate.dtb"))
+          reviewed=Fdt(Path("irq/a31-eint-irq-candidate.dtb"))
+          original=Path("board/mt6768-a31-identity-candidate.dtb")
+          before=Fdt(original)
+          out=Path("reports/mt6768-a31-eint-integrated.dtb")
+          expected=copy.deepcopy(before.nodes)
+          # The IRQ delta is precisely the two known consumer translations
+          # and the controller width, not an entire old donor tree.
+          consumers=plan(old)
+          assert plan(before)==consumers
+          validate_domain(Path("irq/stock-eint.c").read_text(),Path("irq/stock-irqdomain.c").read_text())
+          validate_domain(Path("irq/mtk-eint.c").read_text(),Path("irq/irqdomain.c").read_text())
+          props={(n,"interrupts") for n in consumers}|{(PCTL,"#interrupt-cells")}
+          assert old.nodes.keys()==reviewed.nodes.keys()
+          diff={(n,k) for n in old.nodes for k in old.nodes[n].keys()|reviewed.nodes[n].keys() if old.nodes[n].get(k)!=reviewed.nodes[n].get(k)}
+          assert diff==props
+          # Resource compatibility is a separate gate: report differences
+          # rather than transplanting unreviewed addresses or phandles.
+          resource_keys=("compatible","reg","reg-names","interrupts","#gpio-cells","gpio-controller","interrupt-controller")
+          mismatches={k:{"current":before.nodes[PCTL].get(k,b"").hex(),"reviewed":old.nodes[PCTL].get(k,b"").hex()} for k in resource_keys if before.nodes[PCTL].get(k)!=old.nodes[PCTL].get(k)}
+          shutil.copyfile(original,out)
+          for n,k in sorted(props):
+              assert before.nodes[n][k]==old.nodes[n][k]
+              vals=reviewed.cells(n,k)
+              subprocess.run(["fdtput","-t","x",str(out),n,k,*[format(v,"x") for v in vals]],check=True)
+              expected[n][k]=reviewed.nodes[n][k]
+          after=Fdt(out)
+          assert after.nodes==expected
+          assert after.strings("/","compatible")[0]=="samsung,a31"
+          assert audit(before)==audit(after)
+          assert after.cells(PCTL,"#interrupt-cells")==[2]
+          for n,spec in consumers.items(): assert after.cells(n,"interrupts")==spec[:2]
+          report={"changed_properties":[{"node":n,"property":k} for n,k in sorted(props)],"resource_mismatches":mismatches,"resource_contract_matches":not mismatches,"input_sha256":hashlib.sha256(original.read_bytes()).hexdigest(),"output_sha256":hashlib.sha256(out.read_bytes()).hexdigest(),"physical_irq_verified":False,"registration_allowed":False,"flashable":False}
+          Path("reports/contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          dtc -I dtb -O dts -o reports/mt6768-a31-eint-integrated.dts reports/mt6768-a31-eint-integrated.dtb
+          printf '%s\n' 'Only reviewed IRQ specifiers integrated. Resource differences remain explicit; no driver activation, hardware test or flash permission.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-unified-eint-dt-NOT-FLASHABLE
+          path: reports/

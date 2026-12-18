@@ -1,0 +1,97 @@
+name: A31 CMDQ native provider ownership
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-cmdq-owner-audit.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-drm-provider-compile-NOT-FLASHABLE
+          run-id: 49889172888
+          github-token: ${{ github.token }}
+          path: primary
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-drm-final-providers-NOT-FLASHABLE
+          run-id: 49818193544
+          github-token: ${{ github.token }}
+          path: final
+      - name: Verify native Kconfig and object ownership
+        run: |
+          set -euo pipefail
+          (cd primary && sha256sum -c SHA256SUMS)
+          (cd final && sha256sum -c SHA256SUMS)
+          mkdir evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from a31_66_sources import load_manifest, materialize
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"]=="kernel-modules-6.6"]
+          assert len(selected)==1
+          Path("evidence/sources.json").write_text(json.dumps(materialize(selected,Path("source-bundle")),indent=2)+"\n")
+          PY
+          python3 - <<'PY'
+          import json,re,subprocess
+          from pathlib import Path
+          donor=Path("source-bundle/kernel-modules-6.6")
+          units={
+              "irq-dbg":("MTK_IRQ_DBG","drivers/misc/mediatek/sda","irq-dbg.o"),
+              "iommu_debug":("MTK_IOMMU_MISC_DBG","drivers/misc/mediatek/iommu","iommu_debug.o"),
+              "mtk-cmdq-drv-ext":("MTK_CMDQ_MBOX_EXT","drivers/misc/mediatek/cmdq/mailbox","mtk-cmdq-drv-ext.o"),
+          }
+          report={}
+          for name,(symbol,dir,object_name) in units.items():
+              owner=donor/dir
+              makefile=(owner/"Makefile").read_text()
+              rule=r"(?m)^obj-\$\(CONFIG_"+symbol+r"\)\s*\+=\s*"+re.escape(object_name)+r"\s*$"
+              assert len(re.findall(rule,makefile))==1,(name,dir)
+              declarations=[]
+              for path in donor.rglob("Kconfig*"):
+                  if not path.is_file(): continue
+                  lines=path.read_text(errors="replace").splitlines()
+                  for i,line in enumerate(lines):
+                      if re.fullmatch(r"\s*(?:menu)?config\s+"+symbol+r"\s*",line):
+                          body=[]
+                          for subsequent in lines[i+1:]:
+                              if re.match(r"^(?:menuconfig|config|choice|endchoice|if|endif|menu|endmenu|source|comment)\b",subsequent): break
+                              body.append(subsequent)
+                          types=[x.strip().split()[0] for x in body if re.match(r"\s*(?:bool|tristate)\b",x)]
+                          declarations.append(dict(path=str(path.relative_to(donor)),line=i+1,types=types,body=body))
+              assert len(declarations)==1,(symbol,declarations)
+              declaration=declarations[0]
+              assert len(declaration["types"])==1,(symbol,declaration)
+              kind=declaration["types"][0]
+              assert kind in ("bool","tristate")
+              p=Path("primary" if name=="mtk-cmdq-drv-ext" else "final")/("mtk-cmdq-drv-ext.o.kbuild" if name=="mtk-cmdq-drv-ext" else object_name)
+              assert p.is_file(),p
+              imports={line.split()[-1] for line in subprocess.check_output(
+                  ["nm","-u",str(p)],text=True).splitlines() if line.split()}
+              report[name]=dict(symbol=symbol,kconfig_type=kind,kconfig_path=declaration["path"],
+                                kconfig_line=declaration["line"],kconfig_declaration=declaration["body"],
+                                makefile=dir+"/Makefile",object=object_name,
+                                compiled_artifact=str(p),this_module_reference="__this_module" in imports,
+                                module_role="candidate" if kind=="tristate" else "built-in-only")
+          assert report["mtk-cmdq-drv-ext"]["kconfig_type"]=="tristate"
+          Path("evidence/ownership.json").write_text(json.dumps(
+              dict(units=report,modpost_verified=False,flashable=False),sort_keys=True,indent=2)+"\n")
+          print(json.dumps({name:{"type":info["kconfig_type"],"role":info["module_role"],
+                            "this_module":info["this_module_reference"]}
+                            for name,info in report.items()},indent=2))
+          PY
+          (cd evidence && sha256sum sources.json ownership.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-cmdq-native-ownership-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

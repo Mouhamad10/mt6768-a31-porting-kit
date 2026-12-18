@@ -1,0 +1,110 @@
+name: A31 updated kernel stock charger API compile
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-clock-provider-charger.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-provider-corrected-power-NOT-FLASHABLE
+          run-id: 49509852310
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-clock-provider-source-NOT-FLASHABLE
+          run-id: 49509411992
+          github-token: ${{ github.token }}
+          path: source
+      - name: Restore exact source and stage charger without modifying charging policy
+        run: |
+          set -euo pipefail
+          for d in baseline source; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          cmp baseline/source-tree.sha1 source/source-tree.sha1
+          cmp baseline/complete-kernel.patch source/complete-kernel.patch
+          cmp baseline/kernel.config source/kernel.config
+          mkdir -p reports
+          git init upstream-kernel
+          git -C upstream-kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C upstream-kernel fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel checkout --detach FETCH_HEAD
+          test "$(git -C upstream-kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel apply --check --index "$PWD/source/complete-kernel.patch"
+          git -C upstream-kernel apply --index "$PWD/source/complete-kernel.patch"
+          test "$(git -C upstream-kernel write-tree)" = "$(cat source/source-tree.sha1)"
+          python3 - <<'PY'
+          import hashlib,json,tarfile
+          from pathlib import Path
+          p=Path("baseline/staged-source/power-stack-sources.tar.gz")
+          m=json.loads(Path("baseline/staged-source/source-manifest.json").read_text())
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==m["archive_sha256"]
+          with tarfile.open(p) as t:
+              assert set(t.getnames())==set(m["source_hashes"])
+              for member in t:
+                  path=Path(member.name)
+                  assert member.isfile() and not path.is_absolute() and ".." not in path.parts
+                  data=t.extractfile(member).read()
+                  assert hashlib.sha256(data).hexdigest()==m["source_hashes"][member.name]
+                  dst=Path("rebuilt")/path
+                  dst.parent.mkdir(parents=True,exist_ok=True)
+                  dst.write_bytes(data)
+          PY
+          stage="$PWD/rebuilt/stage"
+          charger="$stage/drivers/battery/charger/s2mu106_charger/s2mu106_charger.c"
+          test "$(git hash-object "$charger")" = 292bf40cf17ec63b1226af98dc561445f2e17c3d
+          cp "$charger" reports/stock-charger.c
+          cp baseline/kernel.config upstream-kernel/.config
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc kmod
+          make -C upstream-kernel ARCH=arm64 LLVM=1 olddefconfig
+          cmp baseline/kernel.config upstream-kernel/.config
+          make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          test "$(make -s -C upstream-kernel ARCH=arm64 LLVM=1 kernelrelease)" = "$(cat baseline/kernel.release)"
+          cp baseline/Module.symvers baseline/vmlinux upstream-kernel/
+      - name: Compile stock charger object and resolve imports against existing ABI
+        run: |
+          set -euo pipefail
+          stage="$PWD/rebuilt/stage"
+          donor="$PWD/rebuilt/donor/kernel/kernel_device_modules-6.6"
+          dir="$stage/drivers/battery/charger/s2mu106_charger"
+          flags="-I$stage/include -I$donor/include -include $stage/include/a31_samsung_power_supply_compat.h -DCONFIG_MFD_S2MU106_MODULE=1 -DCONFIG_PM_S2MU106_MODULE=1 -DCONFIG_MUIC_S2MU106_MODULE=1 -DCONFIG_USE_MUIC_MODULE=1 -DCONFIG_MUIC_S2MU106_RID=1 -DCONFIG_MUIC_CORE_MODULE=1 -DCONFIG_MUIC_NOTIFIER_MODULE=1 -DCONFIG_CHARGER_S2MU106_MODULE=1 -ferror-limit=0"
+          make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 M="$dir" KCFLAGS="$flags" s2mu106_charger.o 2>&1 | tee reports/charger-build.log
+          cmp "$dir/s2mu106_charger.c" reports/stock-charger.c
+          cp "$dir/s2mu106_charger.o" reports/
+          llvm-readelf -h reports/s2mu106_charger.o | tee reports/elf.txt
+          grep -E 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm --undefined-only reports/s2mu106_charger.o > reports/undefined.txt
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          base=Path("baseline")
+          symbols=set()
+          for p in [base/"Module.symvers",*base.glob("samsung-*.symvers")]:
+              symbols.update(l.split()[1] for l in p.read_text().splitlines())
+          imports={l.split()[-1] for l in Path("reports/undefined.txt").read_text().splitlines() if l.split()}
+          report={"compile_only":True,"imports":len(imports),"unresolved_against_current_exports":sorted(imports-symbols),"matched_current_exports":len(imports&symbols),"charger_module_linked":False,"charger_irq_layout_verified":False,"charging_policy_modified":False,"physical_boot_verified":False,"flashable":False}
+          Path("reports/charger-api-contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+      - name: Preserve compile diagnostics
+        if: always()
+        run: |
+          mkdir -p reports
+          printf '%s\n' 'Compile-only A315F stock charger API probe against the current 6.6 source. Charger IRQ flags differ from the six-module build; do not load this object or interpret it as a validated charging stack.' > reports/status.txt
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-clock-provider-charger-api-NOT-FLASHABLE
+          path: reports/
+          if-no-files-found: error

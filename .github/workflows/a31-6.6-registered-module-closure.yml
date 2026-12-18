@@ -1,0 +1,100 @@
+name: A31 registered kernel 104 module closure
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-registered-module-closure.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  closure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-registered-core-NOT-FLASHABLE
+          run-id: 49467596020
+          github-token: ${{ github.token }}
+          path: kernel
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-registered-power-stack-NOT-FLASHABLE
+          run-id: 49471145036
+          github-token: ${{ github.token }}
+          path: power
+      - name: Assemble one coherent module tree, excluding superseded Samsung binaries
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y kmod llvm
+          for d in kernel power; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          release="$(cat kernel/kernel.release)"
+          root="$PWD/output"
+          modules="$root/lib/modules/$release"
+          mkdir -p "$modules/kernel" "$modules/extra/samsung" "$root/audit"
+          cp -a kernel/in-tree-modules/. "$modules/kernel/"
+          cp power/*.ko "$modules/extra/samsung/"
+          cp kernel/in-tree-module-metadata/modules.builtin{,.modinfo} "$modules/"
+          while IFS= read -r name; do printf 'kernel/%s\n' "$name"; done < kernel/in-tree-module-paths.txt > "$modules/modules.order"
+          (cd "$modules" && find extra/samsung -name '*.ko' | LC_ALL=C sort) >> "$modules/modules.order"
+          test "$(find "$modules" -name '*.ko' | wc -l)" -eq 104
+          test "$(wc -l < "$modules/modules.order")" -eq 104
+          printf '%s\n' "$release" > "$root/audit/kernel.release"
+          depmod -b "$root" "$release"
+          depmod -b "$root" -e -F "$PWD/kernel/System.map" "$release" 2>&1 | tee "$root/audit/depmod-symbols.txt"
+          test ! -s "$root/audit/depmod-symbols.txt"
+          modprobe -C /dev/null -d "$root" -S "$release" --show-depends platform:s2mu106-muic > "$root/audit/muic-load-order.txt"
+          modprobe -C /dev/null -d "$root" -S "$release" --show-depends s2mu106_pmeter > "$root/audit/pmeter-load-order.txt"
+          modprobe -C /dev/null -d "$root" -S "$release" --show-depends i2c:s2mu106-fuelgauge > "$root/audit/fuelgauge-load-order.txt"
+          cat "$root/audit/"*-load-order.txt
+          python3 - <<'PY'
+          import json,subprocess
+          from pathlib import Path
+          root=Path("output")
+          release=(root/"audit/kernel.release").read_text().strip()
+          modules=root/"lib/modules"/release
+          symvers={}
+          for path in (Path("kernel/Module.symvers"),Path("power/Module.symvers"),Path("power/muic.symvers")):
+              for line in path.read_text().splitlines():
+                  crc,name,*_=line.split()
+                  crc=int(crc,16)
+                  assert name not in symvers or symvers[name]==crc,(name,path)
+                  symvers[name]=crc
+          reports=[]
+          for module in sorted(modules.rglob("*.ko")):
+              def cmd(*args):
+                  return subprocess.check_output(args,text=True)
+              vermagic=cmd("modinfo","-F","vermagic",str(module)).strip()
+              assert vermagic.split()[0]==release,(module,vermagic)
+              assert "AArch64" in cmd("llvm-readelf","-h",str(module)),module
+              versions=cmd("modprobe","--show-modversions",str(module)).splitlines()
+              for line in versions:
+                  crc,name=line.split()
+                  assert name in symvers and symvers[name]==int(crc,16),(module,name,crc,symvers.get(name))
+              reports.append({"path":str(module.relative_to(modules)),"checked_import_crcs":len(versions),"vermagic":vermagic})
+          assert len(reports)==104
+          assert len({r["path"] for r in reports})==104
+          for name in ("muic","pmeter"):
+              # kmod emits a trailing space for an insmod with no options.
+              # Parse the path token, not the raw line suffix.
+              order=[line.split()[1] for line in (root/"audit"/(name+"-load-order.txt")).read_text().splitlines() if line.split() and line.split()[0]=="insmod"]
+              parent=[i for i,line in enumerate(order) if line.endswith("/mod-s2mu106-core.ko")]
+              child=[i for i,line in enumerate(order) if line.endswith("/"+("mod-s2mu106-muic.ko" if name=="muic" else "s2mu106_pmeter.ko"))]
+              assert len(parent)==len(child)==1 and parent[0]<child[0],(name,order)
+          fuel=(root/"audit/fuelgauge-load-order.txt").read_text().splitlines()
+          assert any(line.split() and line.split()[0]=="insmod" and line.split()[1].endswith("/s2mu106_fuelgauge.ko") for line in fuel)
+          report={"kernel_run":49467596020,"power_run":49471145036,"kernel_release":release,"modules":len(reports),"checked_symbol_crcs":sum(r["checked_import_crcs"] for r in reports),"modules_detail":reports,"offline_symbol_and_dependency_checks":True,"runtime_verified":False,"charger_and_pd_integrated":False,"flashable":False}
+          (root/"audit/module-closure.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps({k:v for k,v in report.items() if k!="modules_detail"},indent=2))
+          PY
+          (cd output && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-registered-module-closure-NOT-FLASHABLE
+          path: output/
+          if-no-files-found: error

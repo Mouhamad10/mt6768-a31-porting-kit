@@ -1,0 +1,72 @@
+name: A31 first-stage storage closure
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-first-stage-closure.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Check first-stage mount configuration and identify runtime provider blockers
+        run: |
+          set -euo pipefail
+          (cd baseline && sha256sum -c SHA256SUMS)
+          mkdir -p evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          from a31_66_boot_config import parse_config
+          from a31_66_dtb_boot_deps import Fdt,audit
+          root=Path("baseline")
+          evidence=json.loads(Path("sources/a31-6.6-first-stage-ramdisk-evidence.json").read_text())
+          stock=json.loads(Path("sources/a31-stock-boot-a315fxxu5dxj1.json").read_text())
+          working=json.loads(Path("sources/a31-working-boot-atrocious-v6-public0.json").read_text())
+          assert evidence["stock"]["boot_sha256"]==stock["stock_boot_sha256"]
+          assert evidence["working_reference"]["boot_sha256"]==working["image_sha256"]
+          assert evidence["working_reference"]["ramdisk_sha256"]==working["ramdisk"]["compressed_sha256"]
+          assert evidence["working_reference"]["kernel_modules_in_ramdisk"]==0
+          assert evidence["stock"]["kernel_modules_in_ramdisk"]==0
+          config_path=root/"kernel/kernel.config"
+          config=parse_config(config_path.read_text())
+          fs={"ext4":"CONFIG_EXT4_FS","erofs":"CONFIG_EROFS_FS","f2fs":"CONFIG_F2FS_FS"}
+          groups={
+              "first_stage_block":["CONFIG_BLOCK","CONFIG_MMC","CONFIG_MMC_BLOCK","CONFIG_MMC_MTK","CONFIG_BLK_DEV_DM","CONFIG_DM_VERITY","CONFIG_BLK_DEV_INITRD","CONFIG_DEVTMPFS"],
+              "storage_provider":["CONFIG_COMMON_CLK","CONFIG_MTK_PMIC_WRAP","CONFIG_MFD_MT6397","CONFIG_REGULATOR_MT6358","CONFIG_PINCTRL_MTK","CONFIG_A31_MT6768_PINCTRL_BRINGUP"],
+              "first_stage_filesystems":sorted({fs[x] for kinds in evidence["working_reference"]["first_stage_filesystems"].values() for x in kinds if x in fs}),
+              "android_init":["CONFIG_BINFMT_ELF","CONFIG_PROC_FS","CONFIG_SYSFS","CONFIG_TMPFS","CONFIG_SECURITY_SELINUX"],
+          }
+          values={name:{sym:config.get(sym,"absent") for sym in syms} for name,syms in groups.items()}
+          missing={name:{sym:v for sym,v in vals.items() if v!="y"} for name,vals in values.items()}
+          missing={name:vals for name,vals in missing.items() if vals}
+          dtb=root/"board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb"
+          f=Fdt(dtb)
+          providers=audit(f)
+          markers={"clock_ownership_reviewed":"samsung,a31-clock-ownership-reviewed" in f.nodes["/"],"pwrap_handoff_reviewed":"samsung,a31-pwrap-handoff-reviewed" in f.nodes["/pwrap@1000d000"]}
+          assert providers["summary"]["pass"]
+          assert not any(markers.values())
+          report={"baseline_run":49531440489,"config_sha256":hashlib.sha256(config_path.read_bytes()).hexdigest(),"required_builtins":values,"missing_or_non_builtin":missing,"first_stage_config_pass":not missing,"dt_provider_resolution_pass":providers["summary"]["pass"],"review_markers":markers,"runtime_storage_available":False,"physical_boot_verified":False,"flashable":False}
+          (Path("evidence")/"manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          (Path("evidence")/"storage-providers.json").write_text(json.dumps(providers,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          (cd evidence && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-first-stage-storage-closure-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error
+      - name: Enforce built-in requirements separately from runtime readiness
+        run: jq -e '.first_stage_config_pass and .dt_provider_resolution_pass and .flashable==false' evidence/manifest.json

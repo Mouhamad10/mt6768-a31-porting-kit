@@ -1,0 +1,112 @@
+name: A31 display touch GPU source inventory
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-display-touch-gpu.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-sysirq-NOT-FLASHABLE
+          run-id: 49549453677
+          github-token: ${{ github.token }}
+          path: board
+      - name: Materialize pinned stock and native kernel sources
+        run: |
+          python3 - <<'PY'
+          import json,sys
+          from pathlib import Path
+          sys.path.insert(0,"tools")
+          from a31_66_sources import load_manifest,materialize
+          lock=load_manifest(Path("sources/a31-6.6.lock.json"))
+          selected=[s for s in lock if s["name"] in {"a31-stock","kernel-6.6","kernel-modules-6.6"}]
+          assert len(selected)==3
+          Path("evidence").mkdir()
+          Path("evidence/sources.json").write_text(json.dumps(materialize(selected,Path("source-bundle")),indent=2)+"\n")
+          PY
+      - name: Identify stock board display touch and GPU bindings and native implementation candidates
+        run: |
+          set -euo pipefail
+          (cd board && sha256sum -c SHA256SUMS)
+          PYTHONPATH=tools python3 - <<'PY'
+          import collections,hashlib,json,re,subprocess
+          from pathlib import Path
+          from a31_66_provider_sources import candidates
+          from a31_66_dtb_boot_deps import Fdt,optional_strings,optional_cells
+          root=Path("source-bundle")
+          stock=root/"a31-stock"
+          def tracked(tree):
+              return subprocess.check_output(["git","-C",str(tree),"ls-files"],text=True).splitlines()
+          stock_files=tracked(stock)
+          board=[p for p in stock_files if p.startswith("arch/arm64/boot/dts/mediatek/") and p.endswith((".dts",".dtsi")) and re.search(r"(?:a31|a315|mt6768)",p,re.I)]
+          assert board,"No relevant stock DTS candidates"
+          tokens=re.compile(r"panel|display|dsi|mipi|touch|touchscreen|mali|gpu|mfg|lcm|amoled",re.I)
+          bindings=collections.defaultdict(list)
+          for path in board:
+              text=(stock/path).read_text(errors="replace")
+              for m in re.finditer(r'compatible\s*=\s*([^;]+);',text):
+                  for value in re.findall(r'"([^"]+)"',m.group(1)):
+                      if tokens.search(value):
+                          bindings[value].append({"path":path,"line":text.count("\n",0,m.start())+1})
+          # Exclude unrelated Allwinner A31 SoCs.
+          dt=Path("board/a31-pwrap-sysirq-NOT-FLASHABLE.dtb")
+          f=Fdt(dt)
+          actual=[]
+          for node,props in f.nodes.items():
+              compat=optional_strings(f,node,"compatible")
+              if not tokens.search(node+" "+" ".join(compat)): continue
+              status=[]
+              parent=node
+              while True:
+                  status.extend([{"node":parent,"status":s} for s in optional_strings(f,parent,"status")])
+                  if parent=="/": break
+                  parent=parent.rsplit("/",1)[0] or "/"
+              actual.append({"node":node,"compatible":compat,"status_chain":status,"enabled":all(x["status"] in ("ok","okay") for x in status),"reg":optional_cells(f,node,"reg"),"clock_names":optional_strings(f,node,"clock-names"),"property_names":sorted(props)})
+          assert actual,"No display/GPU/touch nodes in candidate DTB"
+          actual_bindings=sorted({v for row in actual for v in row["compatible"]})
+          for v in actual_bindings: bindings.setdefault(v,[])
+          assert not any(v.startswith("allwinner,") for v in bindings)
+          Path("evidence/board-display-nodes.json").write_text(json.dumps({"dtb_sha256":hashlib.sha256(dt.read_bytes()).hexdigest(),"nodes":actual,"scope":"Candidate A31 DTB only, not proof of active stock panel hardware."},indent=2)+"\n")
+          print(json.dumps({"board_nodes":actual},indent=2))
+          # Compare the GPU identity to the immutable Samsung stock SoC DTS.
+          # The candidate currently carries a Valhall binding; do not enable
+          # any GPU driver until the stock Bifrost identity and ABI are reconciled.
+          stock_soc=stock/"arch/arm64/boot/dts/mediatek/mt6768.dts"
+          source=stock_soc.read_text()
+          m=re.search(r'\bmali@13040000\s*\{(.*?)\};',source,re.S)
+          assert m
+          block=m.group(1)
+          compat=re.search(r'compatible\s*=\s*([^;]+);',block)
+          assert compat
+          stock_gpu=re.findall(r'"([^"]+)"',compat.group(1))
+          assert "arm,mali-bifrost" in stock_gpu
+          current=optional_strings(f,"/mali@13040000","compatible")
+          assert current
+          report_gpu={"stock_source_sha256":hashlib.sha256(stock_soc.read_bytes()).hexdigest(),"stock_compatible":stock_gpu,"candidate_compatible":current,"unexpected_candidate_compatible":sorted(set(current)-set(stock_gpu)),"missing_stock_compatible":sorted(set(stock_gpu)-set(current)),"stock_gpu_node":block,"candidate_gpu_interrupt_names":optional_strings(f,"/mali@13040000","interrupt-names"),"gpu_abi_verified":False,"physical_verified":False,"flashable":False}
+          Path("evidence/gpu-identity-contract.json").write_text(json.dumps(report_gpu,indent=2)+"\n")
+          print(json.dumps(report_gpu,indent=2))
+          native={}
+          for name in ("kernel-6.6","kernel-modules-6.6"):
+              tree=root/name
+              native[name]=[p for p in tracked(tree) if p.endswith((".c",".h","Kconfig","Makefile")) and re.search(r"(mt6768|mali.g52|s6e3|sec_ts|fts_ts|ili988|mtk_drm|mtk_dsi)",p,re.I) and re.search(r"gpu|drm|display|panel|touchscreen|lcm",p,re.I)]
+          records=[{"compatible":v,"stock_locations":loc,"native":{name:candidates(root/name,v) for name in native}} for v,loc in sorted(bindings.items())]
+          report={"stock_dts_candidates":board,"bindings":records,"native_path_candidates":native,"scope":"Source candidates only. Board variant selection, panel identity, power/reset sequence, DSI timing and GPU ABI remain to be verified before integration.","physical_verified":False,"flashable":False}
+          Path("evidence/display-touch-gpu.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps({"stock_dts_count":len(board),"bindings":records,"native_candidate_count":{n:len(v) for n,v in native.items()}},indent=2))
+          PY
+          (cd evidence && sha256sum sources.json display-touch-gpu.json board-display-nodes.json gpu-identity-contract.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-display-touch-gpu-source-inventory-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

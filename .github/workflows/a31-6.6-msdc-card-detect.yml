@@ -1,0 +1,75 @@
+name: A31 SD card detect stock GPIO correction
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-msdc-card-detect.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  board:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-msdc-sysirq-top-NOT-FLASHABLE
+          run-id: 49546623409
+          github-token: ${{ github.token }}
+          path: board
+      - name: Reproduce exact local stock-backed card detect correction
+        run: |
+          set -euo pipefail
+          (cd board && sha256sum -c SHA256SUMS)
+          mkdir -p evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,struct
+          from pathlib import Path
+          from a31_66_msdc_top_ownership import parse,cells
+          from a31_66_dtb_boot_deps import Fdt,audit
+          ref=json.loads(Path("sources/a31-6.6-msdc-card-detect-evidence.json").read_text())
+          b=Path("board/a31-msdc-sysirq-top-NOT-FLASHABLE.dtb").read_bytes()
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          assert sha(b)==ref["input_sha256"]
+          nodes,ends=parse(b)
+          p="/mmc@11240000"
+          old=cells(*ref["candidate_cd_gpios_before"])
+          new=cells(*ref["candidate_cd_gpios_after"])
+          assert nodes[p]["cd-gpios"]==old
+          assert nodes["/pinctrl"]["phandle"]==old[:4]==new[:4]
+          assert nodes["/pinctrl"]["#gpio-cells"]==cells(2)
+          assert nodes["/pinctrl/mmc1default/pins_insert"]["pinmux"]==cells(18<<8)
+          assert nodes[p]["pinctrl-0"]==nodes["/pinctrl/mmc1default"]["phandle"]
+          h=struct.unpack_from(">10I",b)
+          strings=b[h[3]:h[3]+h[8]]
+          prop=cells(3,len(old),strings.index(b"cd-gpios\0"))+old
+          tag=p[1:].encode()+b"\0"
+          prefix=cells(1)+tag+b"\0"*((-len(tag))%4)
+          start=b.index(prefix,h[2],ends[p])
+          segment=b[start:ends[p]]
+          assert segment.count(prop)==1
+          off=start+segment.index(prop)+12
+          result=b[:off]+new+b[off+len(old):]
+          nodes[p]["cd-gpios"]=new
+          assert parse(result)[0]==nodes
+          assert sum(a!=c for a,c in zip(b,result))==ref["changed_bytes"]==1
+          assert sha(result)==ref["output_sha256"]
+          dst=Path("evidence/a31-msdc-card-detect-NOT-FLASHABLE.dtb")
+          dst.write_bytes(result)
+          f=Fdt(dst)
+          assert audit(f)["summary"]["pass"]
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          assert "samsung,a31-pwrap-handoff-reviewed" not in f.nodes["/pwrap@1000d000"]
+          ref.update(exact_local_dtb_reproduced=True,storage_dependency_audit_pass=True)
+          Path("evidence/manifest.json").write_text(json.dumps(ref,indent=2)+"\n")
+          print(json.dumps(ref,indent=2))
+          PY
+          (cd evidence && sha256sum *.dtb *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-msdc-card-detect-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

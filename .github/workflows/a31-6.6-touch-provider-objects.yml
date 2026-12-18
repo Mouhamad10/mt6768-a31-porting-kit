@@ -1,0 +1,172 @@
+name: A31 exact stock touchscreen provider object bring-up
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-touch-provider-objects.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-legacy-hint-source-NOT-FLASHABLE
+          run-id: 49518806900
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-stock-ist4050-objects-NOT-FLASHABLE
+          run-id: 49526593854
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Restore exact current kernel and pinned A31 touch provider source
+        run: |
+          set -euo pipefail
+          for d in source verified; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          for n in ist40xx ist40xx_misc ist40xx_sys ist40xx_update ist40xx_sec ist40xx_cmcs; do test -s "verified/$n.o"; done
+          mkdir -p reports
+          test ! -e upstream-kernel
+          git init upstream-kernel
+          git -C upstream-kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C upstream-kernel fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel checkout --detach FETCH_HEAD
+          test "$(git -C upstream-kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel apply --check --index "$PWD/source/complete-kernel.patch"
+          git -C upstream-kernel apply --index "$PWD/source/complete-kernel.patch"
+          test "$(git -C upstream-kernel write-tree)" = "$(cat source/source-tree.sha1)"
+          git init donor
+          git -C donor remote add origin https://github.com/Mouhamad10/SM-A315F.git
+          git -C donor sparse-checkout init --cone
+          git -C donor sparse-checkout set drivers/input include/linux arch/arm64/configs
+          git -C donor fetch --no-tags --depth 1 --filter=blob:none origin 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          donor="$PWD/donor"
+          stock="$donor/arch/arm64/configs/a31_defconfig"
+          for feature in INPUT_TOUCHSCREEN INPUT_TOUCHSCREEN_TCLMV2 SEC_DEBUG_TSP_LOG; do
+            grep -Fx "CONFIG_$feature=y" "$stock"
+          done
+          mkdir -p stage compat/include/linux/input reports/source/headers
+          for n in sec_cmd sec_tclm_v2 sec_tsp_log; do
+            grep -F "$n.o" "$donor/drivers/input/Makefile"
+            cp "$donor/drivers/input/$n.c" stage/
+            cp "$donor/drivers/input/$n.c" reports/source/
+            cmp "$donor/include/linux/input/$n.h" "verified/source/vendor-headers/$n.h"
+            cp "$donor/include/linux/input/$n.h" compat/include/linux/input/
+            cp "compat/include/linux/input/$n.h" reports/source/headers/
+          done
+          # Preserve actual provider sources; no synthetic success functions.
+          printf '%s\n' 'obj-m += sec_cmd.o sec_tclm_v2.o' 'obj-y += sec_tsp_log.o' > stage/Makefile
+          cp stage/Makefile reports/source/
+          cp "$stock" reports/source/a31_defconfig
+          cp verified/results.txt reports/verified-touch-results.txt
+          # Exact stock class declarations match the linked Samsung provider
+          # signatures; no placeholder implementation is introduced.
+          test "$(git -C donor rev-parse HEAD:include/linux/sec_class.h)" = c7bfa6caba239eb78d2ffb5e204ecab3db45d996
+          cp "$donor/include/linux/sec_class.h" compat/include/linux/
+          cp compat/include/linux/sec_class.h reports/source/headers/
+          mkdir -p reports/patches
+          python3 - <<'PY'
+          import difflib,re
+          from pathlib import Path
+          for name in ("sec_cmd.c","sec_tclm_v2.c","sec_tsp_log.c"):
+              p=Path("stage",name)
+              before=p.read_text()
+              after=before
+              if name=="sec_cmd.c":
+                  # Native sysfs output is PAGE_SIZE bounded. Avoid the
+                  # runtime-sized stack allocation and keep command ordering.
+                  start=after.index("\tstruct sec_cmd *sec_cmd_ptr = NULL;",after.index("static ssize_t sec_cmd_list_show("))
+                  end=after.index("\n}",start)
+                  block=after[start:end]
+                  assert "char buffer[data->cmd_buffer_size + 30];" in block
+                  assert block.count("strncat(buffer, buffer_name, SEC_CMD_STR_LEN);")==1
+                  assert block.count('return snprintf(buf, SEC_CMD_BUF_SIZE, "%s\\n", buffer);')==1
+                  new_block=(
+                      "\tstruct sec_cmd *sec_cmd_ptr = NULL;\n"
+                      "\tsize_t used;\n\n"
+                      "\tused = scnprintf(buf, SEC_CMD_BUF_SIZE, \"++factory command list++\\n\");\n"
+                      "\tlist_for_each_entry(sec_cmd_ptr, &data->cmd_list_head, list) {\n"
+                      "\t\tif (used >= SEC_CMD_BUF_SIZE - 1)\n"
+                      "\t\t\tbreak;\n"
+                      "\t\tif (strncmp(sec_cmd_ptr->cmd_name, \"not_support_cmd\", 15))\n"
+                      "\t\t\tused += scnprintf(buf + used, SEC_CMD_BUF_SIZE - used,\n"
+                      "\t\t\t\t\t  \"%s\\n\", sec_cmd_ptr->cmd_name);\n"
+                      "\t}\n"
+                      "\treturn used + scnprintf(buf + used, SEC_CMD_BUF_SIZE - used, \"\\n\");")
+                  after=after[:start]+new_block+after[end:]
+                  # SECLOG is a diagnostic tag, not a provider or behavior.
+                  assert len(re.findall(r"\bSECLOG\b",after))==39
+                  after=re.sub(r"\bSECLOG\b",'"[sec_cmd]"',after)
+                  assert after.count("#include <linux/input/sec_cmd.h>")==1
+                  after=after.replace("#include <linux/input/sec_cmd.h>","#include <linux/input/sec_cmd.h>\n#include <linux/input/sec_tsp_log.h>")
+              elif name=="sec_tclm_v2.c":
+                  mapping={"input_info":"dev_info","input_err":"dev_err","input_raw_info":"dev_dbg"}
+                  after,n=re.subn(r"\b(input_info|input_err|input_raw_info)\s*\(\s*true,\s*",lambda m:mapping[m[1]]+"(",after)
+                  assert n==28
+              else:
+                  after,n=re.subn(r"\bstruct file_operations\b","struct proc_ops",after)
+                  assert n==3
+                  after,n=re.subn(r"(?m)^\s*\.owner = THIS_MODULE,\n","",after)
+                  assert n==3
+                  for old,new,count in ((".read =",".proc_read =",3),(".write =",".proc_write =",2),(".llseek =",".proc_lseek =",3)):
+                      assert after.count(old)==count
+                      after=after.replace(old,new)
+                  # Preserve built-in initcalls and exact original proc modes.
+                  assert after.count("late_initcall(")==3
+              p.write_text(after)
+              Path("reports/source",name+".after").write_text(after)
+              Path("reports/patches",name+".patch").write_text("".join(difflib.unified_diff(before.splitlines(True),after.splitlines(True),fromfile="a/"+name,tofile="b/"+name)))
+          PY
+          cp source/kernel.config upstream-kernel/.config
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc
+          make -C upstream-kernel ARCH=arm64 LLVM=1 olddefconfig
+          cmp source/kernel.config upstream-kernel/.config
+          make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          test "$(make -s -C upstream-kernel ARCH=arm64 LLVM=1 kernelrelease)" = "$(cat source/kernel.release)"
+      - name: Compile real Samsung touch support units independently
+        run: |
+          set -euo pipefail
+          flags="-I$PWD/compat/include -DCONFIG_INPUT_TOUCHSCREEN=1 -DCONFIG_INPUT_TOUCHSCREEN_TCLMV2=1 -DCONFIG_SEC_DEBUG_TSP_LOG=1 -DCONFIG_DRV_SAMSUNG=1 -ferror-limit=0"
+          printf '%s\n' "$flags" > reports/compile-flags.txt
+          failed=0
+          for name in sec_cmd sec_tclm_v2 sec_tsp_log; do
+            if make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/stage" KCFLAGS="$flags" "$name.o" > "reports/$name.log" 2>&1; then
+              cp "stage/$name.o" reports/
+              llvm-readelf -h "reports/$name.o" > "reports/$name.elf.txt"
+              grep -E 'Machine:.*AArch64' "reports/$name.elf.txt"
+              llvm-nm --defined-only "reports/$name.o" > "reports/$name.defined.txt"
+              llvm-nm --undefined-only "reports/$name.o" > "reports/$name.undefined.txt"
+              printf '%s: ARM64 object compiled\n' "$name" | tee -a reports/results.txt
+            else
+              tail -n 100 "reports/$name.log"
+              printf '%s: compile blocked\n' "$name" | tee -a reports/results.txt
+              failed=1
+            fi
+            if test -f "reports/source/$name.c.after"; then
+              cmp "stage/$name.c" "reports/source/$name.c.after"
+            else
+              cmp "stage/$name.c" "reports/source/$name.c"
+            fi
+          done
+          exit "$failed"
+      - name: Preserve exact source and diagnostics
+        if: always()
+        run: |
+          mkdir -p reports
+          printf '%s\n' 'Stock Samsung SEC command, TCLM calibration and persistent touch log provider compile probe. The six previously compiled touch units are not yet linked. TCLM uses native logging and the stock log provider uses proc_ops with unchanged modes and built-in initialization intent. Class linkage, allocation, lifetime, permissions, hardware and firmware validation remain open. No module activation or flash claim.' > reports/README.txt
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-stock-touch-provider-objects-NOT-FLASHABLE
+          path: reports/
+          if-no-files-found: error

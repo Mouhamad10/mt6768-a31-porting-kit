@@ -1,0 +1,126 @@
+name: A31 unified GPIO RTC and BTF kernel
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-unified-gpio.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-rtc-btf-NOT-FLASHABLE
+          run-id: 49304056593
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-paris-lifetime-NOT-FLASHABLE
+          run-id: 49332486230
+          github-token: ${{ github.token }}
+          path: paris
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-gpio-output-NOT-FLASHABLE
+          run-id: 49364160932
+          github-token: ${{ github.token }}
+          path: gpio
+      - name: Replay independently verified source changes into unified kernel
+        run: |
+          set -euo pipefail
+          mkdir -p output/test
+          for artifact in baseline paris gpio; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          grep -Fx 'PASS: 3230 GPIO direction, latch, virtual pin and bounds cases' gpio/test/after.log
+          python3 tools/a31_66_gpio_output.py paris/pinctrl-paris.c output/pinctrl-paris.c output/test
+          cmp gpio/pinctrl-paris.c output/pinctrl-paris.c
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          for patch in baseline/unified-rtc-btf.patch paris/paris-lifetime.patch gpio/gpio-output.patch; do
+            git -C kernel apply --check "$PWD/$patch"
+            git -C kernel apply "$PWD/$patch"
+          done
+          cmp kernel/drivers/pinctrl/mediatek/pinctrl-paris.c output/pinctrl-paris.c
+          paths=(drivers/clk/mediatek drivers/mmc/host/mtk-sd.c drivers/pinctrl/mediatek drivers/rtc/rtc-mt6397.c drivers/soc/mediatek/mtk-pmic-wrap.c include/dt-bindings/clock/mt6768-clk.h)
+          git -C kernel ls-files --others --exclude-standard -z -- "${paths[@]}" | xargs -0 -r git -C kernel add -N --
+          git -C kernel diff --binary -- "${paths[@]}" > output/unified-gpio.patch
+          git apply --numstat output/unified-gpio.patch > output/patch-paths.txt
+          cut -f3 baseline/patch-paths.txt | LC_ALL=C sort > output/expected-paths.txt
+          cut -f3 output/patch-paths.txt | LC_ALL=C sort > output/actual-paths.txt
+          diff -u output/expected-paths.txt output/actual-paths.txt
+          test "$(wc -l < output/patch-paths.txt)" -eq 13
+          cp baseline/board-fragments.patch output/board-fragments.patch
+          cp baseline/source-lock.txt output/source-lock.txt
+          printf '%s\n' 'unified RTC/BTF run 49304056593' 'Paris lifetime run 49332486230' 'GPIO output run 49364160932' >> output/source-lock.txt
+      - name: Link complete kernel with tested GPIO changes and unchanged RTC/BTF config
+        run: |
+          set -euo pipefail
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc cpio rsync lz4 zstd kmod
+          pahole --version | tee output/pahole-version.txt
+          cp baseline/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          cp kernel/.config output/kernel.config
+          for sym in DEBUG_INFO_BTF DEBUG_INFO_BTF_MODULES BPF BPF_SYSCALL BPF_JIT RTC_DRV_MT6397 RTC_NVMEM NVMEM MFD_MT6397 REGULATOR_MT6358 ARCH_MEDIATEK ARM_GIC_V3 IRQ_DOMAIN_HIERARCHY COMMON_CLK_MEDIATEK MMC_MTK MTK_PMIC_WRAP; do
+            grep -Fx "CONFIG_${sym}=y" kernel/.config
+          done
+          cmp baseline/kernel.config output/kernel.config
+          make -C kernel ARCH=arm64 LLVM=1 -j"$(nproc)" Image 2>&1 | tee output/build.log
+          test -s kernel/vmlinux
+          test -s kernel/System.map
+          test -s kernel/arch/arm64/boot/Image
+          llvm-readelf -h -SW kernel/vmlinux > output/vmlinux-elf.txt
+          grep -Eq 'Machine:.*AArch64' output/vmlinux-elf.txt
+          grep -E '\.BTF[[:space:]]' output/vmlinux-elf.txt
+          llvm-nm --defined-only kernel/vmlinux > output/vmlinux-defined.txt
+          for symbol in a31_rtc_nvram_read a31_rtc_nvram_write devm_rtc_nvmem_register a31_pwrap_handoff_diagnostic msdc_drv_probe a31_native_pinctrl_driver a31_top_driver a31_apmixed_driver a31_infra_driver a31_peripheral_driver mtk_gpio_direction_output mtk_gpio_to_irq mtk_gpio_set_config; do
+            grep -Eq "[[:space:]]${symbol}$" output/vmlinux-defined.txt
+          done
+          llvm-objcopy --dump-section .BTF=output/vmlinux.btf kernel/vmlinux output/vmlinux-copy
+          rm output/vmlinux-copy
+          python3 - <<'PY'
+          import json,struct
+          from pathlib import Path
+          data=Path("output/vmlinux.btf").read_bytes()
+          magic,version,flags,hdr,to,tl,so,sl=struct.unpack_from("<HBBIIIII",data)
+          assert magic==0xeb9f and version==1 and hdr>=24 and tl>0 and sl>0
+          assert hdr+to+tl<=len(data) and hdr+so+sl<=len(data)
+          assert data[hdr+so]==0
+          Path("output/btf-contract.json").write_text(json.dumps({"btf_bytes":len(data),"type_bytes":tl,"string_bytes":sl,"version":version,"hardware_verified":False},indent=2)+"\n")
+          PY
+          cp kernel/arch/arm64/boot/Image kernel/System.map output/
+          gzip -n -9 -c output/Image > output/Image.gz
+          gzip -dc output/Image.gz | cmp - output/Image
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          raw=Path("output/Image").read_bytes()
+          assert raw[56:60]==b"ARM\x64"
+          size=Path("output/Image.gz").stat().st_size
+          assert size<32*1024*1024
+          Path("output/image-size.json").write_text(json.dumps({"raw_bytes":len(raw),"gzip_bytes":size,"partition_bytes":32*1024*1024,"flashable":False},indent=2)+"\n")
+          PY
+          sha256sum kernel/vmlinux > output/vmlinux.sha256
+          make -s -C kernel ARCH=arm64 LLVM=1 kernelrelease > output/kernel.release
+          if test -s kernel/vmlinux.symvers; then cp kernel/vmlinux.symvers output/; fi
+          printf '%s\n' 'Full Image/BTF link with candidate RTC NVMEM, Paris lifetime and GPIO output corrections. No full vendor module build, device activation, packaging or boot test. NOT FLASHABLE.' > output/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p output
+          (cd output && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-unified-gpio-NOT-FLASHABLE
+          path: output/

@@ -1,0 +1,76 @@
+name: A31 PWRAP stock IRQ routing
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-sysirq.yml
+      - sources/a31-6.6-pwrap-sysirq-evidence.json
+permissions:
+  contents: read
+  actions: read
+jobs:
+  board:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-msdc-card-detect-NOT-FLASHABLE
+          run-id: 49547333224
+          github-token: ${{ github.token }}
+          path: board
+      - name: Reproduce stock-backed PWRAP interrupt routing without activating hardware
+        run: |
+          set -euo pipefail
+          (cd board && sha256sum -c SHA256SUMS)
+          mkdir -p evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,struct
+          from pathlib import Path
+          from a31_66_msdc_top_ownership import parse,cells
+          from a31_66_dtb_boot_deps import Fdt,audit
+          ref=json.loads(Path("sources/a31-6.6-pwrap-sysirq-evidence.json").read_text())
+          b=Path("board/a31-msdc-card-detect-NOT-FLASHABLE.dtb").read_bytes()
+          sha=lambda x:hashlib.sha256(x).hexdigest()
+          assert sha(b)==ref["input_sha256"]
+          nodes,ends=parse(b)
+          p=ref["node"]; ip=ref["explicit_parent"]; gic="/interrupt-controller"
+          assert nodes["/"]["interrupt-parent"]==nodes[gic]["phandle"]==nodes[ip]["interrupt-parent"]
+          assert nodes[ip]["#interrupt-cells"]==cells(3) and nodes[gic]["#interrupt-cells"]==cells(4)
+          assert nodes[p]["interrupts"]==cells(*ref["before"])
+          assert "interrupt-parent" not in nodes[p] and "interrupts-extended" not in nodes[p]
+          h=list(struct.unpack_from(">10I",b))
+          assert h[1]==len(b) and h[2]+h[9]==h[3] and h[3]+h[8]==len(b)
+          strings=b[h[3]:h[3]+h[8]]
+          def prop(k,v):return cells(3,len(v),strings.index(k.encode()+b"\0"))+v+b"\0"*((-len(v))%4)
+          tag=p[1:].encode()+b"\0"
+          prefix=cells(1)+tag+b"\0"*((-len(tag))%4)
+          start=b.index(prefix,h[2],ends[p])
+          old=prop("interrupts",nodes[p]["interrupts"])
+          assert b[start:ends[p]].count(old)==1
+          at=start+b[start:ends[p]].index(old)
+          nodes[p]["interrupts"]=cells(*ref["after"])
+          nodes[p]["interrupt-parent"]=nodes[ip]["phandle"]
+          new=prop("interrupts",nodes[p]["interrupts"])+prop("interrupt-parent",nodes[p]["interrupt-parent"])
+          out=bytearray(b);out[at:at+len(old)]=new
+          delta=len(new)-len(old);assert delta==ref["byte_growth"]==12
+          h[1]+=delta;h[3]+=delta;h[9]+=delta
+          out[:40]=struct.pack(">10I",*h);out=bytes(out)
+          assert parse(out)[0]==nodes and sha(out)==ref["output_sha256"]
+          dst=Path("evidence/a31-pwrap-sysirq-NOT-FLASHABLE.dtb");dst.write_bytes(out)
+          f=Fdt(dst)
+          assert audit(f)["summary"]["pass"]
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          assert "samsung,a31-pwrap-handoff-reviewed" not in f.nodes[p]
+          ref.update(exact_local_dtb_reproduced=True,storage_dependency_audit_pass=True)
+          Path("evidence/manifest.json").write_text(json.dumps(ref,indent=2)+"\n")
+          print(json.dumps(ref,indent=2))
+          PY
+          (cd evidence && sha256sum *.dtb *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-pwrap-sysirq-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

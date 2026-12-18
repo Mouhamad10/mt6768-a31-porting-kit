@@ -1,0 +1,77 @@
+name: A31 native MT6768 PMIC wrapper register lookup
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_pwrap_register_map.py
+      - .github/workflows/a31-6.6-pwrap-map.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-unwind-NOT-FLASHABLE
+          run-id: 49172562061
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-core-NOT-FLASHABLE
+          run-id: 49174386780
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Generate stock register lookup and exercise all native enum IDs
+        run: |
+          set -euo pipefail
+          mkdir -p reports/test
+          for artifact in source baseline; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          python3 tools/a31_66_pwrap_register_map.py source/mtk-pmic-wrap.c source/stock-pwrap-hal.h reports/mtk-pmic-wrap.c reports/test
+          cat reports/test/lookup-test.log
+          grep -Fx 'PASS: all 146 native register IDs and two invalid IDs' reports/test/lookup-test.log
+          grep -Fx 'PASS: 2048 stock/native WACS status and warm handoff cases' reports/test/lookup-test.log
+      - name: Compile MT6768 lookup inside the native ARM64 driver
+        run: |
+          set -euo pipefail
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel apply --check "$PWD/source/pwrap-unwind.patch"
+          git -C kernel apply "$PWD/source/pwrap-unwind.patch"
+          cmp kernel/drivers/soc/mediatek/mtk-pmic-wrap.c source/mtk-pmic-wrap.c
+          cp reports/mtk-pmic-wrap.c kernel/drivers/soc/mediatek/mtk-pmic-wrap.c
+          git -C kernel diff -- drivers/soc/mediatek/mtk-pmic-wrap.c > reports/pwrap-mt6768-candidate.patch
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev
+          cp baseline/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx CONFIG_MTK_PMIC_WRAP=y kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C kernel ARCH=arm64 LLVM=1 -j2 drivers/soc/mediatek/mtk-pmic-wrap.o 2>&1 | tee reports/build.log
+          cp kernel/drivers/soc/mediatek/mtk-pmic-wrap.o reports/
+          llvm-readelf -h reports/mtk-pmic-wrap.o > reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm --defined-only reports/mtk-pmic-wrap.o > reports/defined.txt
+          grep -Eq '[[:space:]]a31_pwrap_mt6768_reg_offset$' reports/defined.txt
+          grep -Eq '[[:space:]]a31_pwrap_mt6768_warm_ready$' reports/defined.txt
+          ! grep -F '"mediatek,mt6768-pwrap"' reports/mtk-pmic-wrap.c
+          printf '%s\n' '109 stock-backed offsets, 37 unsupported native enum IDs; lookup and warm handoff predicate are not used for live MMIO or probe. No MT6768 OF match. NOT FLASHABLE.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-pwrap-mt6768-map-NOT-FLASHABLE
+          path: reports/

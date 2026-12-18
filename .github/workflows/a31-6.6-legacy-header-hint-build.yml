@@ -1,0 +1,273 @@
+name: A31 isolated legacy ARM64 header hint full kernel build
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-legacy-header-hint-build.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-registered-core-NOT-FLASHABLE
+          run-id: 49467596020
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-lifetime-NOT-FLASHABLE
+          run-id: 49472592694
+          github-token: ${{ github.token }}
+          path: lifetime
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-bootdevice-name-NOT-FLASHABLE
+          run-id: 49474066579
+          github-token: ${{ github.token }}
+          path: naming
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-hardened-power-stack-NOT-FLASHABLE
+          run-id: 49500691045
+          github-token: ${{ github.token }}
+          path: power
+      - name: Replay exact verified patches and board configuration
+        run: |
+          set -euo pipefail
+          mkdir -p output/board output/patches
+          for d in baseline lifetime naming power; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel apply --check "$PWD/baseline/unified-registration.patch"
+          git -C kernel apply "$PWD/baseline/unified-registration.patch"
+          cmp kernel/drivers/clk/mediatek/clk-a31-mt6768-candidate.c lifetime/before.c
+          git -C kernel apply "$PWD/lifetime/clock-lifetime.patch"
+          cmp kernel/drivers/clk/mediatek/clk-a31-mt6768-candidate.c lifetime/after.c
+          cmp kernel/drivers/of/platform.c naming/platform.before.c
+          git -C kernel apply "$PWD/naming/bootdevice-name.patch"
+          cmp kernel/drivers/of/platform.c naming/platform.after.c
+          # Isolated legacy boot header hint experiment; do not alter
+          # Android bootloader addresses, security configuration or startup code.
+          python3 - <<'PY'
+          import json,re
+          from pathlib import Path
+          e=json.loads(Path("sources/a31-6.6-load-address-evidence.json").read_text())
+          assert e["stock"]["text_offset"]==e["working_legacy"]["text_offset"]=="0x80000"
+          assert e["stock"]["kernel_addr"]==e["working_legacy"]["kernel_addr"]=="0x40080000"
+          p=Path("kernel/arch/arm64/kernel/head.S")
+          s=p.read_text()
+          pattern=r"(?m)^(\s*\.quad\s+)0(\s*// Image load offset from start of RAM, little-endian\s*)$"
+          updated,n=re.subn(pattern,r"\g<1>0x80000\g<2>",s)
+          assert n==1,"native header hint layout differs"
+          assert len(updated)-len(s)==6
+          p.write_text(updated)
+          PY
+          git -C kernel diff -- arch/arm64/kernel/head.S > output/patches/legacy-header-hint.patch
+          test "$(grep -c '^+[^+]' output/patches/legacy-header-hint.patch)" -eq 1
+          test "$(grep -c '^-[^-]' output/patches/legacy-header-hint.patch)" -eq 1
+          paths=(drivers/clk/mediatek drivers/mmc/host/mtk-sd.c drivers/pinctrl/mediatek drivers/rtc/rtc-mt6397.c drivers/soc/mediatek/mtk-pmic-wrap.c include/dt-bindings/clock/mt6768-clk.h drivers/of/platform.c arch/arm64/kernel/head.S)
+          git -C kernel ls-files --others --exclude-standard -z -- "${paths[@]}" | xargs -0 -r git -C kernel add -N --
+          git -C kernel diff --binary -- "${paths[@]}" > output/unified-registration.patch
+          git apply --numstat output/unified-registration.patch > output/patch-paths.txt
+          test "$(wc -l < output/patch-paths.txt)" -eq 17
+          cp baseline/unified-registration.patch lifetime/clock-lifetime.patch naming/bootdevice-name.patch output/patches/
+          cp baseline/source-lock.txt output/
+          printf '%s\n' 'clock lifetime run 49472592694' 'bootdevice naming run 49474066579' 'six-module source run 49500691045' >> output/source-lock.txt
+          cp naming/a31-bootdevice-name-candidate.dtb output/board/
+          cp naming/contract.json output/board/
+          PYTHONPATH=tools python3 - <<'PY'
+          import copy,hashlib,json
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,audit
+          old=Fdt(Path("baseline/board/mt6768-a31-native-eint-candidate.dtb"))
+          p=Path("output/board/a31-bootdevice-name-candidate.dtb")
+          new=Fdt(p)
+          expected=copy.deepcopy(old.nodes)
+          expected["/mmc@11230000"]["samsung,a31-stock-bootdevice-name"]=b""
+          assert new.nodes==expected and audit(old)==audit(new)
+          assert "samsung,a31-clock-ownership-reviewed" not in new.nodes["/"]
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==json.loads(Path("output/board/contract.json").read_text())["dtb_sha256"]
+          PY
+      - name: Build complete kernel module ABI with the unified source
+        run: |
+          set -euo pipefail
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc cpio rsync lz4 zstd kmod
+          mkdir -p source-bundle reports
+          mv kernel source-bundle/kernel-6.6
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          cp baseline/kernel.config "$kernel/.config"
+          # Samsung wakeup APIs need this configuration. Keep any delta explicit.
+          "$kernel/scripts/config" --file "$kernel/.config" -e PM_SLEEP -e PM_WAKELOCKS -e A31_MT6768_PINCTRL_BRINGUP -e A31_MT6768_CLOCK_BRINGUP
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          cp "$kernel/.config" output/kernel.config
+          cmp baseline/kernel.config output/kernel.config
+          cmp baseline/kernel.release <(make -s -C "$kernel" ARCH=arm64 LLVM=1 kernelrelease)
+          for sym in A31_MT6768_PINCTRL_BRINGUP A31_MT6768_CLOCK_BRINGUP MODULES DEBUG_INFO_BTF DEBUG_INFO_BTF_MODULES PM_WAKELOCKS ARCH_MEDIATEK COMMON_CLK_MEDIATEK PINCTRL_MTK_PARIS MMC_MTK RTC_DRV_MT6397; do
+            grep -Fx "CONFIG_${sym}=y" "$kernel/.config"
+          done
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j"$(nproc)" Image modules 2>&1 | tee output/kernel-build.log
+          llvm-nm "$kernel/vmlinux" > output/vmlinux-symbols.txt
+          for symbol in a31_native_pinctrl_init a31_native_pinctrl_probe a31_early_clock_init; do
+            grep -E "[[:space:]]${symbol}$" output/vmlinux-symbols.txt
+          done
+          test -s "$kernel/Module.symvers"
+          cp "$kernel/Module.symvers" "$kernel/System.map" "$kernel/arch/arm64/boot/Image" output/
+          make -s -C "$kernel" ARCH=arm64 LLVM=1 kernelrelease > output/kernel.release
+          llvm-readelf -SW "$kernel/vmlinux" > output/vmlinux-sections.txt
+          grep -E '\.BTF[[:space:]]' output/vmlinux-sections.txt
+          mkdir -p output/in-tree-module-metadata
+          cp "$kernel"/modules.builtin{,.modinfo} "$kernel/modules.order" output/in-tree-module-metadata/
+          test -s "$kernel/modules.order"
+          # This pinned Kbuild emits .o entries in modules.order. Resolve
+          # them to the actual linked .ko before querying module metadata.
+          python3 - "$kernel/modules.order" output/in-tree-module-paths.txt <<'PY'
+          import sys
+          from pathlib import Path, PurePosixPath
+          result = []
+          for entry in Path(sys.argv[1]).read_text().splitlines():
+              path = PurePosixPath(entry)
+              if not entry or path.is_absolute() or ".." in path.parts or path.suffix not in (".o", ".ko"):
+                  raise ValueError(f"Unexpected modules.order entry: {entry!r}")
+              result.append(str(path.with_suffix(".ko")))
+          if not result or len(result) != len(set(result)):
+              raise ValueError("Empty or duplicate normalized module paths")
+          Path(sys.argv[2]).write_text("\n".join(result) + "\n")
+          PY
+          while IFS= read -r module; do
+            test -s "$kernel/$module"
+            release="$(modinfo -F vermagic "$kernel/$module")"
+            test "${release%% *}" = "$(cat output/kernel.release)"
+            printf '%s %s\n' "$module" "$release"
+          done < output/in-tree-module-paths.txt > output/in-tree-module-vermagic.txt
+          test -s output/in-tree-module-vermagic.txt
+          test "$(wc -l < output/in-tree-module-vermagic.txt)" -eq "$(wc -l < "$kernel/modules.order")"
+      - name: Rebuild six Samsung modules directly from archived transformed source
+        run: |
+          set -euo pipefail
+          kernel="$PWD/source-bundle/kernel-6.6"
+          mkdir -p rebuilt output/samsung-modules output/in-tree-modules output/staged-source
+          python3 - <<'PY'
+          import hashlib,json,tarfile
+          from pathlib import Path
+          p=Path("power/source/power-stack-sources.tar.gz")
+          m=json.loads(Path("power/source/source-manifest.json").read_text())
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==m["archive_sha256"]
+          with tarfile.open(p) as t:
+              assert set(t.getnames())==set(m["source_hashes"])
+              for member in t:
+                  path=Path(member.name)
+                  assert member.isfile() and not path.is_absolute() and ".." not in path.parts
+                  data=t.extractfile(member).read()
+                  assert hashlib.sha256(data).hexdigest()==m["source_hashes"][member.name]
+                  dest=Path("rebuilt")/path
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  dest.write_bytes(data)
+          assert len(m["source_hashes"])==106
+          PY
+          stage="$PWD/rebuilt/stage"
+          donor="$PWD/rebuilt/donor/kernel/kernel_device_modules-6.6"
+          mfd="$stage/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
+          pm="$stage/drivers/battery/charger/s2mu106_charger"
+          muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
+          fg="$stage/drivers/battery/fuelgauge/s2mu106_fuelgauge"
+          irqflags="-DCONFIG_MFD_S2MU106_MODULE=1 -DCONFIG_PM_S2MU106_MODULE=1 -DCONFIG_MUIC_S2MU106_MODULE=1 -DCONFIG_USE_MUIC_MODULE=1 -DCONFIG_MUIC_S2MU106_RID=1 -DCONFIG_MUIC_CORE_MODULE=1 -DCONFIG_MUIC_NOTIFIER_MODULE=1"
+          flags="-I$stage/include -I$donor/include -include $stage/include/a31_samsung_power_supply_compat.h $irqflags"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$mfd" CONFIG_MFD_S2MU106=m KCFLAGS="$flags" modules 2>&1 | tee output/mfd-build.log
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$pm" CONFIG_PM_S2MU106=m KCFLAGS="$flags" KBUILD_EXTRA_SYMBOLS="$mfd/Module.symvers" modules 2>&1 | tee output/pmeter-build.log
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$muic" CONFIG_MUIC_CORE=m CONFIG_MUIC_NOTIFIER=m CONFIG_MUIC_S2MU106=m KBUILD_EXTRA_SYMBOLS="$mfd/Module.symvers" KCFLAGS="-I$stage/include -I$donor/include $irqflags" modules 2>&1 | tee output/muic-build.log
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$fg" CONFIG_FUELGAUGE_S2MU106=m KBUILD_EXTRA_SYMBOLS="$mfd/Module.symvers" KCFLAGS="$flags" modules 2>&1 | tee output/fuelgauge-build.log
+          cp "$mfd/mod-s2mu106-core.ko" "$pm/s2mu106_pmeter.ko" "$muic/"{mod-s2mu106-muic,mod-core-muic,mod-muic-notifier}.ko "$fg/s2mu106_fuelgauge.ko" output/samsung-modules/
+          cp "$mfd/Module.symvers" output/samsung-mfd.symvers
+          cp "$pm/Module.symvers" output/samsung-pmeter.symvers
+          cp "$muic/Module.symvers" output/samsung-muic.symvers
+          cp "$fg/Module.symvers" output/samsung-fuelgauge.symvers
+          cp power/source/power-stack-sources.tar.gz power/source/source-manifest.json output/staged-source/
+          test "$(find output/samsung-modules -name '*.ko' | wc -l)" -eq 6
+          while IFS= read -r mod; do install -D -m644 "$kernel/$mod" "output/in-tree-modules/$mod"; done < output/in-tree-module-paths.txt
+          cp "$kernel/vmlinux" output/
+          llvm-objcopy --dump-section .BTF=output/vmlinux.btf output/vmlinux output/vmlinux-copy
+          rm output/vmlinux-copy
+          gzip -n -9 -c output/Image > output/Image.gz
+          gzip -dc output/Image.gz | cmp - output/Image
+          PYTHONPATH=tools python3 - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          from a31_66_boot_memory_gate import arm64_header,aligned
+          out=Path("output")
+          image=(out/"Image").read_bytes()
+          offset,size,flags=arm64_header(image)
+          assert offset==0x80000 and aligned(0x40080000,offset)
+          report={"text_offset":hex(offset),"effective_bytes":size,"flags":hex(flags),"image_sha256":hashlib.sha256(image).hexdigest(),"legacy_header_alignment":True,"actual_bootloader_relocation_verified":False,"physical_boot_verified":False,"flashable":False}
+          (out/"legacy-hint-contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          llvm-strings output/vmlinux | grep -Fx bootdevice
+      - name: Verify unified module dependency and CRC closure
+        run: |
+          set -euo pipefail
+          release="$(cat output/kernel.release)"
+          root="$PWD/output/module-tree"
+          mods="$root/lib/modules/$release"
+          mkdir -p "$mods/kernel" "$mods/extra/samsung"
+          cp -a output/in-tree-modules/. "$mods/kernel/"
+          cp output/samsung-modules/*.ko "$mods/extra/samsung/"
+          cp output/in-tree-module-metadata/modules.builtin{,.modinfo} "$mods/"
+          while IFS= read -r mod; do printf 'kernel/%s\n' "$mod"; done < output/in-tree-module-paths.txt > "$mods/modules.order"
+          (cd "$mods" && find extra/samsung -name '*.ko' | LC_ALL=C sort) >> "$mods/modules.order"
+          test "$(find "$mods" -name '*.ko' | wc -l)" -eq 104
+          depmod -b "$root" "$release"
+          depmod -b "$root" -e -F "$PWD/output/System.map" "$release" 2>&1 | tee output/depmod-symbols.txt
+          test ! -s output/depmod-symbols.txt
+          python3 - <<'PY'
+          import json,subprocess
+          from pathlib import Path
+          out=Path("output")
+          release=(out/"kernel.release").read_text().strip()
+          mods=out/"module-tree/lib/modules"/release
+          symvers={}
+          for p in [out/"Module.symvers",*sorted(out.glob("samsung-*.symvers"))]:
+              for line in p.read_text().splitlines():
+                  crc,name,*_=line.split()
+                  crc=int(crc,16)
+                  assert name not in symvers or symvers[name]==crc,(name,p)
+                  symvers[name]=crc
+          count=0
+          modules=sorted(mods.rglob("*.ko"))
+          assert len(modules)==104
+          for mod in modules:
+              assert subprocess.check_output(["modinfo","-F","vermagic",str(mod)],text=True).split()[0]==release
+              assert "AArch64" in subprocess.check_output(["llvm-readelf","-h",str(mod)],text=True)
+              for line in subprocess.check_output(["modprobe","--show-modversions",str(mod)],text=True).splitlines():
+                  crc,name=line.split()
+                  assert symvers.get(name)==int(crc,16),(mod,name,crc,symvers.get(name))
+                  count+=1
+          report={"kernel_release":release,"modules":len(modules),"checked_symbol_crcs":count,"same_build_native_and_samsung_modules":True,"isolated_legacy_header_hint":True,"fuelgauge_lifetime_and_calibration_gate_integrated":True,"clock_lifetime_hardened":True,"bootdevice_naming_integrated":True,"clock_ownership_gate_present":False,"charger_pd_integrated":False,"physical_boot_verified":False,"flashable":False}
+          (out/"complete-build-manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          for name in platform:s2mu106-muic s2mu106_pmeter i2c:s2mu106-fuelgauge; do
+            modprobe -C /dev/null -d "$root" -S "$release" --show-depends "$name" | tee "output/load-${name//:/-}.txt"
+          done
+          rm -rf "$root"
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p output
+          (cd output && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-legacy-header-hint-core-NOT-FLASHABLE
+          path: output/

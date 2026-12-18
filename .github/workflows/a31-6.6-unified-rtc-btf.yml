@@ -1,0 +1,126 @@
+name: A31 unified RTC and BTF kernel
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-unified-rtc-btf.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-core-NOT-FLASHABLE
+          run-id: 49295724598
+          github-token: ${{ github.token }}
+          path: core
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-rtc-alarm-NOT-FLASHABLE
+          run-id: 49300118158
+          github-token: ${{ github.token }}
+          path: rtc
+      - name: Reproduce exact tested core and RTC source
+        run: |
+          set -euo pipefail
+          mkdir -p output/test
+          for artifact in core rtc; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          printf '%s  %s\n' 01509a7eecd33291c5dadbdf5ff4f57e544ad3bb7f38307329af646b684d9430 core/unified-core.patch 18e82c0e69345682cbcbcb9ac443c653c022f8a85326f3155be32cf0e94bc252 rtc/rtc-alarm.patch | sha256sum -c -
+          python3 tools/a31_66_rtc_nvmem.py rtc output/rtc-mt6397.c output/test
+          grep -Fx 'PASS: 25650 RTC NVMEM range, mask and error cases' output/test/nvmem-test.log
+          printf '%s  %s\n' ff04391f6a0182e279a8acc90835a26cfc7818960856f728e6bdb1096eb8a843 output/rtc-mt6397.c | sha256sum -c -
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel apply --check "$PWD/core/unified-core.patch"
+          git -C kernel apply "$PWD/core/unified-core.patch"
+          git -C kernel apply --check "$PWD/rtc/rtc-alarm.patch"
+          git -C kernel apply "$PWD/rtc/rtc-alarm.patch"
+          cmp kernel/drivers/rtc/rtc-mt6397.c rtc/rtc-mt6397.c
+          cp output/rtc-mt6397.c kernel/drivers/rtc/rtc-mt6397.c
+          # The donor checkout already contains untracked board fragments.
+          # Keep those outside the tested core patch and check exact file identities.
+          paths=(drivers/clk/mediatek drivers/mmc/host/mtk-sd.c drivers/pinctrl/mediatek drivers/rtc/rtc-mt6397.c drivers/soc/mediatek/mtk-pmic-wrap.c include/dt-bindings/clock/mt6768-clk.h)
+          git -C kernel ls-files --others --exclude-standard -z -- "${paths[@]}" | xargs -0 -r git -C kernel add -N --
+          git -C kernel diff --binary -- "${paths[@]}" > output/unified-rtc-btf.patch
+          git apply --numstat output/unified-rtc-btf.patch > output/patch-paths.txt
+          { cut -f3 core/core-patch-paths.txt; printf '%s\n' drivers/rtc/rtc-mt6397.c; } | LC_ALL=C sort > output/expected-paths.txt
+          cut -f3 output/patch-paths.txt | LC_ALL=C sort > output/actual-paths.txt
+          diff -u output/expected-paths.txt output/actual-paths.txt
+          test "$(wc -l < output/patch-paths.txt)" -eq 13
+          ! grep -F 'a31-6.6/dts/' output/patch-paths.txt
+          cp core/board-fragments.patch output/board-fragments.patch
+          cp core/source-lock.txt output/source-lock.txt
+          printf '%s\n' 'unified base 49295724598' 'RTC alarm 49300118158' 'RTC NVMEM regenerated and callback-tested in this run' >> output/source-lock.txt
+      - name: Enable BTF and RTC, verify exact resolved Kconfig and link Image
+        run: |
+          set -euo pipefail
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc cpio rsync lz4 zstd kmod
+          pahole --version | tee output/pahole-version.txt
+          cp core/kernel.config kernel/.config
+          kernel/scripts/config --file kernel/.config -e RTC_DRV_MT6397 -e DEBUG_INFO_BTF -e DEBUG_INFO_BTF_MODULES -e DEBUG_INFO_COMPRESSED_NONE -d DEBUG_INFO_COMPRESSED_ZSTD -d DEBUG_INFO_COMPRESSED_ZLIB
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          cp kernel/.config output/kernel.config
+          for sym in DEBUG_INFO_BTF DEBUG_INFO_BTF_MODULES BPF BPF_SYSCALL BPF_JIT RTC_DRV_MT6397 RTC_NVMEM NVMEM MFD_MT6397 REGULATOR_MT6358 ARCH_MEDIATEK ARM_GIC_V3 IRQ_DOMAIN_HIERARCHY COMMON_CLK_MEDIATEK MMC_MTK MTK_PMIC_WRAP; do
+            grep -Fx "CONFIG_${sym}=y" kernel/.config
+          done
+          diff -u core/kernel.config output/kernel.config > output/config.delta || test "$?" -eq 1
+          make -C kernel ARCH=arm64 LLVM=1 -j"$(nproc)" Image 2>&1 | tee output/build.log
+          test -s kernel/vmlinux
+          test -s kernel/System.map
+          test -s kernel/arch/arm64/boot/Image
+          llvm-readelf -h -SW kernel/vmlinux > output/vmlinux-elf.txt
+          grep -Eq 'Machine:.*AArch64' output/vmlinux-elf.txt
+          grep -E '\.BTF[[:space:]]' output/vmlinux-elf.txt
+          llvm-nm --defined-only kernel/vmlinux > output/vmlinux-defined.txt
+          for symbol in a31_rtc_nvram_read a31_rtc_nvram_write devm_rtc_nvmem_register a31_pwrap_handoff_diagnostic msdc_drv_probe a31_native_pinctrl_driver a31_top_driver a31_apmixed_driver a31_infra_driver a31_peripheral_driver; do
+            grep -Eq "[[:space:]]${symbol}$" output/vmlinux-defined.txt
+          done
+          llvm-objcopy --dump-section .BTF=output/vmlinux.btf kernel/vmlinux output/vmlinux-copy
+          rm output/vmlinux-copy
+          python3 - <<'PY'
+          import json,struct
+          from pathlib import Path
+          data=Path("output/vmlinux.btf").read_bytes()
+          magic,version,flags,hdr,to,tl,so,sl=struct.unpack_from("<HBBIIIII",data)
+          assert magic==0xeb9f and version==1 and hdr>=24 and tl>0 and sl>0
+          assert hdr+to+tl<=len(data) and hdr+so+sl<=len(data)
+          assert data[hdr+so]==0
+          Path("output/btf-contract.json").write_text(json.dumps({"btf_bytes":len(data),"type_bytes":tl,"string_bytes":sl,"version":version,"hardware_verified":False},indent=2)+"\n")
+          PY
+          cp kernel/arch/arm64/boot/Image kernel/System.map output/
+          gzip -n -9 -c output/Image > output/Image.gz
+          gzip -dc output/Image.gz | cmp - output/Image
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          raw=Path("output/Image").read_bytes()
+          assert raw[56:60]==b"ARM\x64"
+          size=Path("output/Image.gz").stat().st_size
+          assert size<32*1024*1024
+          Path("output/image-size.json").write_text(json.dumps({"raw_bytes":len(raw),"gzip_bytes":size,"partition_bytes":32*1024*1024,"flashable":False},indent=2)+"\n")
+          PY
+          sha256sum kernel/vmlinux > output/vmlinux.sha256
+          make -s -C kernel ARCH=arm64 LLVM=1 kernelrelease > output/kernel.release
+          if test -s kernel/vmlinux.symvers; then cp kernel/vmlinux.symvers output/; fi
+          printf '%s\n' 'Full Image/BTF link with candidate RTC NVMEM. No full vendor module build, physical PWRAP/MMC/clock activation, packaging or boot test. NOT FLASHABLE.' > output/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p output
+          (cd output && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-unified-rtc-btf-NOT-FLASHABLE
+          path: output/

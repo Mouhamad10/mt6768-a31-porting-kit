@@ -1,0 +1,139 @@
+name: A31 fuel gauge calibration and bound node gate
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-fuelgauge-calibration-gate.yml
+      - tools/a31_66_fuelgauge_calibration_gate.py
+      - tools/a31_66_fuelgauge_dt_lifetime.py
+      - tools/a31_66_import_s2mu106_fuel_gauge.py
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-registered-core-NOT-FLASHABLE
+          run-id: 49467596020
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Replay exact built kernel and stock fuel-gauge input
+        run: |
+          set -euo pipefail
+          mkdir -p reports stage
+          (cd baseline && sha256sum -c SHA256SUMS)
+          tar -xzf baseline/staged-source/mfd-fuelgauge.tar.gz -C stage
+          git init stock
+          git -C stock remote add origin https://github.com/Mouhamad10/SM-A315F.git
+          git -C stock sparse-checkout init --cone
+          git -C stock sparse-checkout set drivers/battery/fuelgauge/s2mu106_fuelgauge
+          git -C stock fetch --no-tags --depth 1 --filter=blob:none origin 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          git -C stock checkout --detach FETCH_HEAD
+          test "$(git -C stock rev-parse HEAD)" = 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          fg=drivers/battery/fuelgauge/s2mu106_fuelgauge
+          cp "stock/$fg/s2mu106_fuelgauge.c" "stage/$fg/"
+          python3 tools/a31_66_import_s2mu106_fuel_gauge.py "stage/$fg/s2mu106_fuelgauge.c" stage/include/a31_samsung_power_supply_compat.h
+          cp "stage/$fg/s2mu106_fuelgauge.c" reports/before.c
+          cp "stage/$fg/s2mu106_fuelgauge.h" reports/before.h
+          python3 tools/a31_66_fuelgauge_dt_lifetime.py "stage/$fg/s2mu106_fuelgauge.c" "stage/$fg/s2mu106_fuelgauge.h"
+          cp "stage/$fg/s2mu106_fuelgauge.h" reports/
+          diff -u reports/before.c "stage/$fg/s2mu106_fuelgauge.c" > reports/dt-lifetime.c.diff || test "$?" -eq 1
+          diff -u reports/before.h "stage/$fg/s2mu106_fuelgauge.h" > reports/dt-lifetime.h.diff || test "$?" -eq 1
+          cp "stage/$fg/s2mu106_fuelgauge.c" reports/pre-calibration.c
+          python3 tools/a31_66_fuelgauge_calibration_gate.py "stage/$fg/s2mu106_fuelgauge.c"
+          diff -u reports/pre-calibration.c "stage/$fg/s2mu106_fuelgauge.c" > reports/calibration-gate.diff || test "$?" -eq 1
+          cp "stage/$fg/s2mu106_fuelgauge.c" reports/
+          git init native
+          git -C native remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C native fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C native checkout --detach FETCH_HEAD
+          test "$(git -C native rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C native apply --check "$PWD/baseline/unified-registration.patch"
+          git -C native apply "$PWD/baseline/unified-registration.patch"
+      - name: Verify explicit supply ownership and compile against matching exported ABI
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("reports/s2mu106_fuelgauge.c").read_text()
+          probe=s[s.index("static int s2mu106_fuelgauge_probe("):s.index("static const struct i2c_device_id s2mu106_fuelgauge_id[]")]
+          assert probe.count("= power_supply_register(")==1
+          assert "devm_power_supply_register(" not in probe
+          assert "if (IS_ERR(fuelgauge->psy_fg))" in probe
+          assert "ret = fuelgauge->fg_irq < 0 ? fuelgauge->fg_irq : -EINVAL;" in probe
+          assert probe.count("power_supply_unregister(fuelgauge->psy_fg);")==2
+          assert "kfree(fuelgauge->pdata)" not in probe
+          remove=s[s.index("static void s2mu106_fuelgauge_remove("):]
+          remove=remove[:remove.index("\n}\n")]
+          order=["free_irq(","cancel_delayed_work_sync(","power_supply_unregister(","wakeup_source_unregister(","kfree(fuelgauge)"]
+          assert [remove.index(x) for x in order]==sorted(remove.index(x) for x in order)
+          parse=s[s.index("static int s2mu106_fuelgauge_parse_dt("):s.index("ssize_t s2mu106_fg_show_attrs(")]
+          assert "return -EPROBE_DEFER;" in parse
+          assert "BUG();" not in parse
+          assert parse.count("devm_kzalloc(")==1
+          assert parse.count("devm_kcalloc(")==1
+          assert "if (!fuelgauge->pdata)" in probe
+          assert "fuelgauge->irq_wake_enabled = (ret == 0);" in probe
+          assert "if (fuelgauge->irq_wake_enabled)" in remove
+          assert "of_node_get(fuelgauge->i2c->dev.of_node)" in parse
+          for prop, size in {"battery,battery_table3":88,"battery,battery_table4":22,"battery,batcap":4,"battery,soc_arr_val":22,"battery,ocv_arr_val":22}.items():
+              assert f'of_property_count_u32_elems(np, "{prop}") != {size}' in parse
+          assert probe.index("fuelgauge->pdata->capacity_max <= fuelgauge->pdata->capacity_min") < probe.index("s2mu106_fg_write_and_verify_reg_byte(")
+          assert "fuelgauge->dev = &client->dev;" in probe
+          # Register I/O statements and voltage/current calibration constants are
+          # unchanged; only the DT parser and pre-initialization checks differ.
+          before=Path("reports/pre-calibration.c").read_text()
+          io=lambda x:[l.strip() for l in x.splitlines() if "s2mu106_fg_write_and_verify_reg_byte(" in l or "s2mu106_fg_read_reg_byte(" in l]
+          assert io(before)==io(s)
+          print("PASS: five required calibration array lengths, capacity validation, bound node and unchanged register I/O")
+
+          PY
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc kmod
+          cp baseline/kernel.config native/.config
+          make -C native ARCH=arm64 LLVM=1 olddefconfig
+          cmp baseline/kernel.config native/.config
+          make -C native ARCH=arm64 LLVM=1 -j2 modules_prepare
+          test "$(make -s -C native ARCH=arm64 LLVM=1 kernelrelease)" = "$(cat baseline/kernel.release)"
+          cp baseline/Module.symvers native/
+          cp baseline/vmlinux native/
+          fg="$PWD/stage/drivers/battery/fuelgauge/s2mu106_fuelgauge"
+          make -C native ARCH=arm64 LLVM=1 -j2 M="$fg" CONFIG_FUELGAUGE_S2MU106=m KBUILD_EXTRA_SYMBOLS="$PWD/baseline/samsung-mfd.symvers" KCFLAGS="-include $PWD/stage/include/a31_samsung_power_supply_compat.h -I$PWD/stage/include" modules 2>&1 | tee reports/build.log
+          cp "$fg/s2mu106_fuelgauge.ko" reports/
+          llvm-readelf -h reports/s2mu106_fuelgauge.ko | grep -E 'Machine:.*AArch64'
+          modinfo reports/s2mu106_fuelgauge.ko > reports/module.info
+          v="$(modinfo -F vermagic reports/s2mu106_fuelgauge.ko)"
+          test "${v%% *}" = "$(cat baseline/kernel.release)"
+          grep -F 'i2c:s2mu106-fuelgauge' reports/module.info
+          printf '%s\n' 'Compile and static lifecycle checks only; no hardware tests or flash permission.' > reports/status.txt
+      - name: Compile the combined lifetime and calibration fixes with stock options
+        run: |
+          set -euo pipefail
+          fg="$PWD/stage/drivers/battery/fuelgauge/s2mu106_fuelgauge"
+          age="$PWD/stage/drivers/battery/fuelgauge/s2mu106_fuelgauge_age_compile"
+          mkdir -p "$age" reports/age-compile
+          cp "$fg/"{s2mu106_fuelgauge.c,s2mu106_fuelgauge.h,Kconfig,Makefile} "$age/"
+          make -C native ARCH=arm64 LLVM=1 -j2 M="$age" CONFIG_FUELGAUGE_S2MU106=m \
+            KBUILD_EXTRA_SYMBOLS="$PWD/baseline/samsung-mfd.symvers" \
+            KCFLAGS="-include $PWD/stage/include/a31_samsung_power_supply_compat.h -I$PWD/stage/include -DCONFIG_BATTERY_AGE_FORECAST=1 -DCONFIG_FUELGAUGE_S2MU106_USE_5MILLIOHM=1" \
+            modules 2>&1 | tee reports/age-compile/build.log
+          llvm-readelf -h "$age/s2mu106_fuelgauge.ko" | grep -E 'Machine:.*AArch64'
+          modinfo "$age/s2mu106_fuelgauge.ko" > reports/age-compile/module.info
+          cmp native/.config baseline/kernel.config
+          printf '%s\n' 'Compile-only variant; not activated or packaged' > reports/age-compile/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-fuelgauge-calibration-gate-NOT-FLASHABLE
+          path: reports/

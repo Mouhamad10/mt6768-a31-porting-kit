@@ -1,0 +1,83 @@
+name: A31 current early clock ownership and storage dependency graph
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-current-clock-ownership.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-native-eint-NOT-FLASHABLE
+          run-id: 49377401340
+          github-token: ${{ github.token }}
+          path: board
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-runtime-contract-NOT-FLASHABLE
+          run-id: 49170495278
+          github-token: ${{ github.token }}
+          path: clocks
+      - name: Resolve exact storage clock IDs and updated shared resources
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          for artifact in board clocks; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          from a31_66_clock_ownership import audit as ownership
+          from a31_66_dtb_boot_deps import Fdt,provider_map,audit
+          dtb=Path("board/mt6768-a31-native-eint-candidate.dtb")
+          blob=dtb.read_bytes()
+          contract=json.loads(Path("board/contract.json").read_text())
+          pin=contract["output_sha256"]
+          assert hashlib.sha256(blob).hexdigest()==pin
+          assert contract["resource_contract_matches"]
+          f=Fdt(dtb)
+          assert audit(f)["summary"]["pass"]
+          own=ownership(blob,pin)
+          old=json.loads(Path("clocks/clock-ownership.json").read_text())
+          assert set(own["providers"])==set(old["providers"])
+          handles=provider_map(f)
+          early={"mediatek,apmixed","mediatek,topckgen","mediatek,infracfg_ao"}
+          devices={}
+          for node in ("/mmc@11230000","/mmc@11240000","/pwrap@1000d000"):
+              names=f.strings(node,"clock-names")
+              cells=f.cells(node,"clocks")
+              pos=0
+              entries=[]
+              while pos<len(cells):
+                  provider=handles[cells[pos]]
+                  width=f.cells(provider,"#clock-cells")
+                  assert len(width)==1 and 0<=width[0]<=4
+                  end=pos+1+width[0]
+                  assert end<=len(cells)
+                  entries.append({"provider":provider,"specifier":cells[pos+1:end],"compatible":f.strings(provider,"compatible"),"name":names[len(entries)]})
+                  pos=end
+              assert len(entries)==len(names)
+              devices[node]=entries
+          required=sorted({e["provider"] for entries in devices.values() for e in entries})
+          missing=[p for p in required if p not in own["providers"]]
+          shared={p:own["providers"][p] for p in required if p in own["providers"]}
+          changed=[p for p in own["providers"] if own["providers"][p]!=old["providers"][p]]
+          early_nodes=[p for p,v in own["providers"].items() if v["compatible"] in early]
+          report={"dtb_sha256":pin,"consumer_clock_specifiers":devices,"required_clock_providers":required,"providers_outside_native_inventory":missing,"required_provider_ownership":shared,"changed_ownership_since_previous_audit":changed,"early_registration_candidates":early_nodes,"additional_required_providers":[p for p in required if p not in early_nodes],"registration_allowed":False,"physical_boot_verified":False,"flashable":False}
+          Path("reports/ownership.json").write_text(json.dumps(own,indent=2)+"\n")
+          Path("reports/storage-clock-graph.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          (cd reports && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-current-storage-clock-graph-NOT-FLASHABLE
+          path: reports/

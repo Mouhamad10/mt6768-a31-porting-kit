@@ -1,0 +1,76 @@
+name: A31 EA8076 DRM backlight compile
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-ea8076-backlight-compile.yml
+      - kernel/a31-6.6/panel/a31_ea8076_backlight.c
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-ea8076-backlight-NOT-FLASHABLE
+          run-id: 49570353274
+          github-token: ${{ github.token }}
+          path: commands
+      - name: Install LLVM dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves
+      - name: Compile real EA8076 backlight against Android 6.6 DRM
+        run: |
+          set -euo pipefail
+          (cd commands && sha256sum -c SHA256SUMS)
+          mkdir evidence
+          python3 - <<'PY'
+          import json,sys
+          from pathlib import Path
+          sys.path.insert(0,"tools")
+          from a31_66_sources import load_manifest,materialize
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"]=="kernel-6.6"]
+          assert len(selected)==1
+          Path("evidence/sources.json").write_text(json.dumps(materialize(selected,Path("source-bundle")),indent=2)+"\n")
+          PY
+          kernel="$PWD/source-bundle/kernel-6.6"
+          stage="$kernel/drivers/gpu/drm/panel/a31-backlight"
+          mkdir "$stage"
+          cp kernel/a31-6.6/panel/a31_ea8076_backlight.c commands/ea8076-backlight-data.h "$stage/"
+          printf '%s\n' 'obj-y := a31_ea8076_backlight.o' > "$stage/Makefile"
+          printf '\nobj-y += a31-backlight/\n' >> "$kernel/drivers/gpu/drm/panel/Makefile"
+          make -C "$kernel" ARCH=arm64 LLVM=1 gki_defconfig
+          "$kernel/scripts/config" --file "$kernel/.config" -e DRM -e DRM_MIPI_DSI -e DRM_PANEL
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          for sym in DRM DRM_MIPI_DSI DRM_PANEL; do
+            grep -qx "CONFIG_${sym}=y" "$kernel/.config"
+          done
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 drivers/gpu/drm/panel/a31-backlight/ 2>&1 | tee evidence/compile.log
+          obj="$stage/a31_ea8076_backlight.o"
+          test -s "$obj"
+          llvm-readelf -h "$obj" | tee evidence/elf.txt
+          grep -Eq 'Machine:.*AArch64' evidence/elf.txt
+          llvm-nm --defined-only "$obj" | tee evidence/defined.txt
+          llvm-nm --undefined-only "$obj" | tee evidence/undefined.txt
+          for sym in a31_ea8076_set_otp a31_ea8076_read_otp a31_ea8076_apply_backlight; do
+            grep -Eq "[[:space:]]T[[:space:]]$sym\$" evidence/defined.txt
+          done
+          for sym in mipi_dsi_dcs_write_buffer mipi_dsi_dcs_read mipi_dsi_set_maximum_return_packet_size; do
+            grep -Eq "[[:space:]]U[[:space:]]$sym\$" evidence/undefined.txt
+          done
+          cp "$obj" "$stage/a31_ea8076_backlight.c" "$stage/ea8076-backlight-data.h" "$kernel/.config" evidence/
+          printf '%s\n' 'ARM64 compile-only backlight component. Includes exact-length panel ID and ELVSS OTP read; requires physical validation and serialized caller. No panel registration, power/reset or hardware test. NOT FLASHABLE.' > evidence/README.txt
+          (cd evidence && sha256sum * .config > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-ea8076-backlight-compile-NOT-FLASHABLE
+          path: evidence/
+          include-hidden-files: true
+          if-no-files-found: error

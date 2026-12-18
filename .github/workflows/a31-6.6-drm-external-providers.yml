@@ -1,0 +1,77 @@
+name: A31 native DRM composite external provider audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-drm-external-providers.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-native-drm-composite-NOT-FLASHABLE
+          run-id: 49591446727
+          github-token: ${{ github.token }}
+          path: drm
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-native-storage-image-NOT-FLASHABLE
+          run-id: 49565450105
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Resolve actual composite external symbols against native exports and baseline
+        run: |
+          set -euo pipefail
+          for d in drm baseline; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          sudo apt-get update
+          sudo apt-get install -y llvm
+          mkdir evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import collections,json,re,subprocess
+          from pathlib import Path
+          from a31_66_sources import load_manifest,materialize
+          p=Path("drm/mediatek-drm.o")
+          assert p.is_file()
+          raw=subprocess.check_output(["llvm-nm","--undefined-only",str(p)],text=True)
+          required={l.split()[-1] for l in raw.splitlines() if l.split() and l.split()[0]=="U"}
+          weak={l.split()[-1] for l in raw.splitlines() if l.split() and l.split()[0] in ("w","v")}
+          assert "mtk_smi_dbg_hang_detect" in required
+          base={f[-1] for l in Path("baseline/System.map").read_text().splitlines() if len(f:=l.split())==3 and f[1].isupper()}
+          symvers=Path("baseline/Module.symvers")
+          exported={f[1] for l in symvers.read_text().splitlines() if len(f:=l.split())>=4} if symvers.is_file() else set()
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(selected)==2
+          materialize(selected,Path("source-bundle"))
+          missing=required-base
+          providers=collections.defaultdict(list)
+          for name in ("kernel-6.6","kernel-modules-6.6"):
+              tree=Path("source-bundle")/name
+              proc=subprocess.run(["git","-C",str(tree),"grep","-n","-E",r"EXPORT_SYMBOL(_GPL|_NS|_NS_GPL)?\s*\(","--","*.c","*.h"],text=True,capture_output=True,check=True)
+              for row in proc.stdout.splitlines():
+                  path,line,code=row.split(":",2)
+                  m=re.search(r"EXPORT_SYMBOL(?:_GPL|_NS|_NS_GPL)?\s*\(\s*(\w+)",code)
+                  if m and m[1] in required:
+                      providers[m[1]].append({"tree":name,"path":path,"line":int(line),"dummy_path":bool(re.search(r"dummy|stub",path,re.I))})
+          groups=collections.defaultdict(set)
+          for sym in missing:
+              for hit in providers[sym]:
+                  if not hit["dummy_path"]:
+                      groups[hit["tree"]+"/"+hit["path"]].add(sym)
+          report={"required":sorted(required),"weak":sorted(weak),"baseline_global":sorted(required&base),"baseline_exported":sorted(required&exported),"missing_from_baseline":sorted(missing),"native_export_candidates":dict(providers),"provider_groups":{k:sorted(v) for k,v in groups.items()},"no_non_dummy_export_candidate":sorted(s for s in missing if not any(not h["dummy_path"] for h in providers[s])),"baseline_run":49565450105,"composite_run":49591446727,"full_link_verified":False,"flashable":False}
+          Path("evidence/drm-external-providers.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps({"required":len(required),"baseline_global":len(required&base),"baseline_exported":len(required&exported),"missing_from_baseline":len(missing),"provider_groups":{k:len(v) for k,v in sorted(groups.items(),key=lambda x:-len(x[1]))},"no_non_dummy_export_candidate":report["no_non_dummy_export_candidate"]},indent=2))
+          PY
+          (cd evidence && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-drm-external-providers-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

@@ -1,0 +1,115 @@
+name: A31 explicit MT6768 wrapper compile candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-compile-candidate.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: delivery
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-register-map-candidate-NOT-FLASHABLE
+          run-id: 49534167518
+          github-token: ${{ github.token }}
+          path: map
+      - name: Prepare stock-backed register candidate without enabling hardware binding
+        run: |
+          set -euo pipefail
+          for d in delivery map; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p kernel-src evidence
+          tar -xzf delivery/source/a31-linux-6.6-legacy-hint-source.tar.gz -C kernel-src
+          test -f kernel-src/Makefile
+          cp delivery/kernel/kernel.config kernel-src/.config
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/misc/mediatek/pmic_wrap/mt6768/pwrap_hal.h -o stock.h
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/misc/mediatek/pmic_wrap/mt6768/pwrap_hal.c -o stock.c
+          echo 'f588a8479c572d2774e961562635730a088adc71dae3de415f8898ecd1283768  stock.h' | sha256sum -c -
+          echo '6f8466dce3436ea146ba03d46e7f1de2b25a88ca1acc88e517bf718b129b1876  stock.c' | sha256sum -c -
+          python3 - <<'PY'
+          import difflib,hashlib,json,re
+          from pathlib import Path
+          p=Path("kernel-src/drivers/soc/mediatek/mtk-pmic-wrap.c")
+          old=p.read_text()
+          h=Path("stock.h").read_text()
+          c=Path("stock.c").read_text()
+          stock={k:int(v,16) for k,v in re.findall(r"#define\s+PMIC_WRAP_(\w+)\s+\(\(UINT32P\)\(PMIC_WRAP_BASE\s*\+\s*(0[xX][0-9a-fA-F]+)\)\)",h)}
+          match=re.search(r"static\s+(?:const\s+)?(?:int|u32|unsigned\s+int)\s+mt8183_regs\s*\[[^\]]*\]\s*=\s*\{(.*?)\};",old,re.S)
+          assert match
+          donor={k:int(v,16) for k,v in re.findall(r"\[PWRAP_(\w+)\]\s*=\s*(0[xX][0-9a-fA-F]+)",match.group(1))}
+          aliases={"HIPRIO_ARB_EN":"HPRIO_ARB_EN","INT_CLR":"INT0_CLR","INT_EN":"INT0_EN","INT_FLG":"INT0_FLG","WDT_SRC_EN":"WDT_SRC_EN_0"}
+          assert len(donor)==48 and set(donor)-set(stock)==set(aliases)
+          candidate={k:stock[aliases.get(k,k)] for k in donor}
+          assert candidate==donor
+          for alias in aliases.values():
+              assert "PMIC_WRAP_"+alias in c
+          assert len(set(candidate.values()))==len(candidate)
+          assert all(0<=v<0x1000 and v%4==0 for v in candidate.values())
+          table="\n\n/* A31 MT6768 stock-backed register layout, compile-only until\n * clock, interrupt-bank and initialization semantics are reviewed.\n * No OF match entry or probe path is enabled by this patch.\n */\nstatic const int mt6768_regs_candidate[] __maybe_unused = {\n"
+          table+="".join(f"\t[PWRAP_{k}] = 0x{v:x},\n" for k,v in candidate.items())+"};"
+          new=old[:match.end()]+table+old[match.end():]
+          assert new.count('mediatek,mt6768-pwrap')==old.count('mediatek,mt6768-pwrap')
+          assert not re.search(r'\.compatible\s*=\s*"mediatek,mt6768-pwrap"',new)
+          assert new[:match.end()]==old[:match.end()] and new[match.end()+len(table):]==old[match.end():]
+          print("Existing MT6768 references:", [l for l in old.splitlines() if "mediatek,mt6768-pwrap" in l])
+          p.write_text(new)
+          out=Path("evidence")
+          path="drivers/soc/mediatek/mtk-pmic-wrap.c"
+          (out/"mt6768-pwrap-compile-candidate.patch").write_text("".join(difflib.unified_diff(old.splitlines(True),new.splitlines(True),fromfile="a/"+path,tofile="b/"+path)))
+          # Capture native assumptions needed before enabling a probe.
+          pattern=re.compile(r"mt8183|PWRAP_CAP_|PWRAP_WACS2_|PWRAP_GET_|devm_clk_get|clk_bulk|reset_control|of_platform_populate|platform_get_irq|devm_request_irq|pwrap_init\(")
+          lines=old.splitlines()
+          selected=[{"line":i+1,"text":l} for i,l in enumerate(lines) if pattern.search(l)]
+          (out/"native-wrapper-contract-excerpts.json").write_text(json.dumps(selected,indent=2)+"\n")
+          fields=[l.strip() for l in h.splitlines() if re.match(r"#define\s+(GET_WACS2_(FSM|RDATA|INIT_DONE2|HARB_EN)|GET_SYNC_IDLE2)\(",l)]
+          assert len(fields)==5
+          report={"target":"SM-A315F","stock_backed_registers":len(candidate),"renamed_registers":aliases,"stock_wacs2_fields":fields,"candidate_source_sha256":hashlib.sha256(new.encode()).hexdigest(),"of_match_enabled":False,"hardware_binding_enabled":False,"interrupt_bank_semantics_verified":False,"clock_ownership_verified":False,"flashable":False}
+          (out/"candidate-manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          for row in selected:
+              print(row["line"],row["text"])
+          PY
+      - name: Compile modified wrapper translation unit with matched ARM64 configuration
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc
+          make -C kernel-src ARCH=arm64 LLVM=1 olddefconfig
+          cmp delivery/kernel/kernel.config kernel-src/.config
+          make -C kernel-src ARCH=arm64 LLVM=1 -j"$(nproc)" drivers/soc/mediatek/mtk-pmic-wrap.o 2>&1 | tee evidence/compile.log
+          cp kernel-src/drivers/soc/mediatek/mtk-pmic-wrap.o evidence/
+          llvm-readelf -h evidence/mtk-pmic-wrap.o | tee evidence/elf-header.txt
+          grep -E 'Machine:.*AArch64' evidence/elf-header.txt
+          python3 - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          p=Path("evidence/candidate-manifest.json")
+          m=json.loads(p.read_text())
+          m["arm64_translation_unit_compiled"]=True
+          m["object_sha256"]=hashlib.sha256(Path("evidence/mtk-pmic-wrap.o").read_bytes()).hexdigest()
+          p.write_text(json.dumps(m,indent=2)+"\n")
+          print(json.dumps(m,indent=2))
+          PY
+      - name: Record output checksums
+        if: always()
+        run: |
+          mkdir -p evidence
+          (cd evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-pwrap-compile-candidate-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

@@ -1,0 +1,274 @@
+name: A31 storage Image with ACK DRM helpers
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-storage-drm-helpers.yml
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ARM64 LLVM build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang llvm lld flex bison libelf-dev libssl-dev dwarves kmod
+      - name: Materialize locked kernel and platform sources
+        run: |
+          python3 - <<'PY'
+          import sys,json
+          from pathlib import Path
+          sys.path.insert(0,"tools")
+          from a31_66_sources import load_manifest,materialize
+          lock=load_manifest(Path("sources/a31-6.6.lock.json"))
+          sources=[s for s in lock if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(sources)==2
+          Path("evidence").mkdir()
+          Path("evidence/sources.json").write_text(json.dumps(materialize(sources,Path("source-bundle")),indent=2)+"\n")
+          PY
+      - name: Integrate native MMC clock PWRAP and PINCTRL EINT into A31 GKI
+        run: |
+          set -euo pipefail
+          kernel="$PWD/source-bundle/kernel-6.6"
+          donor="$PWD/source-bundle/kernel-modules-6.6"
+          source="$donor/drivers/soc/mediatek/mtk-pmic-wrap.c"
+          test "$(sha256sum "$source" | cut -d' ' -f1)" = 0237268b9d355fce8ac61b17ddb4016a9ecb1dabad3dfb75e9489da91d5c0e81
+          grep -Fq '"mediatek,mt6768-pwrap"' "$source"
+          grep -Fq '"mediatek,mt6358"' "$source"
+          pin="$donor/drivers/pinctrl/mediatek"
+          parent="$kernel/drivers/pinctrl/mediatek"
+          stage="$parent/a31-native"
+          test ! -e "$stage"
+          mkdir "$stage"
+          # Keep a single MediaTek pinctrl implementation in this A31-only
+          # disposable kernel. The ordinary GKI build remains unchanged.
+          for src in pinctrl-mt6768 pinctrl-paris pinctrl-mtk-common-v2 mtk-eint; do
+            test -s "$pin/$src.c"
+            cp "$pin/$src.c" "$stage/"
+          done
+          cp "$pin/"*.h "$stage/"
+          # Use the real native GPIO diagnostic provider required by MMC.
+          test "$(sha256sum "$pin/pinctrl-mtk-common-v2_debug.c" | cut -d' ' -f1)" = a4bc59bafb58d18534f286a03ad003390dde731d072140286e65c44349e4f5a3
+          grep -Fq 'EXPORT_SYMBOL_GPL(gpio_dump_regs_range)' "$pin/pinctrl-mtk-common-v2_debug.c"
+          grep -Fq 'obj-y += pinctrl-paris.o pinctrl-mtk-common-v2_debug.o' "$pin/Makefile"
+          cp "$pin/pinctrl-mtk-common-v2_debug.c" "$stage/"
+          grep -Fq 'CONFIG_DEVICE_MODULES_EINT_MTK' "$stage/mtk-eint.h"
+          mapfile -t binding < <(grep -rlE '^#define[[:space:]]+MTK_PULL_SET_RSEL_MAX[[:space:]]' "$donor/include/dt-bindings" | sort)
+          test "${#binding[@]}" -eq 1
+          binding_header="${binding[0]}"
+          sha256sum "$binding_header" > evidence/rsel-binding.sha256
+          # Import a real Kconfig selection, not the object-probe -D alias.
+          python3 - "$parent" "$donor" <<'PY'
+          import sys,re
+          from pathlib import Path
+          p,d=map(Path,sys.argv[1:])
+          assert not re.search(r"(?m)^\s*(?:menu)?config\s+DEVICE_MODULES_EINT_MTK\b",(p/"Kconfig").read_text())
+          candidates=[x for x in (d/"drivers/pinctrl").rglob("Kconfig*") if x.is_file() and re.search(r"(?m)^\s*(?:menu)?config\s+DEVICE_MODULES_EINT_MTK\b",x.read_text(errors="replace"))]
+          assert candidates
+          Path("evidence/eint-donor-kconfig.txt").write_text("\n".join(x.read_text() for x in candidates))
+          k=p/"Kconfig"
+          k.write_text(k.read_text()+"\nconfig PINCTRL_A31_MT6768\n\tbool \"A31 MT6768 native pinctrl integration test\"\n\tdepends on ARCH_MEDIATEK && PINCTRL\n\tselect DEVICE_MODULES_EINT_MTK\n\nconfig DEVICE_MODULES_EINT_MTK\n\tbool\n")
+          m=p/"Makefile"
+          m.write_text("ifeq ($(CONFIG_PINCTRL_A31_MT6768),y)\nobj-y += a31-native/\nelse\n"+m.read_text()+"\nendif\n")
+          PY
+          printf '%s\n' 'obj-y := pinctrl-mt6768.o pinctrl-paris.o pinctrl-mtk-common-v2.o mtk-eint.o pinctrl-mtk-common-v2_debug.o' > "$stage/Makefile"
+          printf 'ccflags-y += -include %s -I%s -I%s -I%s -I%s\n' "$binding_header" "$pin" "$donor/include" "$parent" "$kernel/drivers/pinctrl" >> "$stage/Makefile"
+          sha256sum "$stage/"*.c "$stage/"*.h > evidence/pinctrl-source.sha256
+          # Select the coherent donor clock framework exclusively for this
+          # experimental A31 build. ACK and donor helper ABIs must not mix.
+          clock="$donor/drivers/clk/mediatek"
+          clk_parent="$kernel/drivers/clk/mediatek"
+          clk_stage="$clk_parent/a31-native"
+          mkdir "$clk_stage"
+          test "$(sha256sum "$clock/clk-mt6768.c" | cut -d' ' -f1)" = 39f9a9e0098983cd9d7264b823442b2c17a99c754b8bdb864bb2b1072b536eeb
+          test "$(sha256sum "$donor/include/dt-bindings/clock/mt6768-clk.h" | cut -d' ' -f1)" = eea69cc2653d2c4acfaff2cd05534c1f3d6d6a148917e8060729c1f56a668145
+          python3 tools/a31_66_clock_abi.py --donor "$clock" --kernel "$clk_parent" --out evidence/clock-abi.json --report-only
+          for src in clk-mt6768 clk-mtk clk-gate clk-mux clk-pll; do
+            test -s "$clock/$src.c"
+            cp "$clock/$src.c" "$clk_stage/"
+          done
+          cp "$clock/"*.h "$clk_stage/"
+          printf '%s\n' 'obj-y := clk-mt6768.o clk-mtk.o clk-gate.o clk-mux.o clk-pll.o' > "$clk_stage/Makefile"
+          python3 - "$clk_parent" <<'PY'
+          import sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          k=p/"Kconfig"
+          k.write_text(k.read_text()+"\nconfig COMMON_CLK_A31_MT6768\n\tbool \"A31 native MT6768 clock framework integration test\"\n\tdepends on ARCH_MEDIATEK && COMMON_CLK_MEDIATEK\n")
+          m=p/"Makefile"
+          m.write_text("ifeq ($(CONFIG_COMMON_CLK_A31_MT6768),y)\nobj-y += a31-native/\nelse\n"+m.read_text()+"\nendif\n")
+          PY
+          sha256sum "$clk_stage/"*.c "$clk_stage/"*.h > evidence/clock-source.sha256
+          # Use the exact native MT6768 MMC driver, with its companion debug
+          # implementation. Do not register the generic ACK mtk-sd alongside it.
+          host="$donor/drivers/mmc/host"
+          mmc_parent="$kernel/drivers/mmc/host"
+          mmc_stage="$mmc_parent/a31-native"
+          mkdir "$mmc_stage"
+          grep -Fq '"mediatek,mt6768-mmc"' "$host/mtk-mmc.c"
+          grep -Eq 'CONFIG_DEVICE_MODULES_MMC_MTK_PRO.*mtk-mmc[.]o' "$host/Makefile"
+          cp "$host/mtk-mmc.c" "$host/mtk-mmc-dbg.c" "$host/"*.h "$mmc_stage/"
+          python3 - "$host" "$mmc_parent" "$mmc_stage" <<'PY'
+          import difflib,re,sys
+          from pathlib import Path
+          host,parent,stage=map(Path,sys.argv[1:])
+          k=parent/"Kconfig"
+          match=re.search(r"(?m)^config DEVICE_MODULES_MMC_DEBUG\s*\n[\s\S]*?(?=^config |\Z)",(host/"Kconfig").read_text())
+          assert match and "depends on MMC != n" in match.group()
+          assert not re.search(r"(?m)^config DEVICE_MODULES_MMC_DEBUG\b",k.read_text())
+          k.write_text(k.read_text()+"\n"+match.group()+"\nconfig MMC_A31_MT6768\n\tbool \"A31 MT6768 native MMC integration test\"\n\tdepends on MMC=y && ARCH_MEDIATEK\n\tselect DEVICE_MODULES_MMC_DEBUG\n\tselect MMC_CQHCI\n")
+          m=parent/"Makefile"
+          old=m.read_text()
+          pattern=r"(?m)^obj-\$\(CONFIG_MMC_MTK\)[ \t]*\+=[ \t]*mtk-sd[.]o[ \t]*$"
+          new,n=re.subn(pattern,lambda x:"ifeq ($(CONFIG_MMC_A31_MT6768),y)\nobj-y += a31-native/\nelse\n"+x.group()+"\nendif",old)
+          assert n==1,n
+          m.write_text(new)
+          p=stage/"mtk-mmc-dbg.c"
+          before=p.read_text()
+          after,n=re.subn(r'(?m)^(static\s+)(void\s+cqhci_prep_task_desc_dbg\s*\()',r'\1__maybe_unused \2',before)
+          assert n==1,n
+          p.write_text(after)
+          Path("evidence/mmc-debug-unused.patch").write_text("".join(difflib.unified_diff(before.splitlines(True),after.splitlines(True),fromfile="donor/mtk-mmc-dbg.c",tofile="a31/mtk-mmc-dbg.c")))
+          PY
+          printf '%s\n' 'obj-y := mtk-mmc.o mtk-mmc-dbg.o' > "$mmc_stage/Makefile"
+          sha256sum "$mmc_stage/"*.c "$mmc_stage/"*.h > evidence/mmc-source.sha256
+          # Close the nine remaining original DRM imports with actual ACK
+          # providers selected through Kconfig. Keep storage integration intact.
+          python3 - "$kernel" <<'PY'
+          import re,sys,json
+          from pathlib import Path
+          k=Path(sys.argv[1])
+          symbols=("DRM_DISPLAY_HELPER","DRM_DISPLAY_DP_HELPER","DRM_GEM_DMA_HELPER")
+          declarations={}
+          for p in (k/"drivers/gpu/drm").rglob("Kconfig*"):
+              if not p.is_file(): continue
+              for sym in symbols:
+                  m=re.search(r'(?m)^(?:menu)?config[ \t]+'+sym+r'[ \t]*\n.*?(?=^(?:menuconfig|config|choice|endchoice|if|endif|menu|endmenu|source|comment)\b|\Z)',p.read_text(),re.S|re.M)
+                  if m: declarations[sym]={"path":str(p.relative_to(k)),"text":m.group()}
+          assert set(declarations)==set(symbols),declarations
+          p=k/"drivers/gpu/drm/Kconfig"
+          p.write_text(p.read_text()+"\nconfig A31_DRM_ACK_HELPERS\n\tbool \"A31 DRM native helper integration probe\"\n\tdepends on DRM=y\n"+"".join("\tselect "+sym+"\n" for sym in symbols))
+          Path("evidence/ack-drm-helper-kconfig.json").write_text(json.dumps(declarations,indent=2)+"\n")
+          print(json.dumps(declarations,indent=2))
+          PY
+          make -C "$kernel" ARCH=arm64 LLVM=1 gki_defconfig
+          "$kernel/scripts/kconfig/merge_config.sh" -m -O "$kernel" "$kernel/.config" \
+            "$PWD/configs/a31_6.6_ebpf.fragment" "$PWD/configs/a31_6.6_boot.fragment" "$PWD/configs/a31_6.6_storage.fragment"
+          "$kernel/scripts/config" --file "$kernel/.config" -e PM_SLEEP -e PM_WAKELOCKS -e PINCTRL_A31_MT6768 -e COMMON_CLK_A31_MT6768 -e MMC_A31_MT6768 -e DRM -e A31_DRM_ACK_HELPERS
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          for symbol in DRM A31_DRM_ACK_HELPERS DRM_DISPLAY_HELPER DRM_DISPLAY_DP_HELPER DRM_GEM_DMA_HELPER; do
+            grep -qx "CONFIG_$symbol=y" "$kernel/.config"
+          done
+          # PWRAP is an early storage dependency, not a late loadable module.
+          for symbol in MTK_PMIC_WRAP MFD_MT6397 REGULATOR_MT6358 MMC_MTK PINCTRL_A31_MT6768 DEVICE_MODULES_EINT_MTK COMMON_CLK_A31_MT6768 MMC_A31_MT6768 DEVICE_MODULES_MMC_DEBUG MMC_CQHCI; do
+            grep -qx "CONFIG_${symbol}=y" "$kernel/.config"
+          done
+          mapfile -t aee < <(find "$donor" -type f -path '*/mt-plat/aee.h' | sort)
+          test "${#aee[@]}" -eq 1
+          aee_include="$(dirname "$(dirname "${aee[0]}")")"
+          sha256sum "${aee[0]}" > evidence/aee-header.sha256
+          mapfile -t rpmb < <(find "$donor" -type f -name rpmb-mtk.h | sort)
+          test "${#rpmb[@]}" -eq 1
+          rpmb_include="$(dirname "${rpmb[0]}")"
+          sha256sum "${rpmb[0]}" > evidence/rpmb-header.sha256
+          printf 'ccflags-y += -include %s -I%s -I%s -I%s -I%s -I%s\n' "$host/mtk-mmc-dbg.h" "$host" "$donor/include" "$aee_include" "$mmc_parent" "$rpmb_include" >> "$mmc_stage/Makefile"
+          git -C "$kernel" diff -- drivers/mmc/host > evidence/mmc-kbuild.patch
+          cp "$mmc_stage/Makefile" evidence/mmc-native.Makefile
+          printf 'ccflags-y += -I%s -I%s -I%s\n' "$clock" "$donor/include" "$aee_include" >> "$clk_stage/Makefile"
+          git -C "$kernel" diff -- drivers/clk/mediatek > evidence/clock-kbuild.patch
+          cp "$clk_stage/Makefile" evidence/clock-native.Makefile
+          target="$kernel/drivers/soc/mediatek/mtk-pmic-wrap.c"
+          test "$(sha256sum "$target" | cut -d' ' -f1)" = ca9acc633b81d35742530e1ba7437d646fba63f63032931cd144a57cbbc66c0e
+          grep -Eq 'CONFIG_MTK_PMIC_WRAP.*mtk-pmic-wrap[.]o' "$kernel/drivers/soc/mediatek/Makefile"
+          # Replace the single generic implementation in a disposable checkout;
+          # do not add a duplicate platform driver or change clock review gates.
+          cp "$source" "$target"
+          printf '\nCFLAGS_mtk-pmic-wrap.o += -I%s -I%s -I%s\n' "$donor/include" "$donor/drivers/soc/mediatek" "$aee_include" >> "$kernel/drivers/soc/mediatek/Makefile"
+          git -C "$kernel" diff --stat > evidence/source-diff-stat.txt
+          git -C "$kernel" diff -- drivers/soc/mediatek > evidence/pwrap-integration.patch
+          git -C "$kernel" diff -- drivers/pinctrl/mediatek > evidence/pinctrl-kbuild.patch
+          cp "$stage/Makefile" evidence/pinctrl-native.Makefile
+          cp "$kernel/.config" evidence/gki.config
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 drivers/pinctrl/mediatek/a31-native/ 2>&1 | tee evidence/pinctrl-builtin.log
+          test -s "$stage/built-in.a"
+          llvm-ar t "$stage/built-in.a" | tee evidence/pinctrl-archive.txt
+          for obj in pinctrl-mt6768 pinctrl-paris pinctrl-mtk-common-v2 mtk-eint pinctrl-mtk-common-v2_debug; do
+            grep -Eq "(^|/)$obj[.]o$" evidence/pinctrl-archive.txt
+          done
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 drivers/clk/mediatek/a31-native/ 2>&1 | tee evidence/clock-builtin.log
+          test -s "$clk_stage/built-in.a"
+          llvm-ar t "$clk_stage/built-in.a" | tee evidence/clock-archive.txt
+          for obj in clk-mt6768 clk-mtk clk-gate clk-mux clk-pll; do
+            grep -Eq "(^|/)$obj[.]o$" evidence/clock-archive.txt
+          done
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 drivers/mmc/host/a31-native/ 2>&1 | tee evidence/mmc-builtin.log
+          llvm-ar t "$mmc_stage/built-in.a" | tee evidence/mmc-archive.txt
+          for obj in mtk-mmc mtk-mmc-dbg; do
+            grep -Eq "(^|/)$obj[.]o$" evidence/mmc-archive.txt
+            llvm-nm --undefined-only "$mmc_stage/$obj.o" > "evidence/$obj.undefined.txt"
+          done
+          llvm-nm --defined-only "$stage/pinctrl-mtk-common-v2_debug.o" > evidence/gpio-debug-defined.txt
+          grep -Eq '[[:space:]]T[[:space:]]gpio_dump_regs_range$' evidence/gpio-debug-defined.txt
+          llvm-nm --undefined-only "$stage/pinctrl-mtk-common-v2_debug.o" > evidence/gpio-debug-unresolved.txt
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 Image vmlinux modules 2>&1 | tee evidence/build.log
+          image="$kernel/arch/arm64/boot/Image"
+          test -s "$image"
+          test "$(od -An -tx1 -j 56 -N 4 "$image" | tr -d ' \n')" = 41524d64
+          test -s "$kernel/vmlinux"
+          test -s "$kernel/System.map"
+          test -s "$kernel/Module.symvers"
+          llvm-readelf -h "$kernel/vmlinux" | tee evidence/vmlinux-elf.txt
+          grep -Eq 'Machine:.*AArch64' evidence/vmlinux-elf.txt
+          grep -E 'pwrap_(probe|mt6768|driver)' "$kernel/System.map" > evidence/pwrap-symbols.txt
+          strings "$kernel/vmlinux" > "$RUNNER_TEMP/a31-vmlinux-strings.txt"
+          grep -Fx 'mediatek,mt6768-pwrap' "$RUNNER_TEMP/a31-vmlinux-strings.txt" > evidence/pwrap-compatible.txt
+          grep -Fx 'mediatek,mt6768-pinctrl' "$RUNNER_TEMP/a31-vmlinux-strings.txt" > evidence/pinctrl-compatible.txt
+          for sym in mtk_eint_do_init mtk_eint_find_irq mtk_paris_pinctrl_probe; do
+            grep -E "[[:space:]]$sym$" "$kernel/System.map" >> evidence/pinctrl-linked-symbols.txt
+          done
+          for sym in mtk_alloc_clk_data mtk_clk_register_gates mtk_clk_register_plls; do
+            grep -E "[[:space:]]$sym$" "$kernel/System.map" >> evidence/clock-linked-symbols.txt
+          done
+          # Require real MT6768 clock compatible strings in the linked ELF.
+          python3 - "$clk_stage/clk-mt6768.c" "$RUNNER_TEMP/a31-vmlinux-strings.txt" <<'PY'
+          import re,sys,json
+          from pathlib import Path
+          src,strings=map(Path,sys.argv[1:])
+          matches=sorted(set(re.findall(r'"(mediatek,mt6768-[^"]+)"',src.read_text())))
+          assert matches
+          linked=set(strings.read_text().splitlines())
+          missing=sorted(set(matches)-linked)
+          Path("evidence/clock-linked-compatibles.json").write_text(json.dumps({"source_compatibles":matches,"missing":missing,"flashable":False},indent=2)+"\n")
+          assert not missing,missing
+          PY
+          grep -Fx 'mediatek,mt6768-mmc' "$RUNNER_TEMP/a31-vmlinux-strings.txt" > evidence/mmc-compatible.txt
+          for sym in mmc_dbg_register msdc_dump_info cqhci_irq gpio_dump_regs_range; do
+            grep -E "[[:space:]]$sym$" "$kernel/System.map" >> evidence/mmc-linked-symbols.txt
+          done
+          python3 - "$kernel" <<'PY'
+          import json,sys
+          from pathlib import Path
+          k=Path(sys.argv[1])
+          required={"drm_dp_aux_init","drm_dp_aux_register","drm_dp_channel_eq_ok","drm_dp_clock_recovery_ok","drm_dp_dpcd_read","drm_dp_dpcd_write","drm_dp_link_train_channel_eq_delay","drm_dp_link_train_clock_recovery_delay","drm_gem_dma_vm_ops"}
+          linked={f[-1] for l in (k/"System.map").read_text().splitlines() if len(f:=l.split())==3 and f[1].isupper()}
+          exported={f[1] for l in (k/"Module.symvers").read_text().splitlines() if len(f:=l.split())>=4}
+          report={"required":sorted(required),"linked":sorted(required&linked),"exported":sorted(required&exported),"missing_link":sorted(required-linked),"missing_export":sorted(required-exported),"flashable":False}
+          Path("evidence/ack-drm-helpers.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert required<=linked and required<=exported,report
+          PY
+          cp "$image" "$kernel/System.map" "$kernel/Module.symvers" evidence/
+          cp "$kernel/include/config/kernel.release" evidence/
+          sha256sum "$kernel/vmlinux" > evidence/vmlinux.sha256
+          printf '%s\n' 'A31-only MMC, Clock, PWRAP, PINCTRL/EINT and ACK DRM helper built-in link test; native display module is not integrated; no reviewed board DT, clock ownership, handoff or physical boot validation. NOT FLASHABLE.' > evidence/README.txt
+          (cd evidence && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-storage-drm-helpers-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

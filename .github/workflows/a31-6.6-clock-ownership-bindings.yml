@@ -1,0 +1,83 @@
+name: A31 early clock shared-window driver binding audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-clock-ownership-bindings.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-registered-source-NOT-FLASHABLE
+          run-id: 49470867202
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-registered-core-NOT-FLASHABLE
+          run-id: 49467596020
+          github-token: ${{ github.token }}
+          path: kernel
+      - name: Resolve shared MMIO compatible strings to exact source and built ELF symbols
+        run: |
+          set -euo pipefail
+          mkdir -p tree reports
+          for d in source kernel; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          tar -xzf source/a31-linux-6.6-registered-source.tar.gz -C tree
+          cmp source/kernel.config kernel/kernel.config
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,re
+          from pathlib import Path
+          from a31_66_clock_ownership import audit
+          tree=Path("tree")
+          out=Path("reports")
+          dt=Path("kernel/board/mt6768-a31-native-eint-candidate.dtb").read_bytes()
+          pin=json.loads(Path("kernel/board/contract.json").read_text())["output_sha256"]
+          own=audit(dt,pin)
+          early={"mediatek,topckgen","mediatek,infracfg_ao","mediatek,apmixed"}
+          candidates={}
+          for p,v in own["providers"].items():
+              if v["compatible"] not in early: continue
+              for other in v["shared_root_windows"]+v["shared_soc_windows"]:
+                  candidates.setdefault(other["node"],set()).update(other["compatible"])
+          wanted={c for cs in candidates.values() for c in cs}
+          matches={c:[] for c in wanted}
+          symbols={line.split()[-1] for line in Path("kernel/System.map").read_text().splitlines() if len(line.split())>=3}
+          cfg={}
+          for line in Path("kernel/kernel.config").read_text().splitlines():
+              if line.startswith("CONFIG_") and "=" in line:
+                  k,v=line.split("=",1);cfg[k]=v
+          for folder in ("drivers","arch/arm64","kernel","sound"):
+              for path in (tree/folder).rglob("*.c"):
+                  if path.is_symlink():continue
+                  s=path.read_text(errors="replace")
+                  for c in wanted:
+                      if '"'+c+'"' not in s:continue
+                      lines=[i for i,l in enumerate(s.splitlines(),1) if '"'+c+'"' in l]
+                      table_names=re.findall(r'\bof_device_id\s+(\w+)\s*\[\s*\]\s*=',s)
+                      linked=[t for t in table_names if t in symbols or "__mod_of__"+t+"_device_table" in symbols]
+                      makefiles=[]
+                      for mf in (path.parent/"Makefile",path.parent/"Kbuild"):
+                          if mf.is_file():
+                              for l in mf.read_text(errors="replace").splitlines():
+                                  if path.stem+".o" in l:
+                                      keys=re.findall(r'CONFIG_[A-Za-z0-9_]+',l)
+                                      makefiles.append({"line":l,"config":{k:cfg.get(k,"not_set") for k in keys}})
+                      matches[c].append({"path":str(path.relative_to(tree)),"lines":lines,"of_tables_in_same_file":table_names,"linked_table_symbols":linked,"local_build_rules":makefiles})
+          report={"dtb_sha256":pin,"candidate_shared_nodes":{k:sorted(v) for k,v in candidates.items()},"source_matches":matches,"no_literal_match":sorted(c for c,v in matches.items() if not v),"scope":"exact built kernel source; literal matching and ELF evidence are not proof of absence of a driver; external modules not searched","registration_allowed":False,"hardware_verified":False,"flashable":False}
+          (out/"ownership-bindings.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps({"shared_nodes":len(candidates),"compatible_strings":len(wanted),"source_matches":sum(map(len,matches.values())),"no_literal_match":report["no_literal_match"],"registration_allowed":False},indent=2))
+          PY
+          (cd reports && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-early-clock-ownership-bindings-NOT-FLASHABLE
+          path: reports/

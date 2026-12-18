@@ -1,0 +1,73 @@
+name: A31 native DSI dependency configuration audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-native-dsi-deps.yml
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify real CMDQ MMP and MIPI PHY configuration providers
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,re,subprocess
+          from pathlib import Path
+          from a31_66_sources import load_manifest,materialize
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(selected)==2
+          Path("evidence/sources.json").write_text(json.dumps(materialize(selected,Path("source-bundle")),indent=2)+"\n")
+          base=Path("source-bundle")
+          terms=["cmdq_usage_cb","cmdq_mminfra_power","cmdq_mminfra_gce_cg","mmprofile_log","backup_mipitx_impedance_mt6983","refill_mipitx_impedance_mt6897","backup_mipitx_impedance_mt6886"]
+          result={}
+          for tree in (base/"kernel-6.6",base/"kernel-modules-6.6"):
+              tracked=subprocess.check_output(["git","-C",str(tree),"ls-files"],text=True).splitlines()
+              for term in terms:
+                  proc=subprocess.run(["git","-C",str(tree),"grep","-n","-w",term,"--","*.h","*.c"],text=True,capture_output=True)
+                  assert proc.returncode in (0,1)
+                  hits=[]
+                  for row in proc.stdout.splitlines():
+                      path,line,code=row.split(":",2)
+                      if not re.search(r"cmdq|mailbox|mmp|mmprofile|mipi_tx|mtk_dsi",path,re.I): continue
+                      p=tree/path
+                      lines=p.read_text(errors="replace").splitlines()
+                      i=int(line)-1
+                      # Include prior conditional directives, to diagnose declarations
+                      # hidden behind native Kconfig or build-system guards.
+                      directives=[f"{j+1}: {l}" for j,l in enumerate(lines[:i+1]) if re.match(r"\s*#\s*(?:if|ifdef|ifndef|elif|else|endif)\b",l)]
+                      hits.append({"path":path,"line":i+1,"text":code,"context":"\n".join(lines[max(0,i-8):i+9]),"preceding_directives":directives[-30:]})
+                  result[tree.name+":"+term]=hits
+              for path in tracked:
+                  if not re.search(r"(^|/)(Kconfig[^/]*|Makefile[^/]*|BUILD.bazel|.*defconfig|.*\.bzl)$",path): continue
+                  if not re.search(r"mediatek|mt6768|selene|cmdq|mmp",path,re.I): continue
+                  p=tree/path
+                  raw=p.read_text(errors="replace")
+                  matches=[f"{i+1}: {l}" for i,l in enumerate(raw.splitlines()) if re.search(r"CMDQ|MMPROFILE|MM_PROFILE|MIPI_TX|DRM_MEDIATEK|MTK_DISP",l)]
+                  if matches:
+                      result[tree.name+":"+path]={"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"matches":matches}
+          Path("evidence/dependency-contract.json").write_text(json.dumps(result,indent=2)+"\n")
+          for k,v in result.items():
+              if isinstance(v,list):
+                  print("SYMBOL",k)
+                  for h in v[:15]:
+                      print(h["path"],h["line"],h["text"])
+                      print("\n".join(h["preceding_directives"][-8:]))
+              elif re.search(r"mediatek_v2/(?:Kconfig|Makefile)|cmdq/(?:Kconfig|Makefile)|mmp/(?:Kconfig|Makefile)|mt6768.*defconfig|selene.*defconfig",k):
+                  print("BUILD",k)
+                  print("\n".join(v["matches"]))
+          assert any(result["kernel-modules-6.6:"+t] for t in terms)
+          PY
+          (cd evidence && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-native-dsi-deps-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

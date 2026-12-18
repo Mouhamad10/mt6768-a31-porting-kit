@@ -1,0 +1,92 @@
+name: A31 stock battery calibration provenance and config contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-stock-battery-calibration.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-registered-core-NOT-FLASHABLE
+          run-id: 49467596020
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Extract exact A31 calibration override without modifying any values
+        run: |
+          set -euo pipefail
+          (cd baseline && sha256sum -c SHA256SUMS)
+          mkdir -p reports
+          git init stock
+          git -C stock remote add origin https://github.com/Mouhamad10/SM-A315F.git
+          git -C stock sparse-checkout init --cone
+          git -C stock sparse-checkout set arch/arm64/boot/dts/mediatek arch/arm64/configs drivers/battery/fuelgauge/s2mu106_fuelgauge
+          git -C stock fetch --depth 1 --no-tags --filter=blob:none origin 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          git -C stock checkout --detach FETCH_HEAD
+          test "$(git -C stock rev-parse HEAD)" = 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          test "$(git -C stock hash-object arch/arm64/boot/dts/mediatek/s2mu106_fuelgauge.dtsi)" = 95d842664d3976d516402d33d5d59959f58e8292
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,re,struct
+          from pathlib import Path
+          from a31_66_boot_config import parse_config
+          root=Path("stock")
+          path=root/"arch/arm64/boot/dts/mediatek/s2mu106_fuelgauge.dtsi"
+          source=path.read_text()
+          blocks=list(re.finditer(r'battery,battery_data\s*=\s*<([\s\S]*?)>;',source))
+          assert len(blocks)==2
+          override=source.index("&s2mu106_battery_params {")
+          assert blocks[0].start()<override<blocks[1].start()
+          assert "fuelgauge,capacity_full = <5000>;" in source[source.index("&s2mu106_fuelgauge {"):override]
+          header=(root/"drivers/battery/fuelgauge/s2mu106_fuelgauge/s2mu106_fuelgauge.h").read_text()
+          age=re.search(r'struct fg_age_data_info\s*\{([\s\S]*?)\};',header).group(1)
+          members=re.findall(r'\bint\s+(\w+)(?:\[(\d+)\])?\s*;',age)
+          fields=[(name,int(count or 1)) for name,count in members]
+          assert fields==[("battery_table3",88),("battery_table4",22),("batcap",4),("accum",2),("soc_arr_val",22),("ocv_arr_val",22),("volt_mode_tuning",1)]
+          width=sum(n for _,n in fields)
+          assert width==161
+          def parse_cells(s):
+              s=re.sub(r'/\*[\s\S]*?\*/|//[^\n]*',' ',s)
+              tokens=s.split()
+              assert all(re.fullmatch(r'(?:0[xX][0-9a-fA-F]+|\d+|\(-\d+\))',v) for v in tokens)
+              return [int(v.strip("()"),0) for v in tokens]
+          data=parse_cells(blocks[1].group(1))
+          assert len(data)%width==0 and len(data)>width
+          profiles=[]
+          for i in range(0,len(data),width):
+              cells=data[i:i+width]
+              pos=0
+              fields_out={}
+              for name,n in fields:
+                  fields_out[name]=cells[pos:pos+n]
+                  pos+=n
+              assert all(0<=x<=255 for name in ("battery_table3","battery_table4","batcap","accum") for x in fields_out[name])
+              assert all(a>b for a,b in zip(fields_out["soc_arr_val"],fields_out["soc_arr_val"][1:]))
+              assert all(a>b for a,b in zip(fields_out["ocv_arr_val"],fields_out["ocv_arr_val"][1:]))
+              packed=struct.pack(">"+"I"*width,*[v&0xffffffff for v in cells])
+              profiles.append({"index":len(profiles),"cells":len(cells),"sha256":hashlib.sha256(packed).hexdigest()})
+          flags=("CONFIG_BATTERY_AGE_FORECAST","CONFIG_FUELGAUGE_S2MU106_USE_5MILLIOHM")
+          configs={}
+          for name in ("a31_defconfig","a31_00_defconfig","k68v1_64_titan_defconfig"):
+              config=parse_config((root/"arch/arm64/configs"/name).read_text())
+              configs[name]={k:config.get(k,"absent") for k in flags}
+              assert all(configs[name][k]=="y" for k in flags)
+          native=parse_config(Path("baseline/kernel.config").read_text())
+          report={"stock_revision":"7094c6dc05cfe30576d0f01bf0109bcc1c369ed5","stock_dtsi":str(path.relative_to(root)),"stock_dtsi_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"stock_configs":configs,"native_base_config":{k:native.get(k,"absent") for k in flags},"age_record_width_cells":width,"a31_override_profiles":profiles,"override_total_cells":len(data),"stock_a31_capacity_override_present":True,"active_profile_not_selected":True,"dtb_modified":False,"charging_policy_modified":False,"physical_validation":False,"flashable":False}
+          Path("reports/calibration-provenance.json").write_text(json.dumps(report,indent=2)+"\n")
+          Path("reports/stock-fuelgauge.dtsi").write_bytes(path.read_bytes())
+          print(json.dumps(report,indent=2))
+          PY
+          (cd reports && sha256sum *.json *.dtsi > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-stock-battery-calibration-NOT-FLASHABLE
+          path: reports/

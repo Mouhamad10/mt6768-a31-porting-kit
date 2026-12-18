@@ -1,0 +1,120 @@
+name: A31 clock runtime contracts and stock rate policy
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_clock_factor_semantics.py
+      - tools/a31_66_clock_ownership.py
+      - .github/workflows/a31-6.6-clock-runtime.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-msdcpll-NOT-FLASHABLE
+          run-id: 49168960863
+          github-token: ${{ github.token }}
+          path: clocks
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-eint-irq-candidate-NOT-FLASHABLE
+          run-id: 49159115163
+          github-token: ${{ github.token }}
+          path: irq
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-fixed-NOT-FLASHABLE
+          run-id: 49169821604
+          github-token: ${{ github.token }}
+          path: providers
+      - name: Audit actual DT MMIO ownership boundaries
+        run: |
+          set -euo pipefail
+          mkdir -p reports/source probe
+          for artifact in clocks irq providers; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          python3 tools/a31_66_clock_ownership.py irq/a31-eint-irq-candidate.dtb reports/clock-ownership.json
+          python3 - <<'PY'
+          import json
+          r = json.load(open("reports/clock-ownership.json"))
+          assert r["provider_count"] == 18
+          assert r["shared_root_windows_count"] == 16
+          assert r["no_root_overlap"] == ["/mfg_cfg@13000000", "/mmsys_config@14000000"]
+          assert r["shared_root_or_soc_count"] == 17
+          assert r["no_root_or_soc_overlap"] == ["/mfg_cfg@13000000"]
+          mm = r["providers"]["/mmsys_config@14000000"]
+          assert [v["node"] for v in mm["shared_soc_windows"]] == ["/soc/dispsys_config@14000000"]
+          assert mm["shared_soc_windows"][0]["ranges"] == [{"start":"0x14000000","end_exclusive":"0x14001000"}]
+          assert not r["registration_allowed"]
+          print("18 providers: 17 share at least one root or identity-mapped SoC range. No registration authorized.")
+          PY
+      - name: Fetch actual registration implementations and restore effective stock factor flags
+        run: |
+          set -euo pipefail
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git init donor
+          git -C donor remote add origin https://gitlab.com/mt6768-dev/kernel-modules-6.6.git
+          git -C donor sparse-checkout init --cone
+          git -C donor sparse-checkout set drivers/clk/mediatek
+          git -C donor fetch --depth=1 --filter=blob:none origin 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          for file in clk-mtk.c clk-mux.c clk-gate.c clk-pll.c; do
+            cp "kernel/drivers/clk/mediatek/$file" "reports/source/native-$file"
+            if test -f "donor/drivers/clk/mediatek/$file"; then
+              cp "donor/drivers/clk/mediatek/$file" "reports/source/donor-$file"
+            fi
+          done
+          base=https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          curl --fail --location --retry 3 "$base/drivers/clk/mediatek/clk-mtk.c" -o reports/source/stock-clk-mtk.c
+          curl --fail --location --retry 3 "$base/drivers/clk/mediatek/clk-mux.c" -o reports/source/stock-clk-mux.c
+          test "$(git hash-object reports/source/stock-clk-mtk.c)" = c96736dbe6ba03ea19a55efc09233fd8908150bb
+          test "$(git hash-object reports/source/stock-clk-mux.c)" = 960c1ef1b87cd0020fd93e32b66e3a11c3ca1b01
+          python3 tools/a31_66_clock_factor_semantics.py clocks/mm/mm-readonly.c reports/source/stock-clk-mtk.c reports/source/native-clk-mtk.c reports/source/donor-clk-mtk.c reports/clock-factor-corrected.c reports/factor-semantics.json
+          cat reports/factor-semantics.json
+          diff -u clocks/mm/mm-readonly.c reports/clock-factor-corrected.c > reports/factor-semantics.diff || test "$?" -eq 1
+      - name: Compile all 311 descriptors and provider lifecycle candidates in one object
+        run: |
+          set -euo pipefail
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev
+          mkdir -p headers/dt-bindings/clock
+          cp providers/mt6768-clk.h headers/dt-bindings/clock/
+          cp providers/link/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx CONFIG_COMMON_CLK_MEDIATEK=y kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          cat reports/clock-factor-corrected.c providers/peripheral/peripheral.c tools/a31_66_native_clock_infra.inc.c tools/a31_66_native_clock_top_apmixed.inc.c tools/a31_66_native_clock_peripheral_provider.inc.c > probe/all-clocks.c
+          printf 'obj-m := all-clocks.o\n' > probe/Makefile
+          make -C kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" KCFLAGS="-I$PWD/kernel/drivers/clk/mediatek -I$PWD/headers" all-clocks.o 2>&1 | tee reports/build.log
+          cp probe/all-clocks.{c,o} reports/
+          llvm-readelf -h reports/all-clocks.o > reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm --defined-only reports/all-clocks.o > reports/defined.txt
+          llvm-nm --undefined-only reports/all-clocks.o > reports/undefined.txt
+          for symbol in a31_top_driver a31_apmixed_driver a31_infra_driver a31_peripheral_driver a31_mm_ro_ops; do
+            grep -Eq "[[:space:]]${symbol}$" reports/defined.txt
+          done
+          ! grep -Eq '[[:space:]](__platform_driver_register|platform_driver_unregister)$' reports/undefined.txt
+          printf '%s\n' '311 descriptors and provider candidates compile together with stock fixed-factor rate policy. MMIO ownership, hardware state, and live registration are not validated. NOT FLASHABLE.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-clock-runtime-contract-NOT-FLASHABLE
+          path: reports/

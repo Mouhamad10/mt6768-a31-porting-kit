@@ -1,0 +1,86 @@
+name: A31 storage binding resolution
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-storage-binding-resolution.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-sysirq-NOT-FLASHABLE
+          run-id: 49549453677
+          github-token: ${{ github.token }}
+          path: board
+      - name: Materialize locked native source and ACK trees
+        run: |
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0,"tools")
+          from a31_66_sources import load_manifest,materialize
+          sources=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(sources)==2
+          materialize(sources,Path("source-bundle"))
+          PY
+      - name: Resolve MT6768 MMC and MT6358 MFD child driver contracts
+        run: |
+          set -euo pipefail
+          (cd board && sha256sum -c SHA256SUMS)
+          mkdir -p evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,re,subprocess
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,audit
+          from a31_66_provider_sources import candidates
+          dt=Path("board/a31-pwrap-sysirq-NOT-FLASHABLE.dtb")
+          f=Fdt(dt)
+          assert audit(f)["summary"]["pass"]
+          donor=Path("source-bundle/kernel-modules-6.6")
+          kernel=Path("source-bundle/kernel-6.6")
+          mmc="/mmc@11230000"
+          reg="/pwrap@1000d000/mt6358-pmic/mt6358regulator"
+          assert f.strings(mmc,"compatible")==["mediatek,mt6768-mmc"]
+          assert f.strings(reg,"compatible")==["mediatek,mt6358-regulator"]
+          def inventory(tree,compat):
+              return candidates(tree,compat)
+          mmc_matches={n:inventory(t,"mediatek,mt6768-mmc") for n,t in (("ack",kernel),("donor",donor))}
+          regulator_matches={n:inventory(t,"mediatek,mt6358-regulator") for n,t in (("ack",kernel),("donor",donor))}
+          def excerpt(p,pattern,radius=4):
+              lines=p.read_text(errors="replace").splitlines()
+              indices=set()
+              for i,l in enumerate(lines):
+                  if re.search(pattern,l): indices.update(range(max(0,i-radius),min(len(lines),i+radius+1)))
+              return [{"line":i+1,"text":lines[i]} for i in sorted(indices)]
+          core=kernel/"drivers/mfd/mt6397-core.c"
+          driver=kernel/"drivers/regulator/mt6358-regulator.c"
+          detail={}
+          for p in (core,driver):
+              detail[str(p.relative_to(kernel))]={"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"registration":excerpt(p,r"mt6358-regulator|mt6358_devs|mt6358_cells|mfd_add_devices|of_compatible|platform_driver|regulators_node|of_match|ldo_vemc")}
+          # A platform child can bind via MFD cell name, not only OF match.
+          # Preserve evidence of the cell, driver name and DT lookup separately.
+          mfd_text=core.read_text()
+          reg_text=driver.read_text()
+          cell_name=bool(re.search(r'\.name\s*=\s*"mt6358-regulator"',mfd_text))
+          driver_name=bool(re.search(r'\.name\s*=\s*"mt6358-regulator"',reg_text))
+          report={"mmc_matches":mmc_matches,"regulator_matches":regulator_matches,"ack_mfd_cell_name_match":cell_name,"ack_regulator_driver_name_match":driver_name,"ack_registration_evidence":detail,"regulator_node_properties":sorted(f.nodes[reg]),"regulator_children":f.children(reg),"physical_verified":False,"flashable":False}
+          Path("evidence/storage-binding-resolution.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert mmc_matches["donor"] or mmc_matches["ack"],"No exact native MMC source binding"
+          assert (cell_name and driver_name) or any(regulator_matches.values()),"No regulator registration candidate"
+          PY
+          (cd evidence && sha256sum storage-binding-resolution.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-storage-binding-resolution-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

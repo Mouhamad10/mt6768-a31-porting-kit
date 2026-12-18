@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "device": ["SM-A315F", "SM-A315G"],
+  "stock_firmware": {
+    "build": "A315FXXS5DXB1",
+    "android": 12,
+    "status": "metadata_only_stock_binary_not_in_repository"
+  },
+  "packaging_reference": {
+    "repository": "https://github.com/Galaxy-MT6768/teamwin_device_samsung_a31.git",
+    "revision": "9e258903963e491e5668fb6a11ff47983fe023b6",
+    "board_config_path": "BoardConfig.mk",
+    "board_config_blob": "2f031919d021e1db7c632cc46a97077f5a7f47bd",
+    "bootimg_mk_path": "bootimg.mk",
+    "bootimg_mk_blob": "3f46f8e91c6621d2bfacce9e034bd02cfdfa7333",
+    "license": "No repository license detected; factual configuration reference only, no source copied into deliverables"
+  },
+  "expected": {
+    "BOARD_BOOT_HEADER_VERSION": 2,
+    "BOARD_BOOT_HEADER_SIZE": 1660,
+    "BOARD_KERNEL_BASE": "0x40078000",
+    "BOARD_KERNEL_PAGESIZE": 2048,
+    "BOARD_KERNEL_OFFSET": "0x00008000",
+    "BOARD_RAMDISK_OFFSET": "0x07c08000",
+    "BOARD_KERNEL_SECOND_OFFSET": "0x00e88000",
+    "BOARD_KERNEL_TAGS_OFFSET": "0x0bc08000",
+    "BOARD_DTB_OFFSET": "0x0bc08000",
+    "BOARD_BOOTIMAGE_PARTITION_SIZE": 33554432,
+    "board_id": "SRPTA24B001",
+    "samsung_trailer": "SEANDROIDENFORCE"
+  },
+  "boundaries": {
+    "reference_is_recovery_oriented": true,
+    "permissive_cmdline_forbidden_for_release": true,
+    "test_avb_key_forbidden_for_release": true,
+    "stock_boot_binary_required_before_packaging": true,
+    "stock_dtb_table_required_before_packaging": true,
+    "physical_boot_verified": false
+  }
+}

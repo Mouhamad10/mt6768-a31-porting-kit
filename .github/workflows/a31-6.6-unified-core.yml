@@ -1,0 +1,321 @@
+name: A31 unified native clock pinctrl EINT kernel
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-unified-core.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-eint-descriptor-NOT-FLASHABLE
+          run-id: 49162640890
+          github-token: ${{ github.token }}
+          path: pins
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-eint-debounce-NOT-FLASHABLE
+          run-id: 49162964321
+          github-token: ${{ github.token }}
+          path: debounce
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-fixed-NOT-FLASHABLE
+          run-id: 49165990430
+          github-token: ${{ github.token }}
+          path: clocks
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-eint-lifetime-NOT-FLASHABLE
+          run-id: 49169459018
+          github-token: ${{ github.token }}
+          path: lifetime
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-msdcpll-NOT-FLASHABLE
+          run-id: 49168960863
+          github-token: ${{ github.token }}
+          path: msdcpll
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-fixed-NOT-FLASHABLE
+          run-id: 49168323580
+          github-token: ${{ github.token }}
+          path: providers
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-runtime-contract-NOT-FLASHABLE
+          run-id: 49170495278
+          github-token: ${{ github.token }}
+          path: runtime
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-composite-unwind-NOT-FLASHABLE
+          run-id: 49171224871
+          github-token: ${{ github.token }}
+          path: composite
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-unwind-NOT-FLASHABLE
+          run-id: 49172562061
+          github-token: ${{ github.token }}
+          path: pwrap
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-mmc-clock-NOT-FLASHABLE
+          run-id: 49173923734
+          github-token: ${{ github.token }}
+          path: mmc
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-msdc-tuning-NOT-FLASHABLE
+          run-id: 49265502125
+          github-token: ${{ github.token }}
+          path: msdc
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-mt6768-map-NOT-FLASHABLE
+          run-id: 49267444277
+          github-token: ${{ github.token }}
+          path: pwrapmap
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-msdc-top-guard-NOT-FLASHABLE
+          run-id: 49277004601
+          github-token: ${{ github.token }}
+          path: msdctop
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-readtest-NOT-FLASHABLE
+          run-id: 49282017502
+          github-token: ${{ github.token }}
+          path: pwrapread
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-handoff-NOT-FLASHABLE
+          run-id: 49284271363
+          github-token: ${{ github.token }}
+          path: handoff
+      - name: Verify exact inputs and reproduce unified source
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          for artifact in pins debounce clocks lifetime msdcpll providers runtime composite pwrap mmc msdc pwrapmap msdctop pwrapread handoff; do
+            (cd "$artifact" && sha256sum -c SHA256SUMS)
+          done
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel apply --check "$PWD/pins/full/a31-pinctrl-kbuild.patch"
+          git -C kernel apply "$PWD/pins/full/a31-pinctrl-kbuild.patch"
+          git -C kernel apply --check "$PWD/debounce/a31-eint-debounce.patch"
+          git -C kernel apply "$PWD/debounce/a31-eint-debounce.patch"
+          cmp kernel/drivers/pinctrl/mediatek/mtk-eint.c debounce/mtk-eint-a31.c
+          git -C kernel apply --check "$PWD/lifetime/eint-lifetime.patch"
+          git -C kernel apply "$PWD/lifetime/eint-lifetime.patch"
+          for src in mtk-eint.c pinctrl-paris.c pinctrl-mtk-common-v2.c; do
+            cmp "kernel/drivers/pinctrl/mediatek/$src" "lifetime/source/$src"
+          done
+          dir=drivers/clk/mediatek
+          src="$dir/clk-a31-mt6768-candidate.c"
+          hdr=include/dt-bindings/clock/mt6768-clk.h
+          test ! -e "kernel/$src"
+          cmp clocks/link/a31-clock-candidate.c providers/link/a31-clock-candidate.c
+          cat runtime/clock-factor-corrected.c providers/peripheral/peripheral.c tools/a31_66_native_clock_infra.inc.c tools/a31_66_native_clock_top_apmixed.inc.c tools/a31_66_native_clock_peripheral_provider.inc.c > "kernel/$src"
+          cmp "kernel/$src" runtime/all-clocks.c
+          printf '%s  %s\n' b75156055cb6644810844764ff0c328993c2e16182eadc277d448787e81df0a9 "kernel/$src" | sha256sum -c -
+          cp runtime/factor-semantics.json runtime/clock-ownership.json reports/
+          python3 - <<'PY'
+          import json
+          r = json.load(open("reports/factor-semantics.json"))
+          assert r["changed_descriptors"] == 74 and not r["provider_registered"]
+          r = json.load(open("reports/clock-ownership.json"))
+          assert r["provider_count"] == 18 and r["shared_root_or_soc_count"] == 17
+          assert not r["registration_allowed"]
+          PY
+          cp msdcpll/mm/contract.json reports/mm-clock-contract.json
+          cp providers/peripheral/contract.json reports/peripheral-clock-contract.json
+          grep -F 'CLK_TOP_MM_SEL, "mm_sel"' "kernel/$src" | grep -F 'a31_mm_ro_ops'
+          cp msdcpll/msdcpll-contract.json reports/
+          grep -F '.id = CLK_APMIXED_MSDCPLL' "kernel/$src" | grep -F '.pd_reg = 0x0340'
+          if test -e "kernel/$hdr"; then
+            cmp clocks/mt6768-clk.h "kernel/$hdr"
+          else
+            cp clocks/mt6768-clk.h "kernel/$hdr"
+            git -C kernel add -N "$hdr"
+          fi
+          ! grep -F clk-a31-mt6768-candidate.o "kernel/$dir/Makefile"
+          printf '\nobj-$(CONFIG_COMMON_CLK_MEDIATEK) += clk-a31-mt6768-candidate.o\n' >> "kernel/$dir/Makefile"
+          git -C kernel add -N "$src"
+          # Reuse only the previously tested native cleanup patches, not a
+          # speculative MT6765-to-MT6768 PMIC binding.
+          git -C kernel apply --check "$PWD/composite/clock-composite-unwind.patch"
+          git -C kernel apply "$PWD/composite/clock-composite-unwind.patch"
+          cmp kernel/drivers/clk/mediatek/clk-mtk.c composite/clk-mtk.c
+          # Both PWRAP patches start from pristine ACK. Confirm the full map
+          # artifact contains exactly the previously verified unwind version
+          # plus its new pure lookup and readiness predicate.
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          old = Path("pwrap/mtk-pmic-wrap.c").read_bytes()
+          new = Path("pwrapmap/mtk-pmic-wrap.c").read_bytes()
+          assert new.startswith(old + b"\n"), "PWRAP previous repairs not preserved"
+          r = json.load(open("pwrapmap/test/register-map.json"))
+          assert len(r["mapped_registers"]) == 109 and len(r["unmapped_registers"]) == 37
+          assert r["host_cases"] == 148 and r["wacs_status_cases"] == 2048
+          assert r["warm_ready_only"] and not r["provider_registered"] and not r["hardware_verified"]
+          PY
+          git -C kernel apply --check "$PWD/pwrapmap/pwrap-mt6768-candidate.patch"
+          git -C kernel apply "$PWD/pwrapmap/pwrap-mt6768-candidate.patch"
+          cmp kernel/drivers/soc/mediatek/mtk-pmic-wrap.c pwrapmap/mtk-pmic-wrap.c
+          grep -Fx 'PASS: all 146 native register IDs and two invalid IDs' pwrapmap/test/lookup-test.log
+          grep -Fx 'PASS: 2048 stock/native WACS status and warm handoff cases' pwrapmap/test/lookup-test.log
+          cp pwrapmap/test/register-map.json reports/pwrap-mt6768-contract.json
+          cp pwrapmap/test/lookup-test.log reports/pwrap-register-test.log
+          git -C kernel apply --check "$PWD/pwrapread/pwrap-readtest.patch"
+          git -C kernel apply "$PWD/pwrapread/pwrap-readtest.patch"
+          cmp kernel/drivers/soc/mediatek/mtk-pmic-wrap.c pwrapread/mtk-pmic-wrap.c
+          grep -Fx 'PASS: 120 PMIC read-test status and payload cases' pwrapread/test/after.log
+          python3 - <<'PY'
+          import json
+          r=json.load(open("pwrapread/test/contract.json"))
+          assert r["host_cases"] == 120 and r["negative_control_rejected"]
+          assert not r["mt6768_probe_enabled"] and not r["hardware_verified"] and not r["flashable"]
+          PY
+          cp pwrapread/test/contract.json reports/pwrap-readtest-contract.json
+          cp pwrapread/test/after.log reports/pwrap-readtest.log
+          git -C kernel apply --check "$PWD/handoff/pwrap-handoff.patch"
+          git -C kernel apply "$PWD/handoff/pwrap-handoff.patch"
+          cmp kernel/drivers/soc/mediatek/mtk-pmic-wrap.c handoff/mtk-pmic-wrap.c
+          grep -Fx 'PASS: 5184 PWRAP handoff snapshot cases' handoff/test/handoff-test.log
+          python3 - <<'PY'
+          import json
+          r = json.load(open("handoff/test/contract.json"))
+          assert r["host_cases"] == 5184 and r["read_only"]
+          assert not r["registered"] and not r["hardware_verified"] and not r["flashable"]
+          PY
+          cp handoff/test/contract.json reports/pwrap-handoff-contract.json
+          cp handoff/test/handoff-test.log reports/pwrap-handoff-test.log
+          grep -F 'PASS: 9 failure prefixes and sparse absent-first-slot case' composite/test/after.log
+          grep -F 'PASS: six PMIC clock unwind cases' pwrap/test/after.log
+          cp composite/test/after.log reports/composite-unwind-test.log
+          cp pwrap/test/after.log reports/pwrap-unwind-test.log
+          cp pwrap/test/register-audit.json reports/pwrap-register-audit.json
+          git -C kernel apply --check "$PWD/mmc/mmc-clock-unwind.patch"
+          git -C kernel apply "$PWD/mmc/mmc-clock-unwind.patch"
+          cmp kernel/drivers/mmc/host/mtk-sd.c mmc/mtk-sd.c
+          grep -Fx 'PASS: 240 MMC clock enable/unwind cases' mmc/test/after.log
+          cp mmc/test/after.log reports/mmc-clock-test.log
+          git -C kernel apply --check "$PWD/msdc/msdc-mt6768-tuning.patch"
+          git -C kernel apply "$PWD/msdc/msdc-mt6768-tuning.patch"
+          cmp kernel/drivers/mmc/host/mtk-sd.c msdc/mtk-sd.c
+          grep -Fx 'PASS: 64 MT6768 AXI/FIFO register model cases' msdc/register-model.log
+          python3 - <<'PY'
+          import json
+          r = json.load(open("msdc/contract.json"))
+          assert r["descriptor"] == "mediatek,mt6768-mmc"
+          assert r["probe_blocked"] and not r["hardware_verified"] and not r["flashable"]
+          PY
+          cp msdc/contract.json reports/msdc-mt6768-contract.json
+          cp msdc/register-model.log reports/msdc-register-model.log
+          git -C kernel apply --check "$PWD/msdctop/msdc-top-guard.patch"
+          git -C kernel apply "$PWD/msdctop/msdc-top-guard.patch"
+          cmp kernel/drivers/mmc/host/mtk-sd.c msdctop/mtk-sd.c
+          grep -Fx 'PASS: 20 MSDC TOP resource mapping cases' msdctop/top-test.log
+          python3 - <<'PY'
+          import json
+          r=json.load(open("msdctop/top-contract.json"))
+          assert r["host_cases"] == 20 and r["mt6768_top_required"]
+          assert r["legacy_optional_behavior_preserved"] and r["probe_blocked"]
+          assert not r["hardware_verified"] and not r["flashable"]
+          PY
+          cp msdctop/top-contract.json reports/msdc-top-contract.json
+          cp msdctop/top-test.log reports/msdc-top-test.log
+          # Limit the core delta to actual driver files and clock bindings.
+          # Preserve board fixtures separately so replay doesn't collide with
+          # already-present standalone DTS files in the ACK checkout.
+          git -C kernel ls-files --others --exclude-standard -z -- drivers/clk/mediatek drivers/pinctrl/mediatek include/dt-bindings/clock a31-6.6/dts | xargs -0 -r git -C kernel add -N --
+          git -C kernel diff --binary -- drivers/clk/mediatek drivers/mmc/host/mtk-sd.c drivers/pinctrl/mediatek drivers/soc/mediatek/mtk-pmic-wrap.c include/dt-bindings/clock/mt6768-clk.h > reports/unified-core.patch
+          git -C kernel diff --binary -- a31-6.6/dts > reports/board-fragments.patch
+          test -s reports/unified-core.patch
+          git apply --numstat reports/unified-core.patch > reports/core-patch-paths.txt
+          test "$(wc -l < reports/core-patch-paths.txt)" -eq 12
+          ! grep -F 'a31-6.6/dts/' reports/core-patch-paths.txt
+          if test -s reports/board-fragments.patch; then
+            git apply --numstat reports/board-fragments.patch > reports/board-patch-paths.txt
+          fi
+          cp pins/full/kernel.config kernel/.config
+          cp clocks/audio-clock-contract.json clocks/pll-clock-contract.json clocks/mux-clock-contract.json reports/
+          printf '%s\n' 'ACK 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2' 'pinctrl 49162640890' 'debounce 49162964321' 'clock 49165990430' 'lifetime 49169459018' 'msdcpll/mm 49168960863' 'providers/peripheral 49168323580' 'runtime 49170495278' 'composite 49171224871' 'pwrap 49172562061' 'mmc 49173923734' 'msdc 49265502125' 'pwrapmap 49267444277' 'msdctop 49277004601' 'pwrapread 49282017502' 'handoff 49284271363' > reports/source-lock.txt
+      - name: Compile all native candidates in one real Image
+        run: |
+          set -euo pipefail
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc cpio rsync lz4 zstd kmod
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          for config in ARCH_MEDIATEK ARM_GIC_V3 IRQ_DOMAIN_HIERARCHY COMMON_CLK_MEDIATEK PINCTRL_MTK_PARIS EINT_MTK MMC_MTK MTK_PMIC_WRAP MFD_MT6397 REGULATOR_MT6358; do
+            grep -Fx "CONFIG_${config}=y" kernel/.config
+          done
+          cp kernel/.config reports/kernel.config
+          make -C kernel ARCH=arm64 LLVM=1 -j"$(nproc)" Image 2>&1 | tee reports/build.log
+          test -s kernel/vmlinux
+          test -s kernel/System.map
+          test -s kernel/arch/arm64/boot/Image
+          python3 -c 'from pathlib import Path; assert Path("kernel/arch/arm64/boot/Image").read_bytes()[56:60] == bytes.fromhex("41524d64")'
+          llvm-nm --defined-only kernel/vmlinux > reports/vmlinux-defined.txt
+          for symbol in mtk_sysirq_of_init mtk_sysirq_set_type pwrap_probe a31_pwrap_mt6768_reg_offset a31_pwrap_mt6768_warm_ready a31_pwrap_handoff_diagnostic msdc_drv_probe mt6768_compat mtk_paris_pinctrl_probe mtk_eint_do_init mtk_eint_set_debounce mtk_hw_set_value mtk_clk_register_fixed_clks mtk_clk_register_factors mtk_clk_register_gates mtk_clk_register_muxes mtk_clk_register_plls mtk_clk_register_composites; do
+            grep -Eq "[[:space:]]${symbol}$" reports/vmlinux-defined.txt
+          done
+          for obj in drivers/clk/mediatek/clk-a31-mt6768-candidate.o drivers/pinctrl/mediatek/pinctrl-a31-mt6768-candidate.o; do
+            test -s "kernel/$obj"
+            llvm-readelf -h "kernel/$obj" | grep -E 'Machine:.*AArch64'
+            llvm-nm --defined-only "kernel/$obj" > "reports/$(basename "$obj").symbols"
+            ! grep -Eq '[[:space:]](init_module|cleanup_module)$' "reports/$(basename "$obj").symbols"
+          done
+          for symbol in a31_native_pinctrl_driver a31_eint_release a31_top_driver a31_apmixed_driver a31_infra_driver a31_peripheral_driver a31_mm_ro_ops a31_mm_ro_get_parent a31_register_mm_clks a31_register_mfgcfg_clks a31_register_audio_clks; do
+            grep -Eq "[[:space:]]${symbol}$" reports/vmlinux-defined.txt
+          done
+          cp kernel/arch/arm64/boot/Image kernel/System.map reports/
+          # Samsung boot partition is limited; quantify compression without packing or flashing.
+          gzip -n -9 -c reports/Image > reports/Image.gz
+          gzip -dc reports/Image.gz | cmp - reports/Image
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          raw = Path("reports/Image").stat().st_size
+          gz = Path("reports/Image.gz").stat().st_size
+          partition = 32 * 1024 * 1024
+          assert gz < partition
+          Path("reports/image-size.json").write_text(json.dumps({
+              "raw_bytes": raw, "gzip_bytes": gz, "partition_bytes": partition,
+              "remaining_before_ramdisk_dtb_headers": partition-gz,
+              "bootloader_compression_compatibility_verified": False,
+              "flashable": False
+          }, indent=2)+"\n")
+          PY
+          make -s -C kernel ARCH=arm64 LLVM=1 kernelrelease > reports/kernel.release
+          sha256sum kernel/vmlinux > reports/vmlinux.sha256
+          printf '%s\n' 'Unified compile/link only: 311 clock descriptors, four provider driver candidates, corrected stock factor semantics, EINT geometry v3 and regression-tested native composite/PWRAP/MMC unwind repairs and MT6768-specific MSDC tuning and required TOP resource error propagation (probe blocked), stock PWRAP register lookup, warm-handoff predicate (not registered), and PMIC read-test transport error fix plus unregistered read-only handoff diagnostic. Shared MMIO ownership remains open. No registered drivers, physical clock validation, multimedia DVFS or physical boot. NOT FLASHABLE.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-unified-core-NOT-FLASHABLE
+          path: reports/

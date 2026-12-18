@@ -1,0 +1,124 @@
+name: A31 legacy module loader and board binding audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-legacy-module-loader-audit.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-vendor-module-staging-NOT-FLASHABLE
+          run-id: 49532400957
+          github-token: ${{ github.token }}
+          path: staging
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-provider-board-NOT-FLASHABLE
+          run-id: 49511269772
+          github-token: ${{ github.token }}
+          path: board
+      - name: Verify offline loader plans and enabled board alias candidates
+        run: |
+          set -euo pipefail
+          for d in staging board; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          sudo apt-get update
+          sudo apt-get install -y kmod
+          mkdir -p evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import fnmatch, hashlib, json, subprocess
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt, optional_strings
+          root=Path("staging").resolve()
+          m=json.loads((root/"evidence/staging-manifest.json").read_text())
+          delivery=json.loads((root/"evidence/delivery-manifest.json").read_text())
+          release=m["kernel_release"]
+          mods=root/"lib/modules"/release
+          inventory=json.loads((root/"evidence/module-inventory.json").read_text())
+          assert m["module_count"]==len(inventory)==104 and not m["flashable"]
+          assert delivery["board_run"]==49511269772
+          dtb=Path("board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb")
+          assert hashlib.sha256(dtb.read_bytes()).hexdigest()==delivery["candidate_dtb_sha256"]
+          def canonical(name):
+              return name.replace("-","_")
+          def modinfo(field,path):
+              return subprocess.check_output(["modinfo","-F",field,str(path)],text=True).strip()
+          deps={r["path"]:r["dependencies"] for r in inventory}
+          names={}
+          alias_rows=[]
+          for row in inventory:
+              p=mods/row["path"]
+              assert hashlib.sha256(p.read_bytes()).hexdigest()==row["sha256"]
+              name=canonical(modinfo("name",p))
+              assert name and name not in names,(name,row["path"])
+              names[name]=row["path"]
+              alias_rows.extend((alias,name,"loadable") for alias in modinfo("alias",p).splitlines() if alias.startswith("of:"))
+          builtin=mods/"modules.builtin.modinfo"
+          for entry in builtin.read_bytes().split(b"\x00"):
+              key,sep,value=entry.partition(b"=")
+              if sep and key.endswith(b".alias") and value.startswith(b"of:"):
+                  alias_rows.append((value.decode(),canonical(key[:-6].decode()),"builtin"))
+          def closure(p):
+              out={p}
+              for d in deps[p]:
+                  out.update(closure(d))
+              return out
+          plans=[]
+          for name,path in sorted(names.items()):
+              # --show-depends prints the plan; never inserts a module.
+              cmd=["modprobe","-C","/dev/null","-d",str(root),"-S",release,"--show-depends",name]
+              result=subprocess.run(cmd,text=True,capture_output=True,check=True)
+              order=[]
+              for line in result.stdout.splitlines():
+                  verb,_,rest=line.partition(" ")
+                  if verb=="insmod":
+                      file=Path(rest.split()[0]).resolve()
+                      order.append(file.relative_to(mods).as_posix())
+                  elif verb!="builtin":
+                      raise RuntimeError((name,line))
+              expected=closure(path)
+              assert len(order)==len(set(order)),(name,order)
+              assert expected.issubset(order),(name,expected-set(order),result.stdout)
+              assert set(order).issubset(deps),(name,order)
+              positions={p:i for i,p in enumerate(order)}
+              for p in order:
+                  assert all(d in positions and positions[d]<positions[p] for d in deps[p]),(name,p,order)
+              plans.append({"name":name,"path":path,"hard_dependency_count":len(expected)-1,"plan":order,"additional_soft_dependency_paths":sorted(set(order)-expected)})
+          f=Fdt(dtb)
+          def enabled(path):
+              while True:
+                  status=optional_strings(f,path,"status")
+                  if status and status not in (["ok"],["okay"]):
+                      return False
+                  if path=="/":return True
+                  path=path.rsplit("/",1)[0] or "/"
+          rows=[]
+          for path in sorted(f.nodes):
+              compat=optional_strings(f,path,"compatible")
+              if not compat or not enabled(path):continue
+              node=path.rsplit("/",1)[-1].split("@",1)[0]
+              typ=optional_strings(f,path,"device_type")
+              # Candidate OF modalias forms only: binding is not proof of probe.
+              aliases=["of:N"+node+"T"+(typ[0] if typ else "(null)")+"C"+"C".join(compat)]
+              hits=sorted({(kind,name,pattern) for pattern,name,kind in alias_rows if any(fnmatch.fnmatchcase(a,pattern) for a in aliases)})
+              rows.append({"node":path,"compatible":compat,"candidate_modalias":aliases[0],"alias_matches":[{"kind":k,"module":n,"pattern":p} for k,n,p in hits]})
+          report={"target":"SM-A315F","kernel_release":release,"staging_run":49532400957,"board_run":49511269772,"validated_loader_plans":len(plans),"enabled_compatible_nodes":len(rows),"nodes_with_candidate_alias":sum(bool(r["alias_matches"]) for r in rows),"nodes_without_candidate_alias":sum(not r["alias_matches"] for r in rows),"of_alias_records":len(alias_rows),"runtime_module_loading_verified":False,"runtime_probe_verified":False,"vendor_image_verified":False,"flashable":False}
+          for name,data in (("loader-plans",plans),("board-alias-candidates",rows),("audit-manifest",report)):
+              Path("evidence",name+".json").write_text(json.dumps(data,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          printf '%s\n' 'Offline kmod plans and OF alias candidates only. No insmod was executed. Missing aliases are not necessarily missing drivers (core, platform, parent/MFD and manually bound devices may have no alias). This is not a modules.load policy, vendor image or flash package.' > evidence/README.txt
+          (cd evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-legacy-loader-board-audit-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

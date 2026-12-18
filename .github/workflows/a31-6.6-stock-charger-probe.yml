@@ -1,0 +1,133 @@
+name: A31 stock S2MU106 charger and power meter compile probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-stock-charger-probe.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-samsung-modules-NOT-FLASHABLE
+          run-id: 49373238805
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-charger-property-abi-evidence-NOT-FLASHABLE
+          run-id: 49468700776
+          github-token: ${{ github.token }}
+          path: abi
+      - name: Materialize immutable stock charger and already compiled MFD interface
+        run: |
+          set -euo pipefail
+          mkdir -p reports stage
+          (cd baseline && sha256sum -c SHA256SUMS)
+          tar -xzf baseline/staged-source/mfd-fuelgauge.tar.gz -C stage
+          (cd abi && sha256sum -c SHA256SUMS)
+          python3 tools/a31_66_charger_lsi_abi.py abi/source/stock/include/linux/mfd/slsi/s2mu106/s2mu106.h stage/include/a31_samsung_power_supply_compat.h
+
+          git init stock
+          git -C stock remote add origin https://github.com/Mouhamad10/SM-A315F.git
+          git -C stock sparse-checkout init --cone
+          git -C stock sparse-checkout set drivers/battery/charger/s2mu106_charger drivers/battery/common include/linux
+          git -C stock fetch --no-tags --depth 1 --filter=blob:none origin 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          git -C stock checkout --detach FETCH_HEAD
+          test "$(git -C stock rev-parse HEAD)" = 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          src=drivers/battery/charger/s2mu106_charger
+          test "$(git -C stock hash-object "$src/s2mu106_charger.c")" = 292bf40cf17ec63b1226af98dc561445f2e17c3d
+          test "$(git -C stock hash-object "$src/s2mu106_charger.h")" = 4708294e5d8ea346a08e6f510e122ef75fa7b388
+          test "$(git -C stock hash-object "$src/s2mu106_pmeter.c")" = 64143ba3949e32c15b75edc0a54ac85cdd474987
+          mkdir -p "stage/$src" stage/include/linux
+          cp "stock/$src/"{s2mu106_charger.c,s2mu106_charger.h,s2mu106_pmeter.c,s2mu106_pmeter.h,Makefile,Kconfig} "stage/$src/"
+          cp stock/include/linux/sec_batt.h stage/include/linux/
+          # Preserve original MUIC header dependencies for the stock charger.
+          # This is only an object compile; symbol and IRQ compatibility with
+          # the ported MUIC/MFD pair must be tested in a subsequent build.
+          mkdir -p stage/include/linux/muic
+          cp -a stock/include/linux/muic/. stage/include/linux/muic/
+
+          python3 - <<'PY'
+          from pathlib import Path
+          d=Path("stage/drivers/battery/charger/s2mu106_charger")
+          old="<linux/mfd/slsi/s2mu106/s2mu106.h>"
+          new="<linux/ssdev_in_mtk/mfd/samsung/s2mu106.h>"
+          for p in d.glob("*.h"):
+              s=p.read_text()
+              quoted='"linux/mfd/slsi/s2mu106/s2mu106.h"'
+              count=s.count(old)+s.count(quoted)
+              if count:
+                  assert count==1
+                  p.write_text(s.replace(old,new).replace(quoted,new))
+          assert new in (d/"s2mu106_charger.h").read_text()
+          assert new in (d/"s2mu106_pmeter.h").read_text()
+          # The charger uses sec_batt.h declarations, not the legacy
+          # sec_debug interface. Remove the transitive include only;
+          # do not invent definitions for factory_mode or lpcharge.
+          p=Path("stage/include/linux/sec_batt.h")
+          s=p.read_text()
+          line="#include <linux/sec_debug.h>\n"
+          assert s.count(line)==1
+          p.write_text(s.replace(line,"",1))
+          assert (Path("stage/include")/new.strip("<>")).is_file()
+          # No changes to charger or power-meter executable code, charging
+          # thresholds, water detection, thermal policy or current limits.
+          for p in d.glob("*.c"):
+              assert p.read_bytes()==(Path("stock/drivers/battery/charger/s2mu106_charger")/p.name).read_bytes()
+          PY
+          git init native
+          git -C native remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C native fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C native checkout --detach FETCH_HEAD
+          test "$(git -C native rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C native apply --check "$PWD/baseline/unified-gpio.patch"
+          git -C native apply "$PWD/baseline/unified-gpio.patch"
+      - name: Compile stock charger and power meter separately to expose exact API blockers
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves
+          cp baseline/kernel.config native/.config
+          make -C native ARCH=arm64 LLVM=1 olddefconfig
+          cmp baseline/kernel.config native/.config
+          make -C native ARCH=arm64 LLVM=1 -j2 modules_prepare
+          dir="$PWD/stage/drivers/battery/charger/s2mu106_charger"
+          status=0
+          for unit in s2mu106_charger s2mu106_pmeter; do
+            # The imported MFD enum is conditional on the child configuration.
+            # This is a compile-only probe; the MFD and all children must be
+            # rebuilt with identical flags before any module is loadable.
+            flags="-DCONFIG_MFD_S2MU106_MODULE=1 -DCONFIG_MUIC_S2MU106_MODULE=1"
+            if test "$unit" = s2mu106_pmeter; then flags="$flags -DCONFIG_PM_S2MU106_MODULE=1"; fi
+            if test "$unit" = s2mu106_charger; then flags="$flags -DCONFIG_CHARGER_S2MU106_MODULE=1"; fi
+            if make -C native ARCH=arm64 LLVM=1 -j2 M="$dir" KCFLAGS="-include $PWD/stage/include/a31_samsung_power_supply_compat.h -I$PWD/stage/include $flags -ferror-limit=0" "$unit.o" > "reports/$unit.log" 2>&1; then
+              cp "$dir/$unit.o" reports/
+              llvm-readelf -h "reports/$unit.o" | grep -E 'Machine:.*AArch64'
+              llvm-nm --undefined-only "reports/$unit.o" > "reports/$unit.undefined"
+              echo "$unit: compiled (no MODPOST or runtime validation)" | tee -a reports/result.txt
+            else
+              tail -n 100 "reports/$unit.log"
+              echo "$unit: compile blocked" | tee -a reports/result.txt
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: Preserve diagnostics
+        if: always()
+        run: |
+          mkdir -p reports
+          printf '%s\n' 'Compile-only stock source probe. No charging policy modifications, module load, hardware testing or flash permission.' > reports/status.txt
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-stock-charger-probe-NOT-FLASHABLE
+          path: reports/

@@ -1,0 +1,92 @@
+name: A31 MSDC TOP ownership closure
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-current-msdc-top.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  board:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-current-msdc-sysirq-NOT-FLASHABLE
+          run-id: 49545933002
+          github-token: ${{ github.token }}
+          path: board
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-native-integration-NOT-FLASHABLE
+          run-id: 49537384456
+          github-token: ${{ github.token }}
+          path: native
+      - name: Reproduce locally verified board ownership change and disclose remaining probe gate
+        run: |
+          set -euo pipefail
+          for d in board native; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,struct
+          from pathlib import Path
+          from a31_66_msdc_top_ownership import parse,cells
+          from a31_66_dtb_boot_deps import Fdt,audit
+          ref=json.loads(Path("sources/a31-6.6-current-msdc-top-evidence.json").read_text())
+          board=Path("board/a31-msdc-sysirq-NOT-FLASHABLE.dtb")
+          b=board.read_bytes()
+          sha=lambda x:hashlib.sha256(x).hexdigest()
+          assert sha(b)==ref["input_sha256"]
+          nodes,ends=parse(b)
+          h=list(struct.unpack_from(">10I",b))
+          assert h[1]==len(b) and h[2]+h[9]==h[3] and h[3]+h[8]==len(b)
+          strings=b[h[3]:h[3]+h[8]]
+          val=b"disabled\0"
+          prop=cells(3,len(val),strings.index(b"status\0"))+val+b"\0"*((-len(val))%4)
+          inserts=[]
+          for row in ref["changes"]:
+              host=row["host"]; path=row["standalone_node"]
+              addr=int(row["register_base"],16)
+              base=int(host.split("@")[1],16)
+              window=cells(0,addr,0,row["size"])
+              assert nodes[host]["reg"]==cells(0,base,0,0x10000)+window
+              assert nodes[host]["compatible"]==b"mediatek,mt6768-mmc\0"
+              assert set(nodes[path])=={"compatible","reg"} and nodes[path]["reg"]==window
+              assert not any(k.startswith(path+"/") for k in nodes)
+              assert not any(path.encode()+b"\0" in v for p in nodes.values() for v in p.values())
+              inserts.append(ends[path]);nodes[path]["status"]=val
+          output=bytearray(b)
+          for at in sorted(inserts,reverse=True):output[at:at]=prop
+          delta=len(prop)*len(inserts)
+          assert delta==ref["byte_growth"] and len(inserts)==2
+          h[1]+=delta;h[3]+=delta;h[9]+=delta
+          output[:40]=struct.pack(">10I",*h)
+          output=bytes(output)
+          assert parse(output)[0]==nodes and sha(output)==ref["output_sha256"]
+          dst=Path("evidence/a31-msdc-sysirq-top-NOT-FLASHABLE.dtb")
+          dst.write_bytes(output)
+          f=Fdt(dst)
+          assert audit(f)["summary"]["pass"]
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          assert "samsung,a31-pwrap-handoff-reviewed" not in f.nodes["/pwrap@1000d000"]
+          patch=Path("native/complete-kernel.patch").read_text()
+          start=patch.index("diff --git a/drivers/mmc/host/mtk-sd.c ")
+          mmc=patch[start:].split("\ndiff --git ",1)[0]
+          assert "platform_get_resource(pdev, IORESOURCE_MEM, 1)" in mmc
+          assert "devm_ioremap_resource(&pdev->dev, res)" in mmc
+          assert "MT6768 candidate: board runtime validation pending" in mmc
+          assert "-ENODEV" in mmc
+          ref.update(storage_dependency_audit_pass=True,exact_local_dtb_reproduced=True,mmc_probe_runtime_gate_present=True)
+          Path("evidence/manifest.json").write_text(json.dumps(ref,indent=2)+"\n")
+          print(json.dumps(ref,indent=2))
+          PY
+          (cd evidence && sha256sum *.dtb *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-msdc-sysirq-top-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

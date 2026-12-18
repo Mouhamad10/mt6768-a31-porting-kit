@@ -1,0 +1,109 @@
+{
+  "schema": 1,
+  "role": "user-verified-working-donor-evidence",
+  "device": "SM-A315F",
+  "image_filename": "A31-16W-54C-CPUtune-patched.img",
+  "image_sha256": "015e1261036d62db53c3544541b795d30e0ecc20cb80e9998ca5dfd5bc15c7be",
+  "image_size": 18644992,
+  "physical_runtime_claim": "User reports this exact image is the current working kernel on the device with Android 16 and 17 ports.",
+  "kernel": {
+    "version": "4.14.186",
+    "localversion": "Atrocious Kernel V:6-public0",
+    "build_identity": "Mouhamad10@github",
+    "uncompressed_image_sha256": "a2d2a80a1e5fda4d166bd914783538d78fa21391f6ca6c8f8d1475b13c36e107",
+    "uncompressed_image_size": 37349392,
+    "compressed_kernel_sha256": "191cab7bc3f7365e26a87407919f6702a1ff9436bb7ae37353ebeeadc269b3e7",
+    "compressed_kernel_size": 17088946,
+    "embedded_config_sha256": "a6a9317913053325daf7f5ff252fcf29f82a66d0c98edcd1e4567fd117c94415",
+    "verified_config_symbols": [
+      "CONFIG_RTL8187=y",
+      "CONFIG_RTL8187_LEDS=y",
+      "CONFIG_RTL8XXXU=y",
+      "CONFIG_RTL8XXXU_UNTESTED=y",
+      "CONFIG_RTL8822BU=y",
+      "CONFIG_BPF=y",
+      "CONFIG_BPF_SYSCALL=y",
+      "CONFIG_BPF_JIT=y",
+      "CONFIG_PDIC_S2MU106=y",
+      "CONFIG_MUIC_S2MU106=y",
+      "CONFIG_FUELGAUGE_S2MU106=y",
+      "CONFIG_CHARGER_S2MU106=y",
+      "CONFIG_BATTERY_SAMSUNG=y",
+      "CONFIG_PSTORE_CONSOLE=y",
+      "CONFIG_PSTORE_PMSG=y",
+      "CONFIG_PSTORE_RAM=y",
+      "CONFIG_F2FS_FS=y",
+      "CONFIG_EROFS_FS=y"
+    ]
+  },
+  "boot_container": {
+    "header_version": 2,
+    "header_size": 1660,
+    "page_size": 2048,
+    "board": "SRPSL24A005",
+    "cmdline": "bootopt=64S3,32N2,64N2 loop.max_part=7",
+    "avb_footer_present": false,
+    "samsung_marker_present": false,
+    "partition_padding_present": false,
+    "interpretation": "The working image proves the device can boot this unpadded container when the user's external AVB/vbmeta setup permits it. Its fstab still contains AVB flags, so the boot image alone does not prove that AVB is globally disabled."
+  },
+  "offline_repack_validation": {
+    "layout_profile": "working-unpadded",
+    "method": "Repack the extracted legacy Image and DTB back into the exact working donor ramdisk, then re-extract and compare inputs.",
+    "output_sha256": "33665c074d6a03d67106a29100bf8826fb6ab7a6f008e4dc2d450e6b9194e476",
+    "output_size": 18649088,
+    "page_aligned": true,
+    "ramdisk_preserved_exactly": true,
+    "kernel_preserved_after_decompression": true,
+    "dtb_preserved_exactly": true,
+    "avb_footer_present": false,
+    "samsung_marker_present": false,
+    "physical_boot_verified": false
+  },
+  "ramdisk": {
+    "compressed_sha256": "f2d17949c50e45e94237a95ddef9af71020da40d35f729f9d22098fd9d95f024",
+    "compressed_size": 1450467,
+    "cpio_sha256": "c6550a2d2a6d11d630c9bbe32bee36564662e82a5d28fbad11c4bf24d40faafe",
+    "cpio_size": 1546472,
+    "entry_count_including_trailer": 24,
+    "identity": "SM-A315F/a31",
+    "firmware_marker": "A315FXXU5DXJ2",
+    "android_release": "12",
+    "android_sdk": 31,
+    "magisk_patched": true,
+    "fstab_features": ["EROFS", "F2FS", "EXT4", "logical partitions", "first_stage_mount", "GSI AVB public keys"]
+  },
+  "device_tree": {
+    "dt_table_sha256": "440445510a27f5a1ec5b8b3c1b5eda3af2a742e7b00eafd6b7c6e8c7edebf393",
+    "dt_table_size": 99303,
+    "entry_count": 1,
+    "dtb_sha256": "2a88fdfa13115db811595b52a35669f072f9944cbfabd1450a6835edc6285df8",
+    "dtb_size": 99239,
+    "charging_values_micro_units": {
+      "battery_cv_uv": 4350000,
+      "max_charger_voltage_uv": 6500000,
+      "usb_charger_current_ua": 500000,
+      "ac_charger_current_ua": 3000000,
+      "ac_charger_input_current_ua": 3200000,
+      "charging_host_current_ua": 1500000,
+      "max_dmivr_charger_current_ua": 1400000
+    },
+    "safety_note": "These values are evidence from the working legacy DTB, not authorization to raise Linux 6.6 charging limits. The 6.6 port must preserve thermal, cable, PD/MUIC and S2MU106 safeguards and validate on hardware."
+  },
+  "use_policy": {
+    "allowed": [
+      "boot header and ramdisk compatibility reference",
+      "A31 DT property and address evidence",
+      "feature/config inventory",
+      "source-backed forward-port guidance"
+    ],
+    "forbidden": [
+      "copying the 4.14 kernel binary into the 6.6 release",
+      "claiming a config symbol proves the corresponding 6.6 driver works",
+      "blindly copying charging limits",
+      "claiming AVB is disabled solely because this boot image has no footer"
+    ]
+  },
+  "provenance": "User-supplied working binary; proprietary boot/ramdisk/DT payload is not committed. Only hashes and extracted factual metadata are recorded.",
+  "physical_linux_6_6_boot_verified": false
+}

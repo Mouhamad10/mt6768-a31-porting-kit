@@ -1,0 +1,62 @@
+{
+  "stock_boot_sha256": "af9ef4265e3d15bb0cc3ff8c0b968eeb6da0253db305e37908aa649cfba176f1",
+  "stock_dtb_sha256": "2a8663e228412eed4784156da1afb3edbc8408ec190642b459e54b48efd231a7",
+  "working_boot_sha256": "015e1261036d62db53c3544541b795d30e0ecc20cb80e9998ca5dfd5bc15c7be",
+  "working_dtb_sha256": "2a88fdfa13115db811595b52a35669f072f9944cbfabd1450a6835edc6285df8",
+  "candidate_dtb_sha256": "8c9323fd6df9c7ca64fe894528232d66d9dd0bd244bba7c61977e783b02142aa",
+  "native_run": 49537384456,
+  "stock_and_working": {
+    "root_irq_parent": "/intpol-controller@0",
+    "sysirq_register_cells": [
+      0,
+      206808656,
+      0,
+      80
+    ],
+    "sysirq_interrupt_cells": 3,
+    "mmc0_irq": [
+      0,
+      100,
+      8
+    ],
+    "mmc1_irq": [
+      0,
+      101,
+      8
+    ]
+  },
+  "candidate": {
+    "root_irq_parent": "/interrupt-controller",
+    "sysirq_register_cells": [
+      0,
+      206808656,
+      0,
+      80
+    ],
+    "sysirq_interrupt_cells": 3,
+    "sysirq_phandle": 182,
+    "gic_interrupt_cells": 4,
+    "mmc0_irq": [
+      0,
+      100,
+      4,
+      0
+    ],
+    "mmc1_irq": [
+      0,
+      101,
+      4,
+      0
+    ]
+  },
+  "native_sysirq_symbols_present": [
+    "mtk_sysirq_domain_alloc",
+    "mtk_sysirq_domain_translate",
+    "mtk_sysirq_of_init",
+    "mtk_sysirq_set_type"
+  ],
+  "existing_repair_tool": "tools/a31_66_msdc_irq_parent.py",
+  "finding": "Current guarded board artifact did not retain the earlier explicit MSDC SYSIRQ-parent candidate. Both actual A315F reference DTBs independently agree on the low-level interrupt specifier through SYSIRQ. Reapply and verify separately against current native source; do not change root interrupt parent globally.",
+  "hardware_verified": false,
+  "flashable": false
+}

@@ -1,0 +1,136 @@
+name: A31 guarded PMIC reproducible source delivery
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-source-delivery.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  delivery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require matched kernel and Samsung modules
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 220); do
+            response="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/49538130550")"
+            jq -e '.head_branch=="a31-6.6-bringup" and .name=="A31 guarded PMIC kernel and matched Samsung modules"' <<< "$response"
+            if [[ "$(jq -r .status <<< "$response")" == completed ]]; then
+              jq -e '.conclusion=="success"' <<< "$response"
+              exit 0
+            fi
+            sleep 30
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-matched-power-NOT-FLASHABLE
+          run-id: 49538130550
+          github-token: ${{ github.token }}
+          path: power
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-native-integration-NOT-FLASHABLE
+          run-id: 49537384456
+          github-token: ${{ github.token }}
+          path: native
+      - name: Reconstruct exact source and archive every tracked file
+        run: |
+          set -euo pipefail
+          for d in native power; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          for f in kernel.config kernel.release complete-kernel.patch source-tree.sha1 Module.symvers Image; do cmp "native/$f" "power/$f"; done
+          jq -e '.guarded_wrapper_linked and .native_modules==98 and (.removed_exports|length)==0 and (.changed_export_crcs|length)==0 and .flashable==false' native/manifest.json
+          jq -e '.modules==104 and .native_run==49537384456 and .samsung_external_modules_rebuilt and .flashable==false' power/complete-build-manifest.json
+          test ! -s power/depmod-symbols.txt
+          mkdir -p delivery/{kernel,source,modules,board,evidence}
+          git init upstream-kernel
+          git -C upstream-kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C upstream-kernel fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel checkout --detach FETCH_HEAD
+          test "$(git -C upstream-kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel apply --check --index "$PWD/native/complete-kernel.patch"
+          git -C upstream-kernel apply --index "$PWD/native/complete-kernel.patch"
+          test "$(git -C upstream-kernel write-tree)" = "$(cat native/source-tree.sha1)"
+          git -C upstream-kernel diff --exit-code
+          test -z "$(git -C upstream-kernel ls-files --others --exclude-standard)"
+          git -C upstream-kernel ls-files -z > delivery/source/source-files.nul
+          epoch="$(git -C upstream-kernel show -s --format=%ct HEAD)"
+          tar -C upstream-kernel --format=gnu --mtime="@$epoch" --owner=0 --group=0 --numeric-owner --no-recursion --null --files-from=delivery/source/source-files.nul -cf - | gzip -n -6 > delivery/source/a31-linux-6.6-guarded-pwrap-source.tar.gz
+          gzip -t delivery/source/a31-linux-6.6-guarded-pwrap-source.tar.gz
+          cp power/{Image,Image.gz,vmlinux,System.map,Module.symvers,kernel.config,kernel.release} delivery/kernel/
+          cp -a power/in-tree-modules power/samsung-modules power/in-tree-module-metadata delivery/modules/
+          cp power/in-tree-module-paths.txt power/samsung-*.symvers delivery/modules/
+          cp -a native/patches delivery/source/
+          cp native/{complete-kernel.patch,source-tree.sha1,base-tree.sha1,source-lock.txt} delivery/source/
+          cp power/staged-source/power-stack-sources.tar.gz delivery/source/
+          cp power/staged-source/source-manifest.json delivery/source/samsung-source-manifest.json
+          cp -a power/board/. delivery/board/
+          cp native/manifest.json delivery/evidence/native-manifest.json
+          cp power/{complete-build-manifest.json,depmod-symbols.txt} delivery/evidence/
+          cp .github/workflows/a31-6.6-pwrap-{native-integration,matched-power,source-delivery}.yml delivery/source/
+          cp tools/a31_66_pwrap_guarded_match.py delivery/source/
+          gzip -dc delivery/kernel/Image.gz | cmp - delivery/kernel/Image
+      - name: Verify source archive and bind delivery to matching kernel ABI and DTB
+        run: |
+          set -euo pipefail
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,os,tarfile
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,audit
+          out=Path("delivery")
+          root=Path("upstream-kernel")
+          archive=out/"source/a31-linux-6.6-guarded-pwrap-source.tar.gz"
+          def stream_digest(f):
+              h=hashlib.sha256()
+              for chunk in iter(lambda:f.read(1048576),b""):h.update(chunk)
+              return h.hexdigest()
+          def digest(p):
+              with p.open("rb") as f:return stream_digest(f)
+          expected=set(os.fsdecode(p) for p in (out/"source/source-files.nul").read_bytes().split(b"\0") if p)
+          seen=set()
+          with tarfile.open(archive,"r|gz") as t:
+              for member in t:
+                  name=member.name
+                  assert name in expected and name not in seen,name
+                  seen.add(name)
+                  p=root/name
+                  if member.issym():
+                      assert p.is_symlink() and os.readlink(p)==member.linkname,name
+                  else:
+                      assert member.isfile() and p.is_file() and not p.is_symlink(),name
+                      assert stream_digest(t.extractfile(member))==digest(p),name
+                      assert bool(member.mode&0o111)==bool(p.stat().st_mode&0o111),name
+          assert seen==expected
+          native=json.loads((out/"evidence/native-manifest.json").read_text())
+          power=json.loads((out/"evidence/complete-build-manifest.json").read_text())
+          samsung=json.loads((out/"source/samsung-source-manifest.json").read_text())
+          assert samsung["archive_sha256"]==digest(out/"source/power-stack-sources.tar.gz")
+          assert native["source_tree"]==(out/"source/source-tree.sha1").read_text().strip()
+          assert native["image_sha256"]==digest(out/"kernel/Image")
+          assert native["kernel_release"]==power["kernel_release"]==(out/"kernel/kernel.release").read_text().strip()
+          assert len(list((out/"modules/in-tree-modules").rglob("*.ko")))==98
+          assert len(list((out/"modules/samsung-modules").rglob("*.ko")))==6
+          dtb=out/"board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb"
+          f=Fdt(dtb)
+          assert f.strings("/","compatible")[0]=="samsung,a31" and audit(f)["summary"]["pass"]
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          assert "samsung,a31-pwrap-handoff-reviewed" not in f.nodes["/pwrap@1000d000"]
+          manifest={"target":"Galaxy A31","native_run":49537384456,"matched_power_run":49538130550,"kernel_release":power["kernel_release"],"tracked_kernel_source_entries_verified":len(seen),"kernel_source_sha256":digest(archive),"kernel_image_sha256":digest(out/"kernel/Image"),"candidate_dtb_sha256":digest(dtb),"module_count":104,"checked_symbol_crcs":power["checked_symbol_crcs"],"guarded_pmic_wrapper_linked":True,"clock_ownership_verified":False,"physical_boot_verified":False,"full_vendor_sources_included":False,"flashable":False}
+          (out/"delivery-manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
+          print(json.dumps(manifest,indent=2))
+          PY
+          printf '%s\n' 'A31 guarded PMIC engineering delivery: exact reconstructed kernel source, matched kernel and 104 modules. Hardware review markers intentionally absent. No boot.img or physical boot claim. Not flashable.' > delivery/README.txt
+          (cd delivery && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-pwrap-matched-source-delivery-NOT-FLASHABLE
+          path: delivery/
+          compression-level: 0
+          if-no-files-found: error

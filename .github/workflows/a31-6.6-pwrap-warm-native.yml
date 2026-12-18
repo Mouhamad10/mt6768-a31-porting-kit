@@ -1,0 +1,185 @@
+name: A31 full kernel integration with tested PMIC warm probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-warm-native.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-guarded-match-NOT-FLASHABLE
+          run-id: 49536711281
+          github-token: ${{ github.token }}
+          path: wrapper
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-warm-probe-NOT-FLASHABLE
+          run-id: 49540393863
+          github-token: ${{ github.token }}
+          path: warm
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-warm-regression-NOT-FLASHABLE
+          run-id: 49541508003
+          github-token: ${{ github.token }}
+          path: regression
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-transport-parity-NOT-FLASHABLE
+          run-id: 49542128362
+          github-token: ${{ github.token }}
+          path: transport
+      - name: Reconstruct exact pinned kernel and integrate the tested warm probe
+        run: |
+          set -euo pipefail
+          for d in baseline wrapper warm regression transport; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p output/patches
+          git init upstream-kernel
+          git -C upstream-kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C upstream-kernel fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel checkout --detach FETCH_HEAD
+          test "$(git -C upstream-kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel apply --check --index "$PWD/baseline/source/complete-kernel.patch"
+          git -C upstream-kernel apply --index "$PWD/baseline/source/complete-kernel.patch"
+          old_tree="$(git -C upstream-kernel write-tree)"
+          test "$old_tree" = "$(cat baseline/source/source-tree.sha1)"
+          for f in mt6768-pwrap-compile-candidate.patch mt6768-pwrap-descriptor-candidate.patch mt6768-pwrap-guarded-match.patch; do
+            git -C upstream-kernel apply --check --index "$PWD/wrapper/$f"
+            git -C upstream-kernel apply --index "$PWD/wrapper/$f"
+            cp "wrapper/$f" output/patches/
+          done
+          git -C upstream-kernel apply --check --index "$PWD/warm/mt6768-pwrap-warm-probe.patch"
+          git -C upstream-kernel apply --index "$PWD/warm/mt6768-pwrap-warm-probe.patch"
+          cp warm/mt6768-pwrap-warm-probe.patch output/patches/
+          cp warm/manifest.json output/warm-probe-evidence.json
+          cp regression/manifest.json output/warm-regression-evidence.json
+          cp transport/manifest.json output/transport-parity-evidence.json
+          new_tree="$(git -C upstream-kernel write-tree)"
+          test "$old_tree" != "$new_tree"
+          test "$(git -C upstream-kernel diff --name-only "$old_tree" "$new_tree")" = drivers/soc/mediatek/mtk-pmic-wrap.c
+          git -C upstream-kernel diff --exit-code
+          printf '%s\n' "$old_tree" > output/base-tree.sha1
+          printf '%s\n' "$new_tree" > output/source-tree.sha1
+          git -C upstream-kernel diff --cached --binary HEAD > output/complete-kernel.patch
+          cp baseline/source/source-lock.txt output/
+          cp baseline/kernel/kernel.config upstream-kernel/.config
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt
+          m=json.loads(Path("wrapper/guarded-match.json").read_text())
+          p=Path("upstream-kernel/drivers/soc/mediatek/mtk-pmic-wrap.c")
+          w=json.loads(Path("warm/manifest.json").read_text())
+          r=json.loads(Path("regression/manifest.json").read_text())
+          t=json.loads(Path("transport/manifest.json").read_text())
+          assert w["input_sha256"]==m["source_sha256"]
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==w["output_sha256"]
+          assert m["arm64_object_compiled"] and not m["flashable"]
+          assert w["arm64_compiled"] and w["five_snapshot_offsets_verified"] and not w["flashable"]
+          assert r["tested_candidate_sha256"]==w["output_sha256"] and r["host_cases"]==5206 and r["mock_mmio_only"]
+          assert t["valid_even_address_vectors"]==196608 and t["stock_native_non_arb_command_encoding_matches"]
+          assert not any(x["flashable"] for x in (w,r,t))
+          f=Fdt(Path("baseline/board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb"))
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          assert "samsung,a31-pwrap-handoff-reviewed" not in f.nodes["/pwrap@1000d000"]
+          PY
+      - name: Build complete native Image and all in-tree modules
+        run: |
+          set -euo pipefail
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc cpio rsync lz4 zstd kmod
+          make -C upstream-kernel ARCH=arm64 LLVM=1 olddefconfig
+          cmp baseline/kernel/kernel.config upstream-kernel/.config
+          make -s -C upstream-kernel ARCH=arm64 LLVM=1 kernelrelease > output/kernel.release
+          cmp baseline/kernel/kernel.release output/kernel.release
+          make -C upstream-kernel ARCH=arm64 LLVM=1 -j"$(nproc)" Image modules 2>&1 | tee output/kernel-build.log
+          cp upstream-kernel/.config output/kernel.config
+          cp upstream-kernel/{Module.symvers,System.map,vmlinux,modules.builtin,modules.builtin.modinfo,modules.order} upstream-kernel/arch/arm64/boot/Image output/
+          llvm-nm output/vmlinux > output/vmlinux-symbols.txt
+          grep -E '[[:space:]]pwrap_mt6768_candidate$' output/vmlinux-symbols.txt
+          grep -E '[[:space:]]mt6768_regs_candidate$' output/vmlinux-symbols.txt
+          llvm-readelf -SW output/vmlinux > output/vmlinux-sections.txt
+          grep -E '\.BTF[[:space:]]' output/vmlinux-sections.txt
+          gzip -n -9 -c output/Image > output/Image.gz
+          gzip -dc output/Image.gz | cmp - output/Image
+      - name: Check unchanged exported ABI and module closure
+        run: |
+          set -euo pipefail
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,shutil,subprocess
+          from pathlib import Path,PurePosixPath
+          from a31_66_boot_memory_gate import arm64_header
+          out=Path("output")
+          def sym(p):
+              return {v[1]:int(v[0],16) for line in p.read_text().splitlines() if (v:=line.split())}
+          old=sym(Path("baseline/kernel/Module.symvers"))
+          new=sym(out/"Module.symvers")
+          removed=sorted(old.keys()-new.keys())
+          changed=sorted(k for k in old.keys()&new.keys() if old[k]!=new[k])
+          assert not removed and not changed,(removed,changed)
+          release=(out/"kernel.release").read_text().strip()
+          root=out/"module-tree/lib/modules"/release
+          root.mkdir(parents=True)
+          for n in ("modules.builtin","modules.builtin.modinfo"):
+              shutil.copy2(out/n,root/n)
+          entries=[]
+          count=0
+          for line in (out/"modules.order").read_text().splitlines():
+              p=PurePosixPath(line)
+              assert not p.is_absolute() and ".." not in p.parts and p.suffix in (".o",".ko")
+              p=p.with_suffix(".ko")
+              assert p not in entries
+              entries.append(p)
+              src=Path("upstream-kernel")/p
+              assert src.is_file()
+              assert "AArch64" in subprocess.check_output(["llvm-readelf","-h",str(src)],text=True)
+              assert subprocess.check_output(["modinfo","-F","vermagic",str(src)],text=True).split()[0]==release
+              for line in subprocess.check_output(["modprobe","--show-modversions",str(src)],text=True).splitlines():
+                  crc,name=line.split()
+                  assert new.get(name)==int(crc,16),(p,name)
+                  count+=1
+              dst=root/"kernel"/p
+              dst.parent.mkdir(parents=True,exist_ok=True)
+              shutil.copy2(src,dst)
+          assert len(entries)==98,len(entries)
+          (root/"modules.order").write_text("".join("kernel/"+str(p)+"\n" for p in entries))
+          image=(out/"Image").read_bytes()
+          offset,size,flags=arm64_header(image)
+          assert offset==0x80000 and size>=len(image)
+          assert b"mediatek,mt6768-pwrap\0" in image
+          assert b"A31 PWRAP handoff not ready:" in image
+          report={"kernel_release":release,"source_tree":(out/"source-tree.sha1").read_text().strip(),"native_modules":len(entries),"checked_module_crcs":count,"removed_exports":removed,"changed_export_crcs":changed,"image_sha256":hashlib.sha256(image).hexdigest(),"arm64_text_offset":hex(offset),"guarded_wrapper_linked":True,"warm_probe_linked":True,"warm_probe_host_cases":5206,"transport_encoding_vectors":196608,"samsung_external_modules_rebuilt":False,"board_review_markers_absent":True,"physical_boot_verified":False,"flashable":False}
+          (out/"manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          release="$(cat output/kernel.release)"
+          depmod -b "$PWD/output/module-tree" "$release"
+          depmod -b "$PWD/output/module-tree" -e -F "$PWD/output/System.map" "$release" 2>&1 | tee output/depmod-symbols.txt
+          test ! -s output/depmod-symbols.txt
+      - name: Record output hashes
+        if: always()
+        run: |
+          mkdir -p output
+          (cd output && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-pwrap-warm-native-NOT-FLASHABLE
+          path: output/
+          if-no-files-found: error

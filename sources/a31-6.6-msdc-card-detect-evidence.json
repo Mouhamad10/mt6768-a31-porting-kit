@@ -1,0 +1,33 @@
+{
+  "input_sha256": "b3d502b237cd0f4b2d386d62311b28534eb7ddc8d3b0f4a292359fc0a5e3f33b",
+  "output_sha256": "849406206be89dc700ca92bad0962450963290bf78f6ffb96c00dc2991e43d9a",
+  "stock_boot_sha256": "af9ef4265e3d15bb0cc3ff8c0b968eeb6da0253db305e37908aa649cfba176f1",
+  "working_boot_sha256": "015e1261036d62db53c3544541b795d30e0ecc20cb80e9998ca5dfd5bc15c7be",
+  "stock_dtb_sha256": "2a8663e228412eed4784156da1afb3edbc8408ec190642b459e54b48efd231a7",
+  "working_dtb_sha256": "2a88fdfa13115db811595b52a35669f072f9944cbfabd1450a6835edc6285df8",
+  "stock_cd_gpios": [
+    30,
+    18,
+    0
+  ],
+  "working_cd_gpios": [
+    30,
+    18,
+    0
+  ],
+  "stock_gpio_controller": "/pinctrl",
+  "candidate_cd_gpios_before": [
+    49,
+    9,
+    0
+  ],
+  "candidate_cd_gpios_after": [
+    49,
+    18,
+    0
+  ],
+  "candidate_pinctrl_insert_pin": 18,
+  "changed_bytes": 1,
+  "hardware_verified": false,
+  "flashable": false
+}

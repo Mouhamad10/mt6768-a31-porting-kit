@@ -1,0 +1,162 @@
+name: A31 native early platform DT contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-early-platform-dt-contract.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-sysirq-NOT-FLASHABLE
+          run-id: 49549453677
+          github-token: ${{ github.token }}
+          path: board
+      - name: Materialize locked native source and ACK trees
+        run: |
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0,"tools")
+          from a31_66_sources import load_manifest,materialize
+          sources=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(sources)==2
+          materialize(sources,Path("source-bundle"))
+          PY
+      - name: Check actual DT against selected early platform source bindings
+        run: |
+          set -euo pipefail
+          (cd board && sha256sum -c SHA256SUMS)
+          mkdir -p evidence
+          curl --fail --silent --show-error --location --retry 2 https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/pinctrl/mediatek/pinctrl-mtk-mt6768.h -o evidence/stock-pinctrl.h
+          PYTHONPATH=tools python3 - <<'PY'
+          import json,hashlib,re
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,provider_map,provider_record,audit,optional_strings
+          dt=Path("board/a31-pwrap-sysirq-NOT-FLASHABLE.dtb")
+          ref=json.loads(Path("sources/a31-6.6-pwrap-sysirq-evidence.json").read_text())
+          assert hashlib.sha256(dt.read_bytes()).hexdigest()==ref["output_sha256"]
+          f=Fdt(dt); providers=provider_map(f); deps=audit(f)
+          assert deps["summary"]["pass"]
+          donor=Path("source-bundle/kernel-modules-6.6")
+          kernel=Path("source-bundle/kernel-6.6")
+          sources={
+              "clock":donor/"drivers/clk/mediatek/clk-mt6768.c",
+              "pin":donor/"drivers/pinctrl/mediatek/pinctrl-mt6768.c",
+              "pwrap":donor/"drivers/soc/mediatek/mtk-pmic-wrap.c",
+              "mmc":donor/"drivers/mmc/host/mtk-mmc.c",
+              "regulator":kernel/"drivers/regulator/mt6358-regulator.c",
+              "pmic":kernel/"drivers/mfd/mt6397-core.c",
+          }
+          texts={k:v.read_text() for k,v in sources.items()}
+          records=[]
+          def match(node,kind):
+              compat=optional_strings(f,node,"compatible")
+              matches=[s for s in compat if '"'+s+'"' in texts[kind]]
+              indirect=False
+              if kind=="regulator":
+                  # MFD creates a platform child with the matching name and OF node.
+                  name=r'\.name\s*=\s*"mt6358-regulator"'
+                  indirect=(bool(re.search(name,texts["pmic"])) and bool(re.search(name,texts["regulator"])) and bool(re.search(r'\.of_compatible\s*=\s*"mediatek,mt6358-regulator"',texts["pmic"])))
+              records.append({"node":node,"source":kind,"dt_compatibles":compat,"literal_matches":matches,"mfd_platform_match":indirect})
+          for entry in deps["dependencies"]["clocks"]:
+              if any(s.startswith("mediatek,") for s in entry["compatible"]):
+                  match(entry["compatible_owner"],"clock")
+          for entry in deps["dependencies"]["pinctrl-0"]:
+              match(entry["compatible_owner"],"pin")
+          match("/mmc@11230000","mmc")
+          match(ref["node"],"pwrap")
+          for node in f.nodes:
+              if node.startswith(ref["node"]+"/"):
+                  compat=optional_strings(f,node,"compatible")
+                  if "mediatek,mt6358" in compat:
+                      match(node,"pmic")
+                  if "mediatek,mt6358-regulator" in compat:
+                      match(node,"regulator")
+          states=[]
+          for entry in deps["dependencies"]["pinctrl-0"]:
+              state=entry["path"]
+              for node in f.nodes:
+                  if node==state or node.startswith(state+"/"):
+                      props=f.nodes[node]
+                      states.append({"node":node,"properties":sorted(props),"pinmux":f.cells(node,"pinmux") if "pinmux" in props else [],"legacy_pins":f.cells(node,"mediatek,pins") if "mediatek,pins" in props else []})
+          paris=(donor/"drivers/pinctrl/mediatek/pinctrl-paris.c").read_text()
+          parser={"pinmux_literal":'"pinmux"' in paris,"legacy_pins_literal":'"mediatek,pins"' in paris}
+          # Compare each eMMC mux selector against the original A31 and native donor pin tables.
+          def mux_table(p):
+              body=p.read_text()
+              result={}
+              for m in re.finditer(r'MTK_PIN\(\s*(\d+)\s*,\s*"[^"]+"(.*?)(?=\bMTK_PIN\(|\Z)',body,re.S):
+                  pin=int(m.group(1))
+                  assert pin not in result,pin
+                  result[pin]={int(n):name for n,name in re.findall(r'MTK_FUNCTION\(\s*(\d+)\s*,\s*"([^"]+)"\s*\)',m.group(2))}
+              assert result,p
+              return result
+          stock=Path("evidence/stock-pinctrl.h")
+          native=donor/"drivers/pinctrl/mediatek/pinctrl-mtk-mt6768.h"
+          st,nt=mux_table(stock),mux_table(native)
+          mux=[]
+          for state in states:
+              for value in state["pinmux"]:
+                  pin,func=value>>8,value&255
+                  orig=st.get(pin,{}).get(func)
+                  new=nt.get(pin,{}).get(func)
+                  mux.append({"state":state["node"],"pin":pin,"function":func,"stock":orig,"donor":new,"match":bool(orig and orig==new and orig.startswith("MSDC0_"))})
+          assert parser["pinmux_literal"] and mux
+          assert len({x["pin"] for x in mux})==len(mux)==12,mux
+          Path("evidence/emmc-pinmux-contract.json").write_text(json.dumps({"pins":mux,"source_sha256":{str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in (stock,native)},"physical_verified":False,"flashable":False},indent=2)+"\n")
+          print(json.dumps(mux,indent=2))
+          assert all(x["match"] for x in mux),mux
+          # Resolve the actual register fields, not merely function names.
+          def fields(p):
+              tables={}
+              for m in re.finditer(r'struct\s+mtk_pin_field_calc\s+\w+_pin_(\w+)_range\[\]\s*=\s*\{(.*?)\};',p.read_text(),re.S):
+                  name,body=m.groups()
+                  entries=[]
+                  for row in re.finditer(r'\b(PIN_FIELD_BASE|PINS_FIELD_BASE)\(([^)]*)\)',body):
+                      nums=[int(x.strip(),0) for x in row.group(2).split(",")]
+                      assert len(nums)==7,(name,nums)
+                      entries.append((row.group(1),*nums))
+                  assert entries,name
+                  tables[name]=entries
+              return tables
+          def field(t,pin,kind):
+              matches=[r for r in t.get(kind,[]) if r[1]<=pin<=r[2]]
+              assert len(matches)==1,(pin,kind,matches)
+              macro,start,end,base,addr,stride,bit,width=matches[0]
+              n=bit+(0 if macro=="PINS_FIELD_BASE" else (pin-start)*width)
+              assert n%32+width<=32,(pin,kind,n,width)
+              return [base,addr+(n//32)*stride,n%32,width]
+          sf,nf=fields(stock),fields(native)
+          rows=[]
+          for pin in sorted({x["pin"] for x in mux}):
+              for kind in ("mode","ies","smt","drv","pupd","r0","r1"):
+                  a,b=field(sf,pin,kind),field(nf,pin,kind)
+                  rows.append({"pin":pin,"field":kind,"stock":a,"donor":b,"match":a==b})
+          report_fields={"fields":rows,"count":len(rows),"mismatch":[x for x in rows if not x["match"]],"physical_verified":False,"flashable":False}
+          Path("evidence/emmc-pin-register-contract.json").write_text(json.dumps(report_fields,indent=2)+"\n")
+          print(json.dumps(report_fields,indent=2))
+          assert len(rows)==84 and not report_fields["mismatch"],report_fields["mismatch"]
+          missing=[r for r in records if not r["literal_matches"] and not r["mfd_platform_match"]]
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          assert "samsung,a31-pwrap-handoff-reviewed" not in f.nodes[ref["node"]]
+          report={"dtb_sha256":ref["output_sha256"],"bindings":records,"unmatched":missing,"emmc_pin_states":states,"paris_parser_inventory":parser,"source_sha256":{k:hashlib.sha256(v.read_bytes()).hexdigest() for k,v in sources.items()},"physical_verified":False,"flashable":False}
+          Path("evidence/native-dt-contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert not missing,missing
+          PY
+          (cd evidence && sha256sum native-dt-contract.json emmc-pinmux-contract.json emmc-pin-register-contract.json stock-pinctrl.h > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-native-dt-contract-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

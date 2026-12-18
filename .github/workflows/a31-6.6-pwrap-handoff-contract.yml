@@ -1,0 +1,86 @@
+name: A31 PMIC bootloader handoff contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-handoff-contract.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: delivery
+      - name: Resolve wrapper clock provider and compare stock handoff and native initialization
+        run: |
+          set -euo pipefail
+          (cd delivery && sha256sum -c SHA256SUMS)
+          mkdir -p evidence
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/misc/mediatek/pmic_wrap/mt6768/pwrap_hal.c -o stock.c
+          echo '6f8466dce3436ea146ba03d46e7f1de2b25a88ca1acc88e517bf718b129b1876  stock.c' | sha256sum -c -
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,re,tarfile
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,provider_map,clock_phandles
+          root=Path("delivery")
+          m=json.loads((root/"delivery-manifest.json").read_text())
+          dtb=root/"board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb"
+          assert hashlib.sha256(dtb.read_bytes()).hexdigest()==m["candidate_dtb_sha256"]
+          f=Fdt(dtb)
+          path="/pwrap@1000d000"
+          providers=provider_map(f)
+          clocks=clock_phandles(f,path,providers)
+          names=f.strings(path,"clock-names")
+          assert len(clocks)==len(names)==2
+          clock_rows=[]
+          for name,handle in zip(names,clocks):
+              provider=providers[handle]
+              props=f.nodes[provider]
+              clock_rows.append({"name":name,"provider":provider,"properties":{k:v.hex() for k,v in props.items()},"compatible":f.strings(provider,"compatible")})
+          stock=Path("stock.c").read_text()
+          def function(src,name):
+              m=re.search(r"(?ms)^static\s+[^;\n]+\b"+name+r"\([^;]*?\)\s*\{.*?^\}",src)
+              assert m,name
+              return m.group()
+          handoff=function(stock,"is_pwrap_init_done")
+          assert "PMIC_WRAP_INIT_DONE2" in handoff and "pwrap_init()" in handoff
+          with tarfile.open(root/"source/a31-linux-6.6-legacy-hint-source.tar.gz","r|gz") as t:
+              native={}
+              for member in t:
+                  name=member.name.removeprefix("./")
+                  if name in ("drivers/soc/mediatek/mtk-pmic-wrap.c","drivers/clk/mediatek/clk-a31-mt6768-candidate.c") and member.isfile():
+                      native[name]=t.extractfile(member).read().decode()
+          wrapper=native["drivers/soc/mediatek/mtk-pmic-wrap.c"]
+          probe=function(wrapper,"pwrap_probe")
+          assert "PWRAP_INIT_DONE2" in probe and "PWRAP_WACS2_RDATA" in probe
+          clk=native["drivers/clk/mediatek/clk-a31-mt6768-candidate.c"]
+          lines=clk.splitlines()
+          indexes=set()
+          for i,line in enumerate(lines):
+              if re.search(r"pwrap|pmic|ownership",line,re.I):
+                  indexes.update(range(max(0,i-2),min(len(lines),i+3)))
+          excerpts=[{"line":i+1,"text":lines[i]} for i in sorted(indexes)]
+          report={"target":"SM-A315F","clock_consumers":clock_rows,"both_names_share_provider":clocks[0]==clocks[1],"stock_handoff_checks_init_done2":True,"native_handoff_checks_init_done2_and_wacs2":True,"native_clock_ownership_review_marker":"samsung,a31-clock-ownership-reviewed" in f.nodes["/"],"live_clock_rate_verified":False,"bootloader_initialized_wrapper_verified":False,"cold_initialization_verified":False,"flashable":False}
+          out=Path("evidence")
+          (out/"manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          (out/"clock-source-excerpts.json").write_text(json.dumps(excerpts,indent=2)+"\n")
+          (out/"stock-handoff.c.txt").write_text(handoff+"\n")
+          (out/"native-probe.c.txt").write_text(probe+"\n")
+          print(json.dumps(report,indent=2))
+          for item in excerpts:print(item["line"],item["text"])
+          PY
+          (cd evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-pwrap-handoff-contract-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

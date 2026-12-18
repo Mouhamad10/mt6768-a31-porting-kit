@@ -1,0 +1,355 @@
+name: A31 stock IST4050 touchscreen object bring-up
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-touch-objects.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-legacy-hint-source-NOT-FLASHABLE
+          run-id: 49518806900
+          github-token: ${{ github.token }}
+          path: source
+      - name: Restore exact current kernel and pinned A31 touchscreen source
+        run: |
+          set -euo pipefail
+          (cd source && sha256sum -c SHA256SUMS)
+          mkdir -p reports
+          test ! -e upstream-kernel
+          git init upstream-kernel
+          git -C upstream-kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C upstream-kernel fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel checkout --detach FETCH_HEAD
+          test "$(git -C upstream-kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel apply --check --index "$PWD/source/complete-kernel.patch"
+          git -C upstream-kernel apply --index "$PWD/source/complete-kernel.patch"
+          test "$(git -C upstream-kernel write-tree)" = "$(cat source/source-tree.sha1)"
+          git init donor
+          git -C donor remote add origin https://github.com/Mouhamad10/SM-A315F.git
+          git -C donor sparse-checkout init --cone
+          git -C donor sparse-checkout set drivers/input/touchscreen/imagis/ist4050 include/linux drivers/input/touchscreen/mediatek arch/arm64/configs
+          git -C donor fetch --no-tags --depth 1 --filter=blob:none origin 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          donor="$PWD/donor"
+          dir="$donor/drivers/input/touchscreen/imagis/ist4050"
+          grep -F 'config TOUCHSCREEN_IST4050' "$dir/Kconfig"
+          grep -Fx 'CONFIG_SAMSUNG_PRODUCT_SHIP=y' "$donor/arch/arm64/configs/a31_defconfig"
+          grep -Fx 'CONFIG_TOUCHSCREEN_IST4050=y' "$donor/arch/arm64/configs/a31_defconfig"
+          grep -F 'ist40xx.o ist40xx_misc.o ist40xx_sys.o ist40xx_update.o ist40xx_sec.o ist40xx_cmcs.o' "$dir/Makefile"
+          mkdir -p reports/source
+          cp "$dir/"*.c "$dir/"*.h "$dir/Makefile" "$dir/Kconfig" reports/source/
+          # Stage only the exact missing Samsung interfaces; do not place
+          # the old entire Linux include tree on the compiler search path.
+          mkdir -p compat/include/linux/input reports/source/vendor-headers
+          for name in sec_cmd.h sec_tclm_v2.h sec_tsp_log.h; do
+            cp "$donor/include/linux/input/$name" "compat/include/linux/input/$name"
+            cp "compat/include/linux/input/$name" reports/source/vendor-headers/
+          done
+          cp "$donor/include/linux/sec_debug.h" compat/include/linux/
+          cp compat/include/linux/sec_debug.h reports/source/vendor-headers/
+          # Keep the Samsung event numbers from the pinned UAPI without
+          # importing the entire old input subsystem. Reject native collisions.
+          git -C donor sparse-checkout add include/uapi/linux
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          stock=Path("donor/include/uapi/linux/input-event-codes.h").read_text()
+          native=Path("upstream-kernel/include/uapi/linux/input-event-codes.h").read_text()
+          result=[]
+          for name,value in (("ABS_MT_CUSTOM",0x3e),("ABS_MT_CUSTOM2",0x3f),("KEY_INT_CANCEL",0x2be),("BTN_PALM",0x118),("KEY_BLACK_UI_GESTURE",0x1c7)):
+              m=re.search(r"^#define\s+"+name+r"\s+(0x[0-9a-fA-F]+)\b",stock,re.M)
+              assert m and int(m[1],16)==value,name
+              namespace=r"ABS_\w+" if name.startswith("ABS_") else r"(?:KEY|BTN)_\w+"
+              for key,number in re.findall(r"^#define\s+("+namespace+r")\s+(0x[0-9a-fA-F]+)\b",native,re.M):
+                  if int(number,16)==value:
+                      assert key in (name,"ABS_MAX"),(key,number)
+              result.append("#ifndef "+name+"\n#define "+name+" "+hex(value)+"\n#endif")
+          p=Path("compat/include/a31_touch_events.h")
+          p.write_text("#include <linux/input.h>\n"+"\n".join(result)+"\n")
+          PY
+          cp compat/include/a31_touch_events.h reports/source/vendor-headers/
+          # Port removed time, timer, I2C callback and class_create APIs.
+          # Do not restore set_fs, suppress VLA diagnostics or enable firmware updates.
+          mkdir -p reports/patches
+          python3 - <<'PY'
+          import difflib
+          from pathlib import Path
+          root=Path("donor/drivers/input/touchscreen/imagis/ist4050")
+          replacements={
+              "ist40xx.h":[("struct timespec t_current;","struct timespec64 t_current;")],
+              "ist40xx.c":[
+                  ("ktime_get_ts(&data->t_current);","ktime_get_ts64(&data->t_current);"),
+                  ("#include <linux/input/mt.h>","#include <linux/input/mt.h>\n#include <linux/pinctrl/consumer.h>"),
+                  ("void timer_handler(unsigned long timer_data)","static void timer_handler(struct timer_list *timer)"),
+                  ("struct ist40xx_data *data = (struct ist40xx_data *)timer_data;","struct ist40xx_data *data = from_timer(data, timer, event_timer);"),
+                  ("init_timer(&data->event_timer);\n\tdata->event_timer.data = (unsigned long)data;\n\tdata->event_timer.function = timer_handler;","timer_setup(&data->event_timer, timer_handler, 0);"),
+                  ("static int ist40xx_probe(struct i2c_client *client,\n\t\tconst struct i2c_device_id *id)","static int ist40xx_probe(struct i2c_client *client)"),
+                  ("static int ist40xx_remove(struct i2c_client *client)","static void ist40xx_remove(struct i2c_client *client)"),
+                  ("input_unregister_device(data->input_dev);\n\tinput_free_device(data->input_dev);\n\tinput_unregister_device(data->input_dev_proximity);\n\tinput_free_device(data->input_dev_proximity);\t\n\tkfree(data);\n\n\treturn 0;","input_unregister_device(data->input_dev);\n\tinput_unregister_device(data->input_dev_proximity);\n\tkfree(data);"),
+              ],
+              "ist40xx_sys.c":[("struct timeval utc_time;","u32 utc_seconds;"),("do_gettimeofday(&utc_time);","utc_seconds = (u32)ktime_get_real_seconds();"),("(int)utc_time.tv_sec","(int)utc_seconds"),("(u32 *)&utc_time.tv_sec","&utc_seconds")],
+              "ist40xx_update.c":[('class_create(THIS_MODULE, "touch")','class_create("touch")')],
+          }
+          # Include all fixed-size scratch arrays, even in inactive stock branches.
+          for name,n128,n256 in (("ist40xx_misc.c",4,2),("ist40xx_sec.c",2,0)):
+              changes=[]
+              for size,count in ((128,n128),(256,n256)):
+                  old="const int msg_len = %d;\n\tchar msg[msg_len];"%size
+                  new="enum { msg_len = %d };\n\tchar msg[msg_len];"%size
+                  p=root/name
+                  assert p.read_text().count(old)==count,(name,size,count)
+                  changes.extend([(old,new)]*count)
+              if name=="ist40xx_sec.c":
+                  old="const int msg_len = 16;\n\tchar msg[msg_len];"
+                  new="enum { msg_len = 16 };\n\tchar msg[msg_len];"
+                  assert p.read_text().count(old)==15
+                  changes.extend([(old,new)]*15)
+                  old="const int msg_len = 128;\n\t\tchar buff[msg_len] = {0, };"
+                  new="enum { msg_len = 128 };\n\t\tchar buff[msg_len] = {0, };"
+                  assert p.read_text().count(old)==1
+                  changes.append((old,new))
+              replacements[name]=changes
+          # Preserve the existing regulator-disable conditional semantics:
+          # only its error check is unconditional inside the disable branch.
+          old="\t\t\tif (regulator_is_enabled(regulator_avdd))\n\t\t\t\tret = regulator_disable(regulator_avdd);\n\t\t\t\tif (ret) {\n\t\t\t\t\tinput_err(true, &data->client->dev,\n\t\t\t\t\t\t  \"%s: Failed to disable avdd: %d\\n\",\n\t\t\t\t\t\t  __func__, ret);\n\t\t\t\t}"
+          new="\t\t\tif (regulator_is_enabled(regulator_avdd)) {\n\t\t\t\tret = regulator_disable(regulator_avdd);\n\t\t\t}\n\t\t\tif (ret) {\n\t\t\t\tinput_err(true, &data->client->dev,\n\t\t\t\t\t  \"%s: Failed to disable avdd: %d\\n\",\n\t\t\t\t\t  __func__, ret);\n\t\t\t}"
+          replacements["ist40xx_sys.c"].append((old,new))
+          # Use native diagnostic functions for the obsolete Samsung logging
+          # wrappers. Raw sensor diagnostics remain debug-level. Keep the
+          # persistent-log boundary as a real unresolved provider dependency.
+          import re
+          replacements["ist40xx.c"].append(("input_log_fix();","sec_tsp_log_fix();"))
+          replacements["ist40xx.c"].extend([
+              ('"%s: timeout(%dms)\\n"','"%s: timeout(%ldms)\\n"'),
+              ("int offset = 1;\n\tu32 msg[IST40XX_MAX_FINGER_ID * IST40XX_TOUCH_FRAME_CNT + offset];","int offset = 1;\n\tu32 msg[IST40XX_MAX_FINGER_ID * IST40XX_TOUCH_FRAME_CNT + 1];"),
+          ])
+          # Migrate the two recording-file callbacks to native kernel_write.
+          # Each open reference is closed once; short writes return an error.
+          misc=(root/"ist40xx_misc.c").read_text()
+          for old,count in (
+              ("\tmm_segment_t old_fs = { 0 };\n",2),
+              ("\told_fs = get_fs();\n\tset_fs(get_ds());\n",2),
+              ("\tset_fs(old_fs);\n",2),
+          ):
+              assert misc.count(old)==count,(old,misc.count(old))
+              replacements["ist40xx_misc.c"].extend([(old,"")]*count)
+          old="\t\tfp->f_op->write(fp, header, count, &fp->f_pos);\n\t\tfput(fp);\n\n\t\tfilp_close(fp, NULL);"
+          new=("\t\tif (count < 0 || count >= sizeof(header)) {\n"
+               "\t\t\tfilp_close(fp, NULL);\n"
+               "\t\t\treturn -EOVERFLOW;\n"
+               "\t\t}\n"
+               "\t\t{\n"
+               "\t\t\tssize_t written = kernel_write(fp, header, count, &fp->f_pos);\n"
+               "\t\t\tfilp_close(fp, NULL);\n"
+               "\t\t\tif (written != count)\n"
+               "\t\t\t\treturn written < 0 ? written : -EIO;\n"
+               "\t\t}")
+          assert misc.count(old)==2
+          replacements["ist40xx_misc.c"].extend([(old,new)]*2)
+          repeated_misc={"const int msg_len = ","\tmm_segment_t old_fs =","\told_fs = get_fs();","\tset_fs(old_fs);","\t\tfp->f_op->write(fp, header"}
+          # The legacy removable-storage CMCS callback feeds an unchecked
+          # binary parser and frees storage retained by its parsed pointers.
+          # Keep that diagnostic interface explicitly unavailable until the
+          # parser and ownership contract are reviewed. Do not fake success.
+          cmcs=(root/"ist40xx_cmcs.c").read_text()
+          start=cmcs.index("ssize_t ist40xx_cmcs_sdcard_show(")
+          end=cmcs.index("\n/* sysfs:",start)
+          old=cmcs[start:end]
+          assert old.count("set_fs(old_fs);")==2
+          assert old.count("ist40xx_get_cmcs_info(bin, bin_size)")==1
+          assert old.count("filp_close(")==2
+          new=("ssize_t ist40xx_cmcs_sdcard_show(struct device *dev,\n"
+               "\t\tstruct device_attribute *attr, char *buf)\n"
+               "{\n"
+               "\t/* External CMCS diagnostics need validated parser ownership. */\n"
+               "\treturn -EOPNOTSUPP;\n"
+               "}\n")
+          replacements["ist40xx_cmcs.c"]=[(old,new)]
+          # Migrate firmware file I/O without reinstating address-limit changes.
+          # The existing size checks, update logic and firmware request remain.
+          update=(root/"ist40xx_update.c").read_text()
+          for name in ("ist40xx_fw_store","ist40xx_fw_sdcard_show","ist40xx_fw_read_show","ist40xx_ium_read_show"):
+              start=update.index("ssize_t "+name+"(")
+              end=update.index("\n/* sysfs:",start)
+              old=update[start:end]
+              new=old
+              new,n=re.subn(r"(?m)^\s*mm_segment_t old_fs = \{ 0 \};\n","",new)
+              assert n==1,name
+              new,n=re.subn(r"(?m)^\s*old_fs = get_fs\(\);\n\s*set_fs\(get_ds\(\)\);\n","",new)
+              assert n==1,name
+              new,n=re.subn(r"(?m)^\s*set_fs\(old_fs\);\n","",new)
+              assert n==1,name
+              if name in ("ist40xx_fw_store","ist40xx_fw_sdcard_show"):
+                  assert new.count("vfs_read(fp, (char __user *)fwbuf, fsize, &fp->f_pos)")==1
+                  new=new.replace("vfs_read(fp, (char __user *)fwbuf, fsize, &fp->f_pos)","kernel_read(fp, fwbuf, fsize, &fp->f_pos)")
+                  assert new.count("filp_close(fp, current->files);")==1
+                  new=new.replace("filp_close(fp, current->files);","filp_close(fp, NULL);\n\t"+("\t" if name=="ist40xx_fw_store" else "")+"fp = NULL;")
+                  if name=="ist40xx_fw_store":
+                      assert new.count("\tif (fp) {\nerr_fw_size:\n\t\tfilp_close(fp, NULL);\nerr_file_open:\n\t}")==1
+                      new=new.replace("\tif (fp) {\nerr_fw_size:\n\t\tfilp_close(fp, NULL);\nerr_file_open:\n\t}","err_fw_size:\n\tif (!IS_ERR_OR_NULL(fp))\n\t\tfilp_close(fp, NULL);\nerr_file_open:")
+                  else:
+                      assert new.count("err_fw_size:\n\tfilp_close(fp, NULL);")==1
+                      new=new.replace("err_fw_size:\n\tfilp_close(fp, NULL);","err_fw_size:\n\tif (!IS_ERR_OR_NULL(fp))\n\t\tfilp_close(fp, NULL);")
+              else:
+                  size="IST40XX_ROM_TOTAL_SIZE" if name=="ist40xx_fw_read_show" else "IST40XX_IUM_SIZE"
+                  old_write="fp->f_op->write(fp, fwbuf, "+size+", &fp->f_pos);\n\tfput(fp);\n\n\tfilp_close(fp, NULL);"
+                  assert new.count(old_write)==1,name
+                  new=new.replace(old_write,"ret = kernel_write(fp, fwbuf, "+size+", &fp->f_pos);\n\tfilp_close(fp, NULL);\n\tif (ret != "+size+")\n\t\tgoto err_file_open;")
+              assert not re.search(r"\b(?:set_fs|get_fs|get_ds|mm_segment_t|vfs_read|fput)\b",new),name
+              replacements["ist40xx_update.c"].append((old,new))
+          # Fix the remaining diagnostics without suppressing compiler checks.
+          replacements["ist40xx_update.c"].append((
+              '"ISP fail, rISP_CRC (%x)\\n"','"ISP fail, rISP_CRC (%p)\\n"'))
+          # The erase branch already returned size via the default label.
+          # Express that same return directly, rather than falling through.
+          replacements["ist40xx_update.c"].append((
+              "\t\tmutex_unlock(&data->lock);\n\n\tdefault:\n\t\treturn size;",
+              "\t\tmutex_unlock(&data->lock);\n\t\treturn size;\n\n\tdefault:\n\t\treturn size;"))
+          # Factory firmware callback: preserve the original signature verifier
+          # and fail closed when signed firmware support is absent. Do not
+          # read beyond the existing allocation or retain open file references.
+          sec=(root/"ist40xx_sec.c").read_text()
+          start=sec.index("static void fw_update(void *dev_data)\n{")
+          end=sec.index("\nstatic void get_fw_ver_bin(",start)
+          old=sec[start:end]
+          new=old
+          new,n=re.subn(r"(?m)^\s*mm_segment_t old_fs = \{ 0 \};\n","",new)
+          assert n==1
+          new,n=re.subn(r"(?m)^\s*old_fs = get_fs\(\);\n\s*set_fs\(get_ds\(\)\);\n","",new)
+          assert n==1
+          new,n=re.subn(r"(?m)^\s*set_fs\(old_fs\);\n","",new)
+          assert n==4
+          def replace_one(a,b):
+              global new
+              assert new.count(a)==1,a
+              new=new.replace(a,b)
+          replace_one("\t} else {\n\t\t/* firmware update ums or spu */",
+              "\t} else {\n"
+              "#ifndef SPU_FW_SIGNED\n"
+              "\t\tif (update_type == TSP_TYPE_EXTERNAL_FW_SIGNED ||\n"
+              "\t\t    update_type == TSP_TYPE_SPU_FW_SIGNED) {\n"
+              "\t\t\tsec->cmd_state = SEC_CMD_STATUS_FAIL;\n"
+              "\t\t\tgoto fw_update_out;\n"
+              "\t\t}\n"
+              "#endif\n"
+              "\t\t/* firmware update ums or spu */")
+          replace_one("fsize = fp->f_path.dentry->d_inode->i_size;",
+              "fsize = i_size_read(file_inode(fp));\n"
+              "\t\tif (fsize <= 0 || fsize > IST40XX_ROM_TOTAL_SIZE + sizeof(struct ist40xx_tags)) {\n"
+              "\t\t\tsec->cmd_state = SEC_CMD_STATUS_FAIL;\n"
+              "\t\t\tgoto fw_update_out;\n"
+              "\t\t}")
+          replace_one("vfs_read(fp, (char __user *)fwbuf, fsize, &fp->f_pos)",
+                      "kernel_read(fp, fwbuf, fsize, &fp->f_pos)")
+          replace_one("\t\t\tfilp_close(fp, NULL);\n","")
+          replace_one("filp_close(fp, current->files);","filp_close(fp, NULL);\n\t\tfp = NULL;")
+          replace_one("fw_update_out:\n\tif (fwbuf)","fw_update_out:\n\tif (!IS_ERR_OR_NULL(fp))\n\t\tfilp_close(fp, NULL);\n\tif (fwbuf)")
+          replace_one("ori_size = fsize - SPU_METADATA_SIZE(TSP);",
+              "if (fsize <= SPU_METADATA_SIZE(TSP)) {\n"
+              "\t\t\t\tsec->cmd_state = SEC_CMD_STATUS_FAIL;\n"
+              "\t\t\t\tgoto fw_update_out;\n"
+              "\t\t\t}\n"
+              "\t\t\tori_size = fsize - SPU_METADATA_SIZE(TSP);")
+          replace_one("signature verify failed, ori:%ld, fsize:%d","signature verify failed, ori:%d, fsize:%ld")
+          assert new.count("spu_firmware_signature_verify(")==1
+          assert not re.search(r"\b(?:set_fs|get_fs|get_ds|mm_segment_t|vfs_read)\b",new)
+          replacements["ist40xx_sec.c"].append((old,new))
+          logging_counts={"ist40xx.c":147,"ist40xx_sys.c":33,"ist40xx_sec.c":423,"ist40xx_update.c":67}
+          for name,count in logging_counts.items():
+              original=(root/name).read_text()
+              sites=re.findall(r"\b(input_info|input_err|input_raw_info)\s*\(\s*([^,]+),",original)
+              assert len(sites)==count and all(arg=="true" for _,arg in sites),(name,len(sites))
+          for name,changes in replacements.items():
+              p=root/name
+              before=p.read_text()
+              after=before
+              for old,new in changes:
+                  assert after.count(old)>=1,(name,old)
+                  if not (name=="ist40xx_misc.c" and any(old.startswith(prefix) for prefix in repeated_misc)) and not old.startswith("const int msg_len = "):
+                      assert after.count(old)==1,(name,old)
+                  after=after.replace(old,new,1)
+              if name in ("ist40xx_misc.c","ist40xx_sec.c"):
+                  assert "const int msg_len =" not in after,(name,"unconverted array bound")
+              if name=="ist40xx_misc.c":
+                  assert not re.search(r"\b(?:set_fs|get_fs|get_ds|mm_segment_t)\b",after)
+                  assert after.count("kernel_write(fp, header, count, &fp->f_pos)")==2
+                  assert "fp->f_op->write(fp, header" not in after
+              if name in logging_counts:
+                  mapping={"input_info":"dev_info","input_err":"dev_err","input_raw_info":"dev_dbg"}
+                  after,n=re.subn(r"\b(input_info|input_err|input_raw_info)\s*\(\s*true,\s*",lambda m:mapping[m[1]]+"(",after)
+                  assert n==logging_counts[name],(name,n)
+                  if name=="ist40xx_sec.c":
+                      pattern=r'("%s: %s\()(%d)(\)\\n", __func__, buf,\s*strnlen\(buf, sizeof\(buf\)\)\);)'
+                      after,formats=re.subn(pattern,lambda m:m[1]+"%zu"+m[3],after)
+                      assert formats==25,(name,formats)
+                      for pattern in (
+                          r'("%s\(\) %s\()(%d)(\)\\n", __func__, buf,\s*strnlen\(buf, sizeof\(buf\)\)\);)',
+                          r'("%s: %s\()(%d)(\)\\n", __func__, buffer,\s*strnlen\(buffer, IST40XX_MAX_NODE_NUM \* 5\) - 1\);)',
+                      ):
+                          after,n=re.subn(pattern,lambda m:m[1]+"%zu"+m[3],after)
+                          assert n==1,(name,n,pattern)
+                  assert not re.search(r"\b(input_info|input_err|input_raw_info)\s*\(",after)
+              if name=="ist40xx.h":
+                  anchor="#include <linux/input/sec_cmd.h>"
+                  assert after.count(anchor)==1
+                  after=after.replace(anchor,"#include <linux/timekeeping.h>\n#include <a31_touch_events.h>\n#include <linux/input/sec_tsp_log.h>\n"+anchor)
+              p.write_text(after)
+              Path("reports/source",name+".after").write_text(after)
+              patch="".join(difflib.unified_diff(before.splitlines(True),after.splitlines(True),fromfile="a/"+name,tofile="b/"+name))
+              Path("reports/patches",name+".patch").write_text(patch)
+          PY
+          cp source/kernel.config upstream-kernel/.config
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc
+          make -C upstream-kernel ARCH=arm64 LLVM=1 olddefconfig
+          cmp source/kernel.config upstream-kernel/.config
+          make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          test "$(make -s -C upstream-kernel ARCH=arm64 LLVM=1 kernelrelease)" = "$(cat source/kernel.release)"
+      - name: Compile exact stock touchscreen objects without hardware activation
+        run: |
+          set -euo pipefail
+          donor="$PWD/donor"
+          dir="$donor/drivers/input/touchscreen/imagis/ist4050"
+          failed=0
+          for name in ist40xx ist40xx_misc ist40xx_sys ist40xx_update ist40xx_sec ist40xx_cmcs; do
+            if make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 M="$dir" CONFIG_TOUCHSCREEN_IST4050=m KCFLAGS="-I$PWD/compat/include -DCONFIG_TOUCHSCREEN_IST4050_MODULE=1 -DCONFIG_INPUT_TOUCHSCREEN_TCLMV2=1 -DCONFIG_SAMSUNG_PRODUCT_SHIP=1 -ferror-limit=0" "$name.o" > "reports/$name.log" 2>&1; then
+              cp "$dir/$name.o" reports/
+              llvm-readelf -h "reports/$name.o" > "reports/$name.elf.txt"
+              grep -E 'Machine:.*AArch64' "reports/$name.elf.txt"
+              llvm-nm --undefined-only "reports/$name.o" > "reports/$name.undefined.txt"
+              printf '%s: ARM64 object compiled\n' "$name" | tee -a reports/results.txt
+            else
+              tail -n 80 "reports/$name.log"
+              printf '%s: compile blocked\n' "$name" | tee -a reports/results.txt
+              failed=1
+            fi
+            if test -f "reports/source/$name.c.after"; then
+              cmp "$dir/$name.c" "reports/source/$name.c.after"
+            else
+              cmp "$dir/$name.c" "reports/source/$name.c"
+            fi
+          done
+          exit "$failed"
+      - name: Preserve exact results and source
+        if: always()
+        run: |
+          mkdir -p reports
+          printf '%s\n' 'Compile-only probe of the six pinned A315F IST4050 touchscreen source units on the exact legacy-aligned source with stock CONFIG_SAMSUNG_PRODUCT_SHIP=y. Non-shipping raw register sysfs and recording paths remain excluded by the stock guards. Signed UMS requests remain rejected without a verifier. Probe with explicit timekeeping, timer, I2C callback and class API patches. Remove path still requires full timer/work/notifier lifetime review before module integration. Native 6.6 headers plus explicitly staged stock Samsung-specific declarations; no full legacy include path. TCLM declarations selected to match stock configuration, without claiming provider linkage. Legacy persistent logging wrapper behavior is not yet reproduced; raw diagnostics use dev_dbg and sec_tsp_log_fix remains an actual provider dependency. Recording-file callbacks use kernel_write and single-close ownership. External SD-card CMCS diagnostics explicitly return EOPNOTSUPP pending parser bounds and lifetime review; built-in CMCS paths are unchanged and still require validation. Four legacy firmware file callbacks now use native kernel I/O and single-close ownership; factory callback also migrated with bounds, original signature verifier, and rejection of signed input when verifier is unavailable. Signed files exceeding stock buffer capacity are rejected; full signed update compatibility and firmware validation remain under review. No firmware update, touchscreen activation, module link, runtime or flash claim.' > reports/status.txt
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-stock-ist4050-objects-NOT-FLASHABLE
+          path: reports/
+          if-no-files-found: error

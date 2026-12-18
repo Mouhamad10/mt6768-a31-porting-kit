@@ -1,0 +1,87 @@
+name: A31 native MMC clock lifecycle regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_mmc_clock_unwind.py
+      - .github/workflows/a31-6.6-mmc-clock.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-composite-unwind-NOT-FLASHABLE
+          run-id: 49171224871
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-core-NOT-FLASHABLE
+          run-id: 49170821518
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Execute actual native MMC enable and rollback regression
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          mkdir -p reports/test
+          for artifact in source baseline; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          python3 tools/a31_66_mmc_clock_unwind.py source/storage-source/mtk-sd.c reports/mtk-sd.c reports/test
+          cat reports/test/before.log reports/test/after.log
+          grep -Fx 'PASS: 240 MMC clock enable/unwind cases' reports/test/after.log
+      - name: Compile corrected ARM64 MMC host and capture exact donor storage source
+        run: |
+          set -euo pipefail
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          cmp kernel/drivers/mmc/host/mtk-sd.c source/storage-source/mtk-sd.c
+          cp reports/mtk-sd.c kernel/drivers/mmc/host/mtk-sd.c
+          git -C kernel diff -- drivers/mmc/host/mtk-sd.c > reports/mmc-clock-unwind.patch
+          test -s reports/mmc-clock-unwind.patch
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev
+          cp baseline/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx CONFIG_MMC_MTK=y kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C kernel ARCH=arm64 LLVM=1 -j2 drivers/mmc/host/mtk-sd.o 2>&1 | tee reports/build.log
+          cp kernel/drivers/mmc/host/mtk-sd.o reports/
+          llvm-readelf -h reports/mtk-sd.o > reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm --defined-only reports/mtk-sd.o > reports/defined.txt
+          grep -Eq '[[:space:]]msdc_drv_probe$' reports/defined.txt
+          mkdir -p reports/donor
+          git init donor
+          git -C donor remote add origin https://gitlab.com/mt6768-dev/kernel-modules-6.6.git
+          git -C donor fetch --depth=1 --filter=blob:none origin 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          git -C donor ls-tree -r --name-only FETCH_HEAD | grep -Ei '(^|/)(mmc|msdc|pmic_wrap|pwrap)(/|[^/]*\.(c|h)$)|mtk-sd\.(c|h)$' > reports/donor/paths.txt || true
+          while IFS= read -r file; do
+            case "$file" in
+              */mtk-sd.c|*/mtk-sd.h|*/mtk-pmic-wrap.c|*/pwrap_hal.c|*/pwrap_hal.h)
+                mkdir -p "reports/donor/$(dirname "$file")"
+                git -C donor show "FETCH_HEAD:$file" > "reports/donor/$file"
+                ;;
+            esac
+          done < reports/donor/paths.txt
+          printf '%s\n' 'Native MMC clock error handling and rollback tested; MT6768 binding and physical storage access remain unverified.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-mmc-clock-NOT-FLASHABLE
+          path: reports/

@@ -1,0 +1,144 @@
+name: A31 early clock provider identity validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-clock-provider-validation.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-bootdevice-source-NOT-FLASHABLE
+          run-id: 49501324906
+          github-token: ${{ github.token }}
+          path: source
+      - name: Add fail-closed DT identity check before registering any clock driver
+        run: |
+          set -euo pipefail
+          (cd source && sha256sum -c SHA256SUMS)
+          mkdir -p reports/provider-validation
+          tar -xOf source/a31-linux-6.6-bootdevice-source.tar.gz drivers/clk/mediatek/clk-a31-mt6768-candidate.c > reports/provider-validation/before.c
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("reports/provider-validation")
+          before=(p/"before.c").read_text()
+          start=before.index("static int __init a31_early_clock_init(void)")
+          end=before.index("arch_initcall(a31_early_clock_init);",start)
+          fragment=before[start:end]
+          helper=r'''/* Validate the entire provider set before any registration. */
+          static int __init a31_clock_check_provider(const char *compat,
+                                                     resource_size_t base)
+          {
+              struct device_node *np;
+              struct resource res;
+              unsigned int count = 0;
+              u32 cells;
+              int ret = 0;
+
+              for_each_compatible_node(np, NULL, compat) {
+                  if (!of_device_is_available(np))
+                      continue;
+                  if (++count != 1 ||
+                      !of_device_is_compatible(np, "syscon") ||
+                      of_address_to_resource(np, 0, &res) ||
+                      res.start != base || resource_size(&res) != 0x1000 ||
+                      of_property_read_u32(np, "#clock-cells", &cells) ||
+                      cells != 1) {
+                      ret = -EINVAL;
+                      of_node_put(np);
+                      break;
+                  }
+              }
+              return ret ? ret : count == 1 ? 0 : -ENODEV;
+          }
+
+          '''
+          anchor="\t/* platform_register_drivers unwinds previously registered drivers on"
+          assert fragment.count(anchor)==1
+          checks='''\tif (a31_clock_check_provider("mediatek,apmixed", 0x1000c000) ||
+          \t    a31_clock_check_provider("mediatek,topckgen", 0x10000000) ||
+          \t    a31_clock_check_provider("mediatek,infracfg_ao", 0x10001000))
+          \t\treturn -EINVAL;
+
+          '''
+          after=before[:start]+helper+fragment.replace(anchor,checks+anchor)+before[end:]
+          assert after.count("samsung,a31-clock-ownership-reviewed")==before.count("samsung,a31-clock-ownership-reviewed")
+          assert after.count("platform_register_drivers(a31_early_clock_drivers")==1
+          assert "of_node_put(np);" in helper
+          (p/"after.c").write_text(after)
+          # Exercise the actual new helper with a synthetic OF iterator that
+          # models reference transfer on iteration and explicit early exit.
+          harness=r'''
+          #include <assert.h>
+          #include <stdbool.h>
+          #include <stddef.h>
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <errno.h>
+          #include <string.h>
+          #define __init
+          typedef uint64_t resource_size_t;
+          typedef uint32_t u32;
+          struct resource {resource_size_t start,end;};
+          struct device_node {int enabled,syscon,address_ok,cells_ok,refs; resource_size_t base,size; u32 cells;};
+          static struct device_node nodes[2];
+          static unsigned int total;
+          static void of_node_put(struct device_node *n) {if(n){assert(n->refs==1);n->refs--;}}
+          static struct device_node *next(struct device_node *n) {
+              unsigned int i=n?(unsigned int)(n-nodes)+1:0;
+              of_node_put(n);
+              if(i>=total)return NULL;
+              nodes[i].refs++;return &nodes[i];
+          }
+          #define for_each_compatible_node(n,t,c) for((n)=next(NULL);(n);(n)=next(n))
+          static bool of_device_is_available(struct device_node *n){return n->enabled;}
+          static bool of_device_is_compatible(struct device_node *n,const char *c){assert(!strcmp(c,"syscon"));return n->syscon;}
+          static int of_address_to_resource(struct device_node *n,int i,struct resource *r){assert(i==0);if(!n->address_ok)return -EINVAL;r->start=n->base;r->end=n->base+n->size-1;return 0;}
+          static resource_size_t resource_size(struct resource *r){return r->end-r->start+1;}
+          static int of_property_read_u32(struct device_node *n,const char *key,u32 *v){assert(!strcmp(key,"#clock-cells"));if(!n->cells_ok)return -EINVAL;*v=n->cells;return 0;}
+          '''
+          checks=r'''
+          int main(void){
+              const struct device_node good={1,1,1,1,0,0x10000000,0x1000,1};
+              unsigned int cases=0;
+              for(total=0;total<=2;total++)
+              for(unsigned int mask=0;mask<128;mask++){
+                  nodes[0]=nodes[1]=good;
+                  nodes[0].enabled=!!(mask&1);
+                  nodes[0].syscon=!!(mask&2);
+                  nodes[0].address_ok=!!(mask&4);
+                  nodes[0].cells_ok=!!(mask&8);
+                  if(mask&16)nodes[0].base++;
+                  if(mask&32)nodes[0].size--;
+                  if(mask&64)nodes[0].cells++;
+                  int expected=total==0?-ENODEV:!nodes[0].enabled?(total==2?0:-ENODEV):((mask&126)!=14||total==2)?-EINVAL:0;
+                  assert(a31_clock_check_provider("test",0x10000000)==expected);
+                  assert(nodes[0].refs==0&&nodes[1].refs==0);
+                  cases++;
+              }
+              printf("PASS: %u provider identity and reference lifetime cases\n",cases);
+          }
+          '''
+          # The fake iterator does not use the compatible string argument.
+          harness=harness.replace("for((n)=next(NULL);","for((void)(c),(n)=next(NULL);")
+          (p/"test.c").write_text(harness+helper+checks)
+          PY
+          cd reports/provider-validation
+          diff -u --label a/drivers/clk/mediatek/clk-a31-mt6768-candidate.c --label b/drivers/clk/mediatek/clk-a31-mt6768-candidate.c before.c after.c > provider-validation.patch || test "$?" -eq 1
+          cc -std=c11 -Wall -Wextra -Werror test.c -o /tmp/a31-provider-test
+          /tmp/a31-provider-test | tee test.log
+          printf '%s\n' 'Host validation of candidate patch only; original ownership gate unchanged, no provider activation, no ARM64 rebuild or hardware claim.' > status.txt
+          sha256sum before.c after.c provider-validation.patch test.c test.log status.txt > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-clock-provider-validation-NOT-FLASHABLE
+          path: reports/provider-validation/

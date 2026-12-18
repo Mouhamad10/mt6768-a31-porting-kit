@@ -1,0 +1,85 @@
+name: A31 early clock provider lifetime hardening
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-clock-lifetime.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-registered-source-NOT-FLASHABLE
+          run-id: 49470867202
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-registered-core-NOT-FLASHABLE
+          run-id: 49467596020
+          github-token: ${{ github.token }}
+          path: kernel
+      - name: Prevent manual unbind of early boot clock providers
+        run: |
+          set -euo pipefail
+          mkdir -p native reports
+          for d in source kernel; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          cmp source/kernel.config kernel/kernel.config
+          tar -xzf source/a31-linux-6.6-registered-source.tar.gz -C native
+          p=drivers/clk/mediatek/clk-a31-mt6768-candidate.c
+          cp "native/$p" reports/before.c
+          python3 - "native/$p" <<'PY'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1])
+          s=p.read_text()
+          # Built-in boot providers have no supported live consumer migration.
+          # Suppress manual bind/unbind, retaining probe rollback and remove
+          # callbacks for actual registration failure.
+          for name in ("a31-mt6768-infracfg-candidate","a31-mt6768-top-candidate","a31-mt6768-apmixed-candidate"):
+              old='\t\t.name = "'+name+'",\n'
+              assert s.count(old)==1,name
+              s=s.replace(old,old+'\t\t.suppress_bind_attrs = true,\n',1)
+          assert s.count('suppress_bind_attrs = true,')==3
+          assert 'samsung,a31-clock-ownership-reviewed' in s
+          p.write_text(s)
+          PY
+          cp "native/$p" reports/after.c
+          diff -u --label "a/$p" --label "b/$p" reports/before.c reports/after.c > reports/clock-lifetime.patch || test "$?" -eq 1
+          test "$(grep -c '^+[^+]' reports/clock-lifetime.patch)" -eq 3
+          test "$(grep -c '^-[^-]' reports/clock-lifetime.patch || true)" -eq 0
+          PYTHONPATH=tools python3 - <<'PY'
+          from a31_66_dtb_boot_deps import Fdt
+          from pathlib import Path
+          f=Fdt(Path("kernel/board/mt6768-a31-native-eint-candidate.dtb"))
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          PY
+      - name: Compile hardened ARM64 object without changing kernel config
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc
+          cp kernel/kernel.config native/.config
+          make -C native ARCH=arm64 LLVM=1 olddefconfig
+          cmp kernel/kernel.config native/.config
+          grep -Fx CONFIG_A31_MT6768_CLOCK_BRINGUP=y native/.config
+          make -C native ARCH=arm64 LLVM=1 -j2 drivers/clk/mediatek/clk-a31-mt6768-candidate.o
+          cp native/drivers/clk/mediatek/clk-a31-mt6768-candidate.o reports/
+          llvm-readelf -h reports/clk-a31-mt6768-candidate.o | grep -E 'Machine:.*AArch64'
+          llvm-nm reports/clk-a31-mt6768-candidate.o > reports/symbols.txt
+          grep -E 'a31_early_clock_init' reports/symbols.txt
+          grep -E '__platform_register_drivers' reports/symbols.txt
+          printf '%s\n' 'Three built-in clock providers suppress manual bind/unbind. No change to hardware register operations, ownership gate, or config. Object compile only; full link and hardware verification pending. NOT FLASHABLE.' > reports/status.txt
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-clock-lifetime-NOT-FLASHABLE
+          path: reports/

@@ -1,0 +1,134 @@
+name: A31 DRM final native provider compile
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-drm-final-providers.yml
+      - tools/a31_66_fix_smi_stub_linkage.py
+      - tests/test_a31_66_fix_smi_stub_linkage.py
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-storage-drm-helpers-NOT-FLASHABLE
+          run-id: 49598766658
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Install LLVM dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves
+      - name: Compile the six remaining pinned providers
+        run: |
+          set -euo pipefail
+          python3 -m unittest tests/test_a31_66_fix_smi_stub_linkage.py -v
+          (cd baseline && sha256sum -c SHA256SUMS)
+          mkdir evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from a31_66_sources import load_manifest,materialize
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(selected)==2
+          Path("evidence/sources.json").write_text(json.dumps(materialize(selected,Path("source-bundle")),indent=2)+"\n")
+          PY
+          kernel="$PWD/source-bundle/kernel-6.6"
+          donor="$PWD/source-bundle/kernel-modules-6.6"
+          python3 tools/a31_66_fix_smi_stub_linkage.py "$donor/include/soc/mediatek/smi.h"
+          cp baseline/gki.config "$kernel/.config"
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 modules_prepare
+          native_m4u="$donor/include/dt-bindings/memory/mtk-memory-port.h"
+          native_smi="$donor/include/soc/mediatek/smi.h"
+          native_sip="$donor/include/linux/soc/mediatek/mtk_sip_svc.h"
+          test -s "$native_m4u"
+          test -s "$native_smi"
+          test -s "$native_sip"
+          mapfile -t aee < <(find "$donor" -type f -path '*/mt-plat/aee.h' | sort)
+          test "${#aee[@]}" -eq 1
+          aee_include="$(dirname "$(dirname "${aee[0]}")")"
+          iommu_dir="$donor/drivers/misc/mediatek/iommu"
+          mmqos_dir="$donor/drivers/interconnect/mediatek"
+          irq_dir="$donor/drivers/misc/mediatek/sda"
+          # Select the native module-side declarations for the exact objects
+          # under test. Keep these flags local instead of changing the ACK
+          # configuration or globally forcing unrelated MediaTek features.
+          printf '\nCFLAGS_mmqos-hrt.o += -DCONFIG_INTERCONNECT_MTK_MMQOS_COMMON_MODULE=1\n' >> "$mmqos_dir/Makefile"
+          printf '\nCFLAGS_irq-dbg.o += -DCONFIG_MTK_IRQ_DBG_MODULE=1 -include %s\n' "$native_sip" >> "$irq_dir/Makefile"
+          # iommu_debug defines pr_fmt before printk. Insert the pinned native
+          # ABI headers after that definition instead of using early -include.
+          python3 - "$iommu_dir/iommu_debug.c" "$native_m4u" "$native_smi" <<'PY'
+          import re,sys
+          from pathlib import Path
+          p=Path(sys.argv[1]); raw=p.read_text()
+          m=list(re.finditer(r'(?m)^#define pr_fmt\(fmt\)[^\n]*$',raw))
+          assert len(m)==1
+          i=m[0].end()
+          p.write_text(raw[:i]+"\n"+''.join('#include "'+h+'"\n' for h in sys.argv[2:])+raw[i:])
+          PY
+          git -C "$donor" diff -- include/soc/mediatek/smi.h drivers/interconnect/mediatek/Makefile drivers/misc/mediatek/iommu/iommu_debug.c drivers/misc/mediatek/sda/Makefile > evidence/native-provider-abi.patch
+          test -s evidence/native-provider-abi.patch
+          cat > evidence/provider-plan.txt <<'EOF'
+          drivers/interconnect/mediatek/mmqos-hrt.c
+          drivers/misc/mediatek/iommu/iommu_debug.c
+          drivers/misc/mediatek/mmdvfs/mtk-mmdvfs-ftrace.c
+          drivers/misc/mediatek/sda/irq-dbg.c
+          EOF
+          failures=0
+          while IFS= read -r rel; do
+            src="$donor/$rel"
+            dir="$(dirname "$src")"
+            obj="$(basename "$src" .c)"
+            test -s "$src"
+            test -s "$dir/Makefile"
+            cp "$dir/Makefile" "evidence/$obj.Makefile"
+            sha256sum "$src" >> evidence/provider-source-sha256.txt
+            if make -C "$kernel" ARCH=arm64 LLVM=1 M="$dir" DEVICE_MODULES_PATH="$donor" \
+              KCFLAGS="-I$donor/include -I$aee_include" -j2 "$obj.o" \
+              2>&1 | tee "evidence/$obj.compile.log"; then
+              test -s "$dir/$obj.o"
+              cp "$dir/$obj.o" evidence/
+              llvm-readelf -h "$dir/$obj.o" > "evidence/$obj.elf.txt"
+              grep -Eq 'Machine:.*AArch64' "evidence/$obj.elf.txt"
+            else
+              failures=$((failures+1))
+            fi
+          done < evidence/provider-plan.txt
+          python3 - <<'PY'
+          import json,subprocess
+          from pathlib import Path
+          expected={"ftrace_record_opp_v1","mt_irq_dump_status","mtk_iommu_register_fault_callback","mtk_mmqos_get_hrt_ratio","mtk_mmqos_set_hrt_bw","mtk_mmqos_unregister_hrt_sysfs"}
+          providers={}
+          undefined={}
+          for p in sorted(Path("evidence").glob("*.o")):
+              for line in subprocess.check_output(["llvm-nm","--defined-only","--extern-only",str(p)],text=True).splitlines():
+                  f=line.split()
+                  if len(f)>=3 and f[-1] in expected: providers.setdefault(f[-1],[]).append(p.name)
+              undefined[p.name]=sorted({l.split()[-1] for l in subprocess.check_output(["llvm-nm","--undefined-only",str(p)],text=True).splitlines() if l.split() and l.split()[0]=="U"})
+          report={"expected":sorted(expected),"defined":providers,"missing":sorted(expected-providers.keys()),"undefined":undefined,"full_image_link_verified":False,"flashable":False}
+          Path("evidence/final-provider-compile.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          test "$failures" -eq 0
+          python3 - <<'PY'
+          import json
+          x=json.load(open("evidence/final-provider-compile.json"))
+          assert not x["missing"],x["missing"]
+          assert len(x["defined"])==6
+          PY
+          (cd evidence && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-drm-final-providers-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error
+

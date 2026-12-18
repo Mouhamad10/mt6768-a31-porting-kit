@@ -1,0 +1,242 @@
+name: A31 legacy aligned S2MU106 PD protocol object port
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-legacy-pd-protocol.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-legacy-hint-source-NOT-FLASHABLE
+          run-id: 49518806900
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-pdic-link-NOT-FLASHABLE
+          run-id: 49519372805
+          github-token: ${{ github.token }}
+          path: pdic
+      - name: Restore matched legacy kernel and pinned Samsung PD protocol source
+        run: |
+          set -euo pipefail
+          for d in source pdic; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          jq -e '.linked_probe_modules == 2 and .legacy_aligned_native_run == 49512299482 and .flashable == false' pdic/link-contract.json
+          mkdir -p reports/source reports/patches
+          test ! -e upstream-kernel
+          git init upstream-kernel
+          git -C upstream-kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C upstream-kernel fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel checkout --detach FETCH_HEAD
+          test "$(git -C upstream-kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel apply --check --index "$PWD/source/complete-kernel.patch"
+          git -C upstream-kernel apply --index "$PWD/source/complete-kernel.patch"
+          test "$(git -C upstream-kernel write-tree)" = "$(cat source/source-tree.sha1)"
+          git init donor
+          git -C donor remote add origin https://github.com/physwizz/A145r.git
+          git -C donor sparse-checkout init --cone
+          git -C donor sparse-checkout set kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ssdev_in_mtk/typec/slsi kernel/kernel_device_modules-6.6/include
+          git -C donor fetch --no-tags --depth 1 --filter=blob:none origin 652449d2c4e9e18ec41a3c4277ab8b2230534878
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 652449d2c4e9e18ec41a3c4277ab8b2230534878
+          donor="$PWD/donor/kernel/kernel_device_modules-6.6"
+          common="$donor/drivers/misc/mediatek/ssdev_in_mtk/typec/slsi/common"
+          grep -F 'usbpd.o usbpd_cc.o usbpd_policy.o usbpd_manager.o' "$common/Makefile"
+          cp "$common/"{usbpd.c,usbpd_cc.c,usbpd_policy.c,usbpd_manager.c,Kconfig,Makefile} reports/source/
+          # Only fix verified include namespace migrations. Do not alter
+          # PD negotiation, water detection, voltage/current or policy code.
+          python3 - <<'PY'
+          import difflib,re
+          from pathlib import Path
+          donor=Path("donor/kernel/kernel_device_modules-6.6")
+          root=donor/"drivers/misc/mediatek/ssdev_in_mtk/typec/slsi/common"
+          for name in ("usbpd.c","usbpd_cc.c"):
+              p=root/name
+              before=p.read_text()
+              def move(m):
+                  old=m.group(1)
+                  target="linux/ssdev_in_mtk/"+old.removeprefix("linux/")
+                  if not (donor/"include"/target).is_file():
+                      # Other chip configurations remain unchanged.
+                      assert old.endswith(("usbpd-s2mu004.h","usbpd-s2mu205.h")),old
+                      return m.group(0)
+                  return "#include <"+target+">"
+              after=re.sub(r"(?m)^#include <(linux/(?:usb/typec/slsi/[^>]+|battery/battery_notifier.h|usb_notify.h))>",move,before)
+              assert before!=after,name
+              assert re.sub(r"(?m)^#include <[^>]+>$","",before)==re.sub(r"(?m)^#include <[^>]+>$","",after)
+              p.write_text(after)
+              Path("reports/source",name+".after").write_text(after)
+              Path("reports/patches",name+".patch").write_text("".join(difflib.unified_diff(before.splitlines(True),after.splitlines(True),fromfile="a/"+name,tofile="b/"+name)))
+          PY
+          # The first compile reached the donor headers but found more
+          # obsolete namespace references. Migrate only paths proven present.
+          python3 - <<'PY'
+          import difflib,re
+          from pathlib import Path
+          donor=Path("donor/kernel/kernel_device_modules-6.6")
+          base=donor/"include/linux/ssdev_in_mtk/usb/typec"
+          original=Path("reports/source/headers")
+          patches=Path("reports/patches")
+          required={"linux/usb/typec/slsi/usbpd_msg.h","linux/usb/typec/common/pdic_notifier.h"}
+          migrated=set()
+          for p in sorted(base.rglob("*.h")):
+              before=p.read_text()
+              def move(m):
+                  old=m[1]
+                  target="linux/ssdev_in_mtk/"+old.removeprefix("linux/")
+                  if not (donor/"include"/target).is_file():
+                      return m[0]
+                  migrated.add(old)
+                  return "#include <"+target+">"
+              after=re.sub(r"(?m)^#include <(linux/(?:usb/typec/[^>]+|muic/[^>]+|battery/[^>]+|wakelock.h))>",move,before)
+              if before==after: continue
+              rel=p.relative_to(base)
+              assert re.sub(r"(?m)^#include <[^>]+>$","",before)==re.sub(r"(?m)^#include <[^>]+>$","",after)
+              dst=original/rel
+              dst.parent.mkdir(parents=True,exist_ok=True)
+              dst.write_text(before)
+              dst.with_suffix(".h.after").write_text(after)
+              (patches/("header-"+str(rel).replace("/","-")+".patch")).write_text("".join(difflib.unified_diff(before.splitlines(True),after.splitlines(True),fromfile="a/"+str(rel),tofile="b/"+str(rel))))
+              p.write_text(after)
+          assert required <= migrated,required-migrated
+          print("Verified header namespace migrations:",sorted(migrated))
+          PY
+          # Port elapsed-time accounting and the native Type-C callback ABI.
+          # Keep role decisions and all voltage/current/timeout constants unchanged.
+          python3 - <<'PY'
+          import difflib,re
+          from pathlib import Path
+          donor=Path("donor/kernel/kernel_device_modules-6.6")
+          common=donor/"drivers/misc/mediatek/ssdev_in_mtk/typec/slsi/common"
+          header=donor/"include/linux/ssdev_in_mtk/usb/typec/slsi/usbpd.h"
+          def save(p,before,after):
+              assert before!=after,p
+              label=p.name
+              (Path("reports/source")/(label+".api-before")).write_text(before)
+              (Path("reports/source")/(label+".api-after")).write_text(after)
+              (Path("reports/patches")/(label+".api.patch")).write_text("".join(difflib.unified_diff(before.splitlines(True),after.splitlines(True),fromfile="a/"+label,tofile="b/"+label)))
+              p.write_text(after)
+          before=header.read_text()
+          after,n=re.subn(r"struct timeval(\s+time[12];)",r"ktime_t\1",before)
+          assert n==2
+          save(header,before,after)
+          p=common/"usbpd.c"
+          before=p.read_text()
+          after=before
+          for i in (1,2):
+              old="do_gettimeofday(&pd_data->time%d);"%i
+              assert after.count(old)==1
+              after=after.replace(old,"pd_data->time%d = ktime_get();"%i)
+              old=(
+                  "int ms = 0;\n\tint sec = 0;\n\tstruct timeval time;\n\n"
+                  "\tdo_gettimeofday(&time);\n\n"
+                  "\tsec = time.tv_sec - pd_data->time%d.tv_sec;\n"
+                  "\tms = (time.tv_usec - pd_data->time%d.tv_usec) / 1000;\n\n"
+                  "\treturn (sec * 1000) + ms;"%(i,i))
+              assert after.count(old)==1,i
+              after=after.replace(old,"return ktime_ms_delta(ktime_get(), pd_data->time%d);"%i)
+          assert "do_gettimeofday" not in after
+          save(p,before,after)
+          Path("reports/source/usbpd.c.after").write_text(after)
+          p=common/"usbpd_cc.c"
+          before=p.read_text()
+          after=before
+          anchor="int typec_init(void *_data)\n{"
+          assert after.count(anchor)==1
+          adapter="""#if IS_ENABLED(CONFIG_PDIC_S2MU106)
+          static int a31_typec_port_type_set(struct typec_port *port,
+                                           enum typec_port_type type)
+          {
+              struct s2mu106_usbpd_data *data = typec_get_drvdata(port);
+
+              if (!data)
+                  return -ENODEV;
+              return typec_port_type_set(&data->typec_cap, type);
+          }
+
+          static int a31_typec_pr_set(struct typec_port *port, enum typec_role role)
+          {
+              struct s2mu106_usbpd_data *data = typec_get_drvdata(port);
+
+              if (!data)
+                  return -ENODEV;
+              return typec_pr_set_prop(&data->typec_cap, role);
+          }
+
+          static const struct typec_operations a31_typec_ops = {
+              .port_type_set = a31_typec_port_type_set,
+              .pr_set = a31_typec_pr_set,
+          };
+          #endif
+
+          """
+          after=after.replace(anchor,adapter+anchor)
+          old="\tpdic_data->typec_cap.port_type_set = typec_port_type_set;\n\tpdic_data->typec_cap.type = TYPEC_PORT_DRP;\n\tpdic_data->typec_cap.pr_set = typec_pr_set_prop;"
+          new=("#if IS_ENABLED(CONFIG_PDIC_S2MU106)\n"
+               "\tpdic_data->typec_cap.driver_data = pdic_data;\n"
+               "\tpdic_data->typec_cap.ops = &a31_typec_ops;\n"
+               "#else\n"
+               "\tpdic_data->typec_cap.port_type_set = typec_port_type_set;\n"
+               "\tpdic_data->typec_cap.pr_set = typec_pr_set_prop;\n"
+               "#endif\n"
+               "\tpdic_data->typec_cap.type = TYPEC_PORT_DRP;")
+          assert after.count(old)==1
+          after=after.replace(old,new)
+          save(p,before,after)
+          Path("reports/source/usbpd_cc.c.after").write_text(after)
+          PY
+          cp source/kernel.config upstream-kernel/.config
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc
+          make -C upstream-kernel ARCH=arm64 LLVM=1 olddefconfig
+          cmp source/kernel.config upstream-kernel/.config
+          make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          test "$(make -s -C upstream-kernel ARCH=arm64 LLVM=1 kernelrelease)" = "$(cat source/kernel.release)"
+      - name: Compile all four protocol units independently with A31 feature declarations
+        run: |
+          set -euo pipefail
+          donor="$PWD/donor/kernel/kernel_device_modules-6.6"
+          common="$donor/drivers/misc/mediatek/ssdev_in_mtk/typec/slsi/common"
+          flags="-I$donor/include -DCONFIG_PDIC_SLSI_NON_MCU=1 -DCONFIG_PDIC_S2MU106=1 -DCONFIG_PDIC_PD30=1 -DCONFIG_PDIC_NOTIFIER_MODULE=1 -DCONFIG_MUIC_NOTIFIER=1 -DCONFIG_BATTERY_SAMSUNG=1 -DCONFIG_USB_TYPEC_MANAGER_NOTIFIER=1 -DCONFIG_USB_HOST_NOTIFY=1 -DCONFIG_USB_HW_PARAM=1 -ferror-limit=0"
+          printf '%s\n' "$flags" > reports/compile-flags.txt
+          failed=0
+          for name in usbpd usbpd_cc usbpd_policy usbpd_manager; do
+            if make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 M="$common" KCFLAGS="$flags" "$name.o" > "reports/$name.log" 2>&1; then
+              cp "$common/$name.o" reports/
+              llvm-readelf -h "reports/$name.o" > "reports/$name.elf.txt"
+              grep -E 'Machine:.*AArch64' "reports/$name.elf.txt"
+              llvm-nm --undefined-only "reports/$name.o" > "reports/$name.undefined.txt"
+              printf '%s: ARM64 object compiled\n' "$name" | tee -a reports/results.txt
+            else
+              tail -n 100 "reports/$name.log"
+              printf '%s: compile blocked\n' "$name" | tee -a reports/results.txt
+              failed=1
+            fi
+            if test -f "reports/source/$name.c.after"; then
+              cmp "$common/$name.c" "reports/source/$name.c.after"
+            else
+              cmp "$common/$name.c" "reports/source/$name.c"
+            fi
+          done
+          exit "$failed"
+      - name: Preserve sources and diagnostics
+        if: always()
+        run: |
+          mkdir -p reports
+          printf '%s\n' 'Compile-only protocol source port. A31 stock feature declarations are selected for diagnostics, not a validated runtime configuration. Elapsed-time clock migrated to monotonic ktime; native Type-C operations forward to existing callbacks. Timing and lifecycle require hardware review. No controller registration, hardware access, module linking or flash permission.' > reports/README.txt
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-legacy-pd-protocol-NOT-FLASHABLE
+          path: reports/
+          if-no-files-found: error

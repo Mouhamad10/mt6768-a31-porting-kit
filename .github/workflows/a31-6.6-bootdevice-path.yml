@@ -1,0 +1,76 @@
+name: A31 bootdevice path source and DT contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-bootdevice-path.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-registered-source-NOT-FLASHABLE
+          run-id: 49470867202
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-first-stage-mount-contract-NOT-FLASHABLE
+          run-id: 49472948595
+          github-token: ${{ github.token }}
+          path: mount
+      - name: Trace bootdevice alias and platform naming from original and native kernel sources
+        run: |
+          set -euo pipefail
+          mkdir -p native reports
+          for d in source mount; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          tar -xzf source/a31-linux-6.6-registered-source.tar.gz -C native
+          git init stock
+          git -C stock remote add origin https://github.com/Mouhamad10/SM-A315F.git
+          git -C stock fetch --no-tags --depth 1 origin 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          git -C stock checkout --detach FETCH_HEAD
+          test "$(git -C stock rev-parse HEAD)" = 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,re,hashlib
+          from collections import defaultdict
+          pat=re.compile(r'\bbootdevice\b|\bboot_device\b|\bboot_devices\b|of_device_make_bus_id|androidboot\.boot_devices?')
+          out=Path("reports")
+          results={}
+          for name in ("stock","native"):
+              root=Path(name)
+              records=[]
+              for folder in ("drivers","init","block","arch/arm64","include/linux"):
+                  for p in (root/folder).rglob("*"):
+                      if p.is_symlink() or p.suffix not in (".c",".h",".dts",".dtsi"):continue
+                      data=p.read_bytes()
+                      lines=data.decode(errors="replace").splitlines()
+                      hits=[{"line":i,"text":line.strip()} for i,line in enumerate(lines,1) if pat.search(line)]
+                      if not hits:continue
+                      path=str(p.relative_to(root))
+                      records.append({"path":path,"sha256":hashlib.sha256(data).hexdigest(),"hits":hits})
+              results[name]=records
+          for name in results:
+              assert any("of_device_make_bus_id" in x["text"] for r in results[name] for x in r["hits"]),name
+          m=json.loads(Path("mount/first-stage-mount-contract.json").read_text())
+          assert not m["missing_builtin_first_stage_requirements"]
+          assert m["stock_ramdisk_contract"]["stock_emmc_node"]=="/msdc@11230000"
+          assert m["candidate_emmc_node"]=="/mmc@11230000"
+          cfg=dict(l.split("=",1) for l in Path("source/kernel.config").read_text().splitlines() if l.startswith("CONFIG_") and "=" in l)
+          bootcfg={k:cfg.get(k,"not_set") for k in ("CONFIG_CMDLINE","CONFIG_CMDLINE_FORCE","CONFIG_CMDLINE_EXTEND","CONFIG_BOOT_CONFIG","CONFIG_BOOT_CONFIG_FORCE","CONFIG_OF","CONFIG_MMC_MTK")}
+          report={"mount_run":49472948595,"source_run":49470867202,"matches":results,"stock_literal_bootdevice_files":[r["path"] for r in results["stock"] if any(re.search(r'\bbootdevice\b',x["text"]) for x in r["hits"])],"native_literal_bootdevice_files":[r["path"] for r in results["native"] if any(re.search(r'\bbootdevice\b',x["text"]) for x in r["hits"])],"boot_config":bootcfg,"stock_fstab_requires_platform_bootdevice":True,"candidate_platform_path_changed":True,"userspace_symlink_verified":False,"ramdisk_modified":False,"dt_modified":False,"flashable":False}
+          (out/"bootdevice-source-contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps({k:v for k,v in report.items() if k!="matches"},indent=2))
+          PY
+          (cd reports && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-bootdevice-path-NOT-FLASHABLE
+          path: reports/

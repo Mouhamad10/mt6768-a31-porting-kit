@@ -1,0 +1,95 @@
+name: A31 EA8076 stock backlight table contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-ea8076-backlight.yml
+permissions:
+  contents: read
+jobs:
+  tables:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract and validate all stock brightness levels
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,re
+          from pathlib import Path
+          from a31_66_sources import load_manifest,materialize
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"]=="a31-stock"]
+          assert len(selected)==1
+          materialize(selected,Path("source-bundle"))
+          p=Path("source-bundle/a31-stock/drivers/misc/mediatek/lcm/smcdsd_panel/panels/ea8076_a31_param.h")
+          raw=p.read_text()
+          text=re.sub(r'/\*.*?\*/|//[^\n]*','',raw,flags=re.S)
+          def number(name):
+              m=re.search(r'^#define\s+'+name+r'\s+(\d+)\s*$',text,re.M)
+              assert m,name
+              return int(m.group(1))
+          maximum=number("EXTEND_BRIGHTNESS")
+          normal=number("UI_MAX_BRIGHTNESS")
+          default=number("UI_DEFAULT_BRIGHTNESS")
+          assert (maximum,normal,default)==(365,255,128)
+          def body(name,ctype="unsigned int"):
+              m=re.search(r'\bstatic\s+'+ctype+r'\s+'+name+r'\[[^\]]*\]\s*=\s*\{(.*?)\};',text,re.S)
+              assert m,name
+              return m.group(1)
+          tables={}
+          for name in ("brightness_table","nit_table"):
+              vals=[int(x.strip(),0) for x in body(name).split(",") if x.strip()]
+              assert len(vals)==maximum+1,(name,len(vals))
+              tables[name]=vals
+          values=[None]*(maximum+1)
+          entries=body("elvss_table")
+          for item in entries.split(","):
+              if not item.strip(): continue
+              m=re.fullmatch(r'\s*\[(\d+)\s*\.\.\.\s*(\d+|EXTEND_BRIGHTNESS)\]\s*=\s*(0x[\da-fA-F]+)\s*',item)
+              assert m,item
+              a,b=int(m[1]),maximum if m[2]=="EXTEND_BRIGHTNESS" else int(m[2])
+              assert 0<=a<=b<=maximum
+              for i in range(a,b+1):
+                  assert values[i] is None,i
+                  values[i]=int(m[3],0)
+          assert None not in values
+          tables["elvss_table"]=values
+          assert all(0<=x<=1023 for x in tables["brightness_table"])
+          commands={}
+          for name in ("SEQ_ELVSS_SET","SEQ_HBM_ON","SEQ_HBM_OFF","SEQ_HBM_ON_DIMMING_OFF","SEQ_HBM_OFF_DIMMING_OFF","SEQ_ACL_DIM_OFFSET","SEQ_ACL_DIM_ON","SEQ_ACL_DIM_OFF","SEQ_ACL_OFF","SEQ_ACL_08P","SEQ_ACL_15P"):
+              vals=[int(x.strip(),0) for x in body(name,"unsigned char").split(",") if x.strip()]
+              assert vals and all(0<=x<=255 for x in vals),name
+              commands[name]=vals
+          assert len(commands["SEQ_ELVSS_SET"])==47 and commands["SEQ_ELVSS_SET"][0]==0xb7
+          out=["/* SPDX-License-Identifier: GPL-2.0 */","/* Samsung stock table data; generated from pinned A31 source. */","#ifndef A31_EA8076_BACKLIGHT_DATA_H","#define A31_EA8076_BACKLIGHT_DATA_H","#define A31_EA8076_MAX_BRIGHTNESS 365","#define A31_EA8076_UI_MAX 255","#define A31_EA8076_DEFAULT 128"]
+          for name,vals in tables.items():
+              out.append("static const unsigned short a31_"+name+"[] = {"+", ".join(map(str,vals))+"};")
+          for name,vals in commands.items():
+              out.append("static const unsigned char a31_"+name.lower()+"[] = {"+", ".join(hex(x) for x in vals)+"};")
+          out.append("#endif")
+          Path("evidence/ea8076-backlight-data.h").write_text("\n".join(out)+"\n")
+          report={"stock_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"levels":maximum+1,"normal_max":normal,"default":default,"table_lengths":{k:len(v) for k,v in tables.items()},"commands":{k:len(v) for k,v in commands.items()},"sample_levels":{str(i):{k:v[i] for k,v in tables.items()} for i in (0,128,255,256,365)},"calibration_otp_read_required":True,"physical_verified":False,"flashable":False}
+          Path("evidence/backlight-contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          cat > evidence/smoke.c <<'C'
+          #include "ea8076-backlight-data.h"
+          #define N(a) (sizeof(a)/sizeof((a)[0]))
+          _Static_assert(N(a31_brightness_table)==366,"brightness length");
+          _Static_assert(N(a31_nit_table)==366,"nit length");
+          _Static_assert(N(a31_elvss_table)==366,"ELVSS length");
+          _Static_assert(N(a31_seq_elvss_set)==47,"ELVSS payload length");
+          int main(void) { return a31_brightness_table[128] > 1023; }
+          C
+          cc -std=c11 -Wall -Wextra -Werror -Wno-unused-const-variable evidence/smoke.c -o /tmp/a31-backlight-test
+          /tmp/a31-backlight-test
+          (cd evidence && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-ea8076-backlight-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

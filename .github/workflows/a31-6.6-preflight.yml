@@ -1,0 +1,1080 @@
+name: A31 Linux 6.6 source preflight
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_a315f_placement.py
+      - tools/test_a31_66_a315f_placement.py
+      - tools/a31_66_a315f_reserved.py
+      - tools/a31_66_first_stage_name.py
+      - tools/a31_66_bootdevice_name.py
+      - sources/a31-6.6-first-stage-ramdisk-evidence.json
+      - tools/a31_66_a315f_detect.py
+      - reports/a31-6.6-board-storage-v2-local.json
+      - tools/a31_66_storage_supplies.py
+      - tools/a31_66_check_msdc_routes.py
+      - sources/a31-6.6-current-msdc-irq-evidence.json
+      - tools/a31_66_native_storage.sh
+      - tools/a31_66_module_order.py
+      - tools/test_a31_66_module_order.py
+      - tools/a31_66_cmdq_providers.sh
+      - tools/a31_66_inventory.py
+      - tools/a31_66_ebpf_contract.py
+      - tools/a31_66_source_bundle.py
+      - tools/a31_66_board_dts_audit.py
+      - tools/a31_66_dts_foundations.py
+      - tools/a31_66_build_gate.py
+      - tools/a31_66_s2mu106_inventory.py
+      - tools/a31_66_fuel_gauge_contract.py
+      - tools/a31_66_import_s2mu106_mfd.py
+      - tools/a31_66_import_s2mu106_fuel_gauge.py
+      - tools/a31_66_sources.py
+      - tools/a31_66_boot_contract.py
+      - tools/a31_66_boot_config.py
+      - tools/a31_66_repack_boot.py
+      - tools/a31_66_dtb_boot_deps.py
+      - tools/a31_66_fix_mml_aee_guard.py
+      - tools/a31_66_mml_native_dmabuf_name.py
+      - tools/a31_66_fix_smi_stub_linkage.py
+      - tools/a31_66_provider_sources.py
+      - tools/a31_66_clock_abi.py
+      - tests/test_a31_66_clock_abi.py
+      - tools/a31_66_reserved_memory.py
+      - kernel/a31-6.6/dts/a31-minimal.dts
+      - kernel/a31-6.6/dts/a31-s2mu106-mfd.dts
+      - kernel/a31-6.6/dts/a31-storage.dts
+      - kernel/a31-6.6/dts/a31-early-log-memory.dts
+      - patches/a31-6.6/0001-add-a31-minimal-dtbo-target.patch
+      - patches/a31-6.6/0003-register-a31-minimal-kbuild-dtbo-source.patch
+      - patches/a31-6.6/0004-mt6768-dts-kconfig-compat.patch
+      - configs/a31_6.6_ebpf.fragment
+      - configs/a31_6.6_boot.fragment
+      - configs/a31_6.6_storage.fragment
+      - configs/a31_6.6_s2mu106_mfd.fragment
+      - sources/a31-6.6.lock.json
+      - sources/a31-6.6-dts-foundations.json
+      - sources/a31-6.6-boot-contract.json
+      - sources/a31-6.6-storage-evidence.json
+      - sources/a31-stock-boot-a315fxxu5dxj1.json
+      - sources/a31-working-boot-atrocious-v6-public0.json
+      - tests/test_a31_66_inventory.py
+      - tests/test_a31_66_sources.py
+      - tests/test_a31_66_boot_config.py
+      - tests/test_a31_66_repack_boot.py
+      - tests/test_a31_66_dtb_boot_deps.py
+      - tests/test_a31_66_fix_mml_aee_guard.py
+      - tests/test_a31_66_mml_native_dmabuf_name.py
+      - tests/test_a31_66_fix_smi_stub_linkage.py
+      - tests/test_a31_66_reserved_memory.py
+      - tests/test_a31_66_preflight_workflow.py
+      - .github/workflows/a31-6.6-preflight.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run inventory unit tests
+        run: python3 -m unittest discover -s tests -p 'test_a31_66_*.py' -v
+
+      - name: Materialize pinned source references
+        run: |
+          python3 tools/a31_66_sources.py \
+            --manifest sources/a31-6.6.lock.json \
+            --destination source-bundle \
+            --out reports/a31-6.6-sources.json
+
+      - name: Verify incompatible raw clock framework remains quarantined
+        run: |
+          # Fail closed if the reviewed incompatibility set drifts in either
+          # direction. The raw standalone module remains a probes/ artifact;
+          # only the separately verified native-framework Image may own clocks.
+          python3 tools/a31_66_clock_abi.py \
+            --donor source-bundle/kernel-modules-6.6/drivers/clk/mediatek \
+            --kernel source-bundle/kernel-6.6/drivers/clk/mediatek \
+            --out reports/a31-clock-abi-contract.json \
+            --expect-quarantined
+          jq -e '.status == "blocked" and .quarantine_match == true and .runtime_abi_verified == false' \
+            reports/a31-clock-abi-contract.json
+
+      - name: Validate pinned A31 boot packaging contract
+        run: |
+          reference=source-bundle/a31-boot-reference
+          revision=9e258903963e491e5668fb6a11ff47983fe023b6
+          mkdir -p "$reference"
+          curl --fail --location --retry 3 \
+            "https://raw.githubusercontent.com/Galaxy-MT6768/teamwin_device_samsung_a31/$revision/BoardConfig.mk" \
+            -o "$reference/BoardConfig.mk"
+          curl --fail --location --retry 3 \
+            "https://raw.githubusercontent.com/Galaxy-MT6768/teamwin_device_samsung_a31/$revision/bootimg.mk" \
+            -o "$reference/bootimg.mk"
+          test "$(git hash-object "$reference/BoardConfig.mk")" = \
+            2f031919d021e1db7c632cc46a97077f5a7f47bd
+          test "$(git hash-object "$reference/bootimg.mk")" = \
+            3f46f8e91c6621d2bfacce9e034bd02cfdfa7333
+          python3 tools/a31_66_boot_contract.py \
+            --contract sources/a31-6.6-boot-contract.json \
+            --board-config "$reference/BoardConfig.mk" \
+            --bootimg-mk "$reference/bootimg.mk" \
+            --out reports/a31-6.6-boot-contract.json
+          cat reports/a31-6.6-boot-contract.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Materialize pinned S2MU106 donor subset
+        run: |
+          donor=source-bundle/a145r-s2mu106
+          revision=652449d2c4e9e18ec41a3c4277ab8b2230534878
+          git init "$donor"
+          git -C "$donor" remote add origin https://github.com/physwizz/A145r.git
+          git -C "$donor" sparse-checkout init --cone
+          git -C "$donor" sparse-checkout set \
+            kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ssdev_in_mtk \
+            kernel/kernel_device_modules-6.6/include/linux/ssdev_in_mtk \
+            kernel/kernel_device_modules-6.6/kernel/kleaf
+          git -C "$donor" fetch --no-tags --depth 1 --filter=blob:none origin "$revision"
+          git -C "$donor" checkout --detach FETCH_HEAD
+          test "$(git -C "$donor" rev-parse HEAD)" = "$revision"
+
+      - name: Generate A31 6.6 port inventory
+        run: |
+          python3 tools/a31_66_inventory.py \
+            --kernel-66 source-bundle/kernel-6.6 \
+            --kernel-modules source-bundle/kernel-modules-6.6 \
+            --a31-stock source-bundle/a31-stock \
+            --out reports/a31-6.6-inventory.json
+          {
+            echo '## A31 Linux 6.6 preflight'
+            echo
+            echo 'This run is read-only. It does not create a kernel image or a flashable artifact.'
+            echo
+            echo '```json'
+            cat reports/a31-6.6-inventory.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate native 6.6 eBPF contract
+        run: |
+          python3 tools/a31_66_ebpf_contract.py \
+            --config source-bundle/kernel-6.6/arch/arm64/configs/gki_defconfig \
+            --out reports/a31-6.6-ebpf.json
+          cat reports/a31-6.6-ebpf.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify MT6768 6.6 source bundle
+        run: |
+          python3 tools/a31_66_source_bundle.py \
+            --kernel-modules source-bundle/kernel-modules-6.6 \
+            --connectivity source-bundle/mt6768-connectivity-6.6 \
+            --out reports/a31-6.6-source-bundle.json
+          cat reports/a31-6.6-source-bundle.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Audit A31 board DTS references
+        run: |
+          python3 tools/a31_66_board_dts_audit.py \
+            --board-dts source-bundle/a31-stock/arch/arm64/boot/dts/mediatek/k68v1_64_titan.dts \
+            --soc-dts source-bundle/kernel-modules-6.6/arch/arm64/boot/dts/mediatek/mt6768.dts \
+            --out reports/a31-6.6-board-dts.json
+          cat reports/a31-6.6-board-dts.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate DTS foundation source selections
+        run: |
+          python3 tools/a31_66_dts_foundations.py \
+            --manifest sources/a31-6.6-dts-foundations.json \
+            --kernel-modules source-bundle/kernel-modules-6.6 \
+            --out reports/a31-6.6-dts-foundations.json
+          cat reports/a31-6.6-dts-foundations.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check A31 DTB build gate
+        run: |
+          python3 tools/a31_66_build_gate.py \
+            --kernel-modules source-bundle/kernel-modules-6.6 \
+            --a31-stock source-bundle/a31-stock \
+            --out reports/a31-6.6-build-gate.json
+          cat reports/a31-6.6-build-gate.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply A31 minimal Kbuild DTBO seed
+        run: |
+          modules="$GITHUB_WORKSPACE/source-bundle/kernel-modules-6.6"
+          for patch in \
+            "$GITHUB_WORKSPACE/patches/a31-6.6/0003-register-a31-minimal-kbuild-dtbo-source.patch" \
+            "$GITHUB_WORKSPACE/patches/a31-6.6/0004-mt6768-dts-kconfig-compat.patch"; do
+            git -C "$modules" apply --check "$patch"
+            git -C "$modules" apply "$patch"
+          done
+          grep -Fqx 'dtbo-$(CONFIG_ARCH_MEDIATEK) += a31-minimal.dtbo' \
+            "$modules/arch/arm64/boot/dts/mediatek/Makefile"
+
+      - name: Build and compose pinned MT6768 DTB with A31 identity DTBO through Kbuild
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang llvm lld flex bison device-tree-compiler
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          modules="$GITHUB_WORKSPACE/source-bundle/kernel-modules-6.6"
+          make -C "$kernel" ARCH=arm64 LLVM=1 defconfig
+          make -C "$kernel" ARCH=arm64 LLVM=1 \
+            dtstree="$modules/arch/arm64/boot/dts" \
+            DTC_INCLUDE="$modules/include $modules/arch/arm64/boot/dts $kernel/include" \
+            mediatek/mt6768.dtb mediatek/a31-minimal.dtbo
+          base="$modules/arch/arm64/boot/dts/mediatek/mt6768.dtb"
+          overlay="$modules/arch/arm64/boot/dts/mediatek/a31-minimal.dtbo"
+          test -s "$base"
+          test -s "$overlay"
+          test "$(od -An -tx1 -N 4 "$base" | tr -d ' \n')" = d00dfeed
+          test "$(od -An -tx1 -N 4 "$overlay" | tr -d ' \n')" = d00dfeed
+          fdtget -t s "$base" / compatible | tr '[:upper:] ' '[:lower:]\n' | grep -Fxq mediatek,mt6768
+          fdtget -t s "$overlay" / compatible | tr ' ' '\n' | grep -Fxq samsung,a31
+          fdtoverlay -i "$base" -o reports/mt6768-a31-identity-composed.dtb "$overlay"
+          test "$(fdtget -t s reports/mt6768-a31-identity-composed.dtb / model)" = 'Samsung Galaxy A31'
+          cp "$base" reports/mt6768-generic.dtb
+          cp "$overlay" reports/a31-minimal-identity.dtbo
+          sha256sum reports/mt6768-generic.dtb reports/a31-minimal-identity.dtbo \
+            reports/mt6768-a31-identity-composed.dtb \
+            | tee reports/a31-kbuild-dt-artifacts.sha256
+
+      - name: Compile A31 S2MU106 MFD DTBO
+        run: |
+          cpp -P -nostdinc -undef -x assembler-with-cpp \
+            -I source-bundle/kernel-modules-6.6/include \
+            kernel/a31-6.6/dts/a31-s2mu106-mfd.dts \
+            > reports/a31-s2mu106-mfd.preprocessed.dts
+          dtc -@ -I dts -O dtb \
+            -o reports/a31-s2mu106-mfd.dtbo \
+            reports/a31-s2mu106-mfd.preprocessed.dts
+
+      - name: Verify compiled A31 PMIC wiring
+        run: |
+          image=reports/a31-s2mu106-mfd.dtbo
+          node="$(fdtget -t s "$image" /__symbols__ s2mu106)"
+          test "$(fdtget -t s "$image" "$node" compatible)" = samsung,s2mu106mfd
+          test "$(fdtget -t x "$image" "$node" reg)" = 3d
+          test "$(fdtget -t x "$image" "$node" s2mu106,irq-gpio)" = 'ffffffff 7 1'
+          test "$(fdtget -t s "$image" "$node" status)" = okay
+          fuel_gauge="$(fdtget -t s "$image" /__symbols__ s2mu106_fuelgauge)"
+          test "$(fdtget -t s "$image" "$fuel_gauge" compatible)" = samsung,s2mu106-fuelgauge
+          test "$(fdtget -t x "$image" "$fuel_gauge" reg)" = 3b
+          test "$(fdtget -t x "$image" "$fuel_gauge" fuelgauge,fuel_int)" = 'ffffffff 1a 0'
+          test "$(fdtget -t s "$image" "$fuel_gauge" status)" = disabled
+
+      - name: Compose A31 identity and S2MU106 overlays on pinned MT6768 DTB
+        run: |
+          base=reports/mt6768-a31-identity-composed.dtb
+          overlay=reports/a31-s2mu106-mfd.dtbo
+          output=reports/mt6768-a31-pmic-composed.dtb
+          test -s "$base"
+          test -s "$overlay"
+          fdtoverlay -v -i "$base" -o "$output" "$overlay" \
+            | tee reports/a31-s2mu106-overlay-compose.txt
+          test -s "$output"
+          test "$(od -An -tx1 -N 4 "$output" | tr -d ' \n')" = d00dfeed
+          test "$(fdtget -t s "$output" / model)" = 'Samsung Galaxy A31'
+          node="$(fdtget -t s "$output" /__symbols__ s2mu106)"
+          test "$(fdtget -t s "$output" "$node" compatible)" = samsung,s2mu106mfd
+          test "$(fdtget -t x "$output" "$node" reg)" = 3d
+          test "$(fdtget -t s "$output" "$node" status)" = okay
+          fuel_gauge="$(fdtget -t s "$output" /__symbols__ s2mu106_fuelgauge)"
+          test "$(fdtget -t s "$output" "$fuel_gauge" compatible)" = samsung,s2mu106-fuelgauge
+          test "$(fdtget -t x "$output" "$fuel_gauge" reg)" = 3b
+          test "$(fdtget -t s "$output" "$fuel_gauge" status)" = disabled
+          sha256sum "$base" "$overlay" "$output" \
+            | tee reports/a31-pmic-composition.sha256
+
+      - name: Compile and apply A31 storage wiring overlay
+        run: |
+          cpp -P -nostdinc -undef -x assembler-with-cpp \
+            -I source-bundle/kernel-6.6/include \
+            -I source-bundle/kernel-modules-6.6/include \
+            kernel/a31-6.6/dts/a31-storage.dts \
+            > reports/a31-storage.preprocessed.dts
+          dtc -@ -I dts -O dtb \
+            -o reports/a31-storage.dtbo \
+            reports/a31-storage.preprocessed.dts
+          base=reports/mt6768-a31-pmic-composed.dtb
+          output=reports/mt6768-a31-storage-composed.dtb
+          emmc=/mmc@11230000
+          sd=/mmc@11240000
+          test "$(fdtget -t s "$base" "$emmc" compatible)" = mediatek,mt6768-mmc
+          test "$(fdtget -t s "$base" "$emmc" status)" = okay
+          test "$(fdtget -t u "$base" "$emmc" bus-width)" = 8
+          fdtget "$base" "$emmc" non-removable >/dev/null
+          fdtget "$base" "$emmc" mmc-hs200-1_8v >/dev/null
+          fdtget "$base" "$emmc" mmc-hs400-1_8v >/dev/null
+          fdtget "$base" "$emmc" cap-mmc-hw-reset >/dev/null
+          before_emmc="$(sha256sum "$base" | cut -d' ' -f1)"
+          fdtoverlay -v -i "$base" -o "$output" reports/a31-storage.dtbo \
+            | tee reports/a31-storage-overlay-compose.txt
+          test -s "$output"
+          test "$(fdtget -t s "$output" "$emmc" compatible)" = mediatek,mt6768-mmc
+          test "$(fdtget -t u "$output" "$emmc" bus-width)" = 8
+          fdtget "$output" "$emmc" non-removable >/dev/null
+          test "$(fdtget -t s "$output" "$sd" compatible)" = mediatek,mt6768-mmc
+          test "$(fdtget -t s "$output" "$sd" status)" = okay
+          test "$(fdtget -t u "$output" "$sd" bus-width)" = 4
+          fdtget "$output" "$sd" no-mmc >/dev/null
+          read -r controller gpio flags <<EOF
+          $(fdtget -t u "$output" "$sd" cd-gpios)
+          EOF
+          test -n "$controller"
+          test "$gpio" = 9
+          test "$flags" = 0
+          sha256sum reports/a31-storage.dtbo "$base" "$output" \
+            | tee reports/a31-storage-composition.sha256
+          python3 tools/a31_66_dtb_boot_deps.py \
+            --dtb "$output" \
+            --out reports/a31-emmc-boot-dependencies.json
+
+      - name: Compile and apply A31 early-log memory overlay
+        run: |
+          cpp -P -nostdinc -undef -x assembler-with-cpp \
+            kernel/a31-6.6/dts/a31-early-log-memory.dts \
+            > reports/a31-early-log-memory.preprocessed.dts
+          dtc -@ -I dts -O dtb \
+            -o reports/a31-early-log-memory.dtbo \
+            reports/a31-early-log-memory.preprocessed.dts
+          base=reports/mt6768-a31-storage-composed.dtb
+          output=reports/mt6768-a31-boot-composed.dtb
+          fdtoverlay -v -i "$base" -o "$output" reports/a31-early-log-memory.dtbo \
+            | tee reports/a31-early-log-memory-compose.txt
+          test -s "$output"
+
+          expect_reg() {
+            node="$1"
+            expected="$2"
+            actual="$(fdtget -t x "$output" "$node" reg | tr 'A-F' 'a-f')"
+            test "$actual" = "$expected"
+          }
+          expect_reg /reserved-memory/sec-log-reserve-memory@46c00000 "0 46c00000 0 200000"
+          expect_reg /reserved-memory/sec-lastklog@46e00000 "0 46e00000 0 200000"
+          expect_reg /reserved-memory/sec-logger-reserve-memory@47000000 "0 47000000 0 400000"
+          expect_reg /reserved-memory/sec-autocomment-reserve-memory@47400000 "0 47400000 0 10000"
+          expect_reg /reserved-memory/sec-extrainfo-reserve-memory@47410000 "0 47410000 0 1f0000"
+          expect_reg /reserved-memory/sec-initlog-reserve-memory@47600000 "0 47600000 0 200000"
+          ramoops=/reserved-memory/ramoops@4d010000
+          expect_reg "$ramoops" "0 4d010000 0 e0000"
+          test "$(fdtget -t s "$output" "$ramoops" compatible)" = ramoops
+          test "$(fdtget -t x "$output" "$ramoops" record-size)" = 20000
+          test "$(fdtget -t x "$output" "$ramoops" console-size)" = 40000
+          test "$(fdtget -t x "$output" "$ramoops" pmsg-size)" = 40000
+          test "$(fdtget -t u "$output" "$ramoops" max-reason)" = 2
+          test "$(fdtget -t s "$output" "$ramoops" status)" = okay
+          sha256sum reports/a31-early-log-memory.dtbo "$base" "$output" \
+            | tee reports/a31-early-log-memory-composition.sha256
+          python3 tools/a31_66_reserved_memory.py \
+            --dtb "$output" \
+            --out reports/a31-early-log-memory-overlaps.json
+
+      - name: Inventory boot-critical provider driver bindings
+        run: |
+          python3 tools/a31_66_provider_sources.py \
+            --dependencies reports/a31-emmc-boot-dependencies.json \
+            --kernel source-bundle/kernel-6.6 \
+            --modules source-bundle/kernel-modules-6.6 \
+            --out reports/a31-boot-provider-sources.json
+          cat reports/a31-boot-provider-sources.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage and register S2MU106 MFD core
+        run: |
+          stage="$(mktemp -d)"
+          echo "S2MU106_STAGE=$stage" >> "$GITHUB_ENV"
+          mkdir -p "$stage/drivers/misc/mediatek"
+          cp source-bundle/kernel-modules-6.6/drivers/misc/mediatek/Kconfig "$stage/drivers/misc/mediatek/Kconfig"
+          cp source-bundle/kernel-modules-6.6/drivers/misc/mediatek/Makefile "$stage/drivers/misc/mediatek/Makefile"
+          python3 tools/a31_66_import_s2mu106_mfd.py \
+            --donor source-bundle/a145r-s2mu106 \
+            --target "$stage" \
+            --apply
+          test -f "$stage/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106/s2mu106_core.c"
+          grep -Fq 'CONFIG_MFD_S2MU106' "$stage/drivers/misc/mediatek/Makefile"
+
+      - name: Compile S2MU106 core and IRQ against ARM64 Linux 6.6
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang llvm lld flex bison libelf-dev libssl-dev kmod
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          donor="$S2MU106_STAGE"
+          driver="$donor/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
+          make -C "$kernel" ARCH=arm64 LLVM=1 defconfig
+          # The donor uses the registered wakeup-source API in this configuration.
+          "$kernel/scripts/config" --file "$kernel/.config" -e PM_SLEEP -e PM_WAKELOCKS
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          grep -qx 'CONFIG_PM_WAKELOCKS=y' "$kernel/.config"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$driver" CONFIG_MFD_S2MU106=m \
+            KCFLAGS="-I$donor/include" s2mu106_core.o s2mu106_irq.o
+          llvm-readelf -h "$driver/s2mu106_core.o" "$driver/s2mu106_irq.o" \
+            | tee reports/a31-s2mu106-object-headers.txt
+          cp "$driver/s2mu106_core.o" "$driver/s2mu106_irq.o" reports/
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$driver" CONFIG_MFD_S2MU106=m \
+            KCFLAGS="-I$donor/include" mod-s2mu106-core.o
+          llvm-readelf -h "$driver/mod-s2mu106-core.o" \
+            | tee reports/a31-s2mu106-linked-header.txt
+          grep -Eq 'Machine:.*AArch64' reports/a31-s2mu106-linked-header.txt
+          llvm-nm --undefined-only "$driver/mod-s2mu106-core.o" \
+            | tee reports/a31-s2mu106-unresolved.txt
+          if grep -Eq '[[:space:]]s2mu106_' reports/a31-s2mu106-unresolved.txt; then
+            echo 'Unresolved internal S2MU106 symbol after composite link' >&2
+            exit 1
+          fi
+          cp "$driver/mod-s2mu106-core.o" reports/
+
+      - name: Compile MUIC notifier dependency on ARM64
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          donor="$GITHUB_WORKSPACE/source-bundle/a145r-s2mu106/kernel/kernel_device_modules-6.6"
+          muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
+          # The pinned notifier uses no sec_class API; remove its stale include.
+          # Keep this exact-match guard so donor changes require a fresh review.
+          python3 - "$muic/muic_notifier.c" <<'PY'
+          import pathlib
+          import sys
+          path = pathlib.Path(sys.argv[1])
+          source = path.read_text()
+          include = '#include <linux/ssdev_in_mtk/sec_class.h>\n'
+          if source.count(include) != 1:
+              raise SystemExit("Unexpected MUIC notifier sec_class include")
+          path.write_text(source.replace(include, "", 1))
+          PY
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$muic" CONFIG_MUIC_NOTIFIER=m \
+            KCFLAGS="-I$donor/include -DCONFIG_MUIC_NOTIFIER_MODULE=1" muic_notifier.o
+          llvm-readelf -h "$muic/muic_notifier.o" | tee reports/a31-muic-notifier-header.txt
+          grep -Eq 'Machine:.*AArch64' reports/a31-muic-notifier-header.txt
+          llvm-nm --undefined-only "$muic/muic_notifier.o" > reports/a31-muic-notifier-unresolved.txt
+          cp "$muic/muic_notifier.o" reports/
+
+      - name: Compile MUIC core dependency on ARM64
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          donor="$GITHUB_WORKSPACE/source-bundle/a145r-s2mu106/kernel/kernel_device_modules-6.6"
+          muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
+          # Keep the real battery headers required in powermeter builds.
+          python3 - "$donor/include/linux/ssdev_in_mtk/muic/muic_interface.h" <<'PY'
+          import pathlib
+          import sys
+          path = pathlib.Path(sys.argv[1])
+          source = path.read_text()
+          old = ('#include <linux/ssdev_in_mtk/power_supply_ext.h>\n'
+                 '#endif\n'
+                 '#include "../drivers/misc/mediatek/ssdev_in_mtk/battery/common/include/sec_charging_common.h"\n')
+          if source.count(old) != 1:
+              raise SystemExit("Unexpected MUIC battery include block")
+          extension, endif, battery = old.splitlines(keepends=True)
+          path.write_text(source.replace(old, extension + battery + endif, 1))
+          PY
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$muic" CONFIG_MUIC_CORE=m CONFIG_MUIC_NOTIFIER=m \
+            KCFLAGS="-I$donor/include -DCONFIG_MUIC_CORE_MODULE=1 -DCONFIG_MUIC_NOTIFIER_MODULE=1" muic_core.o
+          llvm-readelf -h "$muic/muic_core.o" | tee reports/a31-muic-core-header.txt
+          grep -Eq 'Machine:.*AArch64' reports/a31-muic-core-header.txt
+          llvm-nm --undefined-only "$muic/muic_core.o" > reports/a31-muic-core-unresolved.txt
+          cp "$muic/muic_core.o" reports/
+
+      - name: Compile S2MU106 MUIC chip driver on ARM64
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          donor="$GITHUB_WORKSPACE/source-bundle/a145r-s2mu106/kernel/kernel_device_modules-6.6"
+          muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
+          # The RID handler logs opmode even when its manager variable is absent.
+          python3 - "$muic/s2mu106-muic.c" <<'PY'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          source = path.read_text()
+          old = '\t\t\t(muic_if->opmode ? "PDIC" : "MUIC"));\n'
+          if source.count(old) != 1:
+              raise SystemExit("Unexpected MUIC RID opmode log")
+          new = ('#if IS_ENABLED(CONFIG_MUIC_MANAGER)\n'
+                 '\t\t\t(muic_if->opmode ? "PDIC" : "MUIC")\n'
+                 '#else\n'
+                 '\t\t\t"manager disabled"\n'
+                 '#endif\n'
+                 '\t);\n')
+          source = source.replace(old, new, 1)
+          def guard(signature, definition, condition):
+              global source
+              start = source.index(signature + "\n")
+              end = source.index("\n}\n", start) + 3 if definition else start + len(signature) + 1
+              source = source[:start] + "#if " + condition + "\n" + source[start:end] + "#endif\n" + source[end:]
+
+          guard("static bool s2mu106_muic_is_opmode_typeC(struct s2mu106_muic_data *muic_data);", False, "IS_ENABLED(CONFIG_MUIC_SUPPORT_PDIC) || IS_ENABLED(CONFIG_S2MU106_TYPEC_WATER) || IS_ENABLED(CONFIG_MUIC_MANAGER) || IS_ENABLED(CONFIG_MUIC_S2MU106_FAST_DETECTION)")
+          guard("static bool s2mu106_muic_is_opmode_typeC(struct s2mu106_muic_data *muic_data)", True, "IS_ENABLED(CONFIG_MUIC_SUPPORT_PDIC) || IS_ENABLED(CONFIG_S2MU106_TYPEC_WATER) || IS_ENABLED(CONFIG_MUIC_MANAGER) || IS_ENABLED(CONFIG_MUIC_S2MU106_FAST_DETECTION)")
+          guard("static int s2mu106_muic_detect_dev_rid_array(struct s2mu106_muic_data *muic_data)", True, "IS_ENABLED(CONFIG_MUIC_MANAGER)")
+          # Probe and delayed work both call the real rescan without MUIC_MANAGER.
+          signature = "int s2mu106_muic_bcd_rescan(struct s2mu106_muic_data *muic_data)"
+          manager_guard = "#if IS_ENABLED(CONFIG_MUIC_MANAGER)\n"
+          start = source.index(manager_guard + signature + "\n{\n")
+          end = source.index("\n}\n#endif\n", start) + len("\n}\n")
+          source = source[:start] + source[start + len(manager_guard):end] + source[end + len("#endif\n"):]
+          # Stop on the first failed request and unwind the registered IRQs.
+          import re
+
+          start = source.index("static int s2mu106_muic_irq_init(")
+          end = source.index("\n}\n", start)
+          irq_init, requests = re.subn(
+              r"(^\t\tREQUEST_IRQ\([^\n]+\n\t\t\t[^\n]+\);)$",
+              r"\1\n\t\tif (ret < 0)\n\t\t\treturn ret;",
+              source[start:end], flags=re.MULTILINE,
+          )
+          if requests != 8:
+              raise SystemExit("Unexpected S2MU106 MUIC IRQ request layout")
+          source = source[:start] + irq_init + source[end:]
+          unwind = "fail_init_irq:\n"
+          if source.count(unwind) != 1:
+              raise SystemExit("Unexpected S2MU106 MUIC IRQ unwind label")
+          source = source.replace(
+              unwind,
+              unwind
+              + "\ts2mu106_muic_free_irqs(muic_data);\n"
+              + "\tcancel_delayed_work_sync(&muic_data->dcd_recheck);\n"
+              + "\tcancel_delayed_work_sync(&muic_data->rescan_validity_checker);\n"
+              + "#if IS_ENABLED(CONFIG_S2MU106_TYPEC_WATER)\n"
+              + "\tcancel_delayed_work_sync(&muic_data->water_detect_handler);\n"
+              + "\tcancel_delayed_work_sync(&muic_data->water_dry_handler);\n"
+              + "\tcancel_delayed_work_sync(&muic_data->sleep_dry_checker);\n"
+              + "#endif\n",
+              1,
+          )
+          def replace_once(old, new):
+              global source
+              if source.count(old) != 1:
+                  raise SystemExit("Unexpected MUIC cleanup anchor: " + old)
+              source = source.replace(old, new, 1)
+
+          # Share IRQ/work teardown between late probe failure and remove.
+          start = source.index(unwind) + len(unwind)
+          end = source.index("\nfail:\n", start) + 1
+          cleanup = source[start:end]
+          source = source[:start] + "\ts2mu106_muic_stop_detection(muic_data);\n" + source[end:]
+          probe = "static int s2mu106_muic_probe(struct platform_device *pdev)\n"
+          replace_once(
+              probe,
+              "static void s2mu106_muic_stop_detection(struct s2mu106_muic_data *muic_data)\n{\n"
+              + cleanup
+              + "#if IS_ENABLED(CONFIG_S2MU106_TYPEC_WATER)\n"
+              + "\twake_lock_destroy(&muic_data->water_dry_wake_lock);\n"
+              + "\twake_lock_destroy(&muic_data->water_wake_lock);\n"
+              + "#endif\n}\n\n" + probe,
+          )
+          failed_gpio = "fail_init_gpio:\n"
+          replace_once(failed_gpio, failed_gpio + "\twake_lock_destroy(&muic_data->wake_lock);\n")
+
+          start = source.index("static int s2mu106_muic_remove(")
+          end = source.index("\n}\n", start)
+          removal = source[start:end]
+          old = "\t\tdisable_irq_wake(muic_data->i2c->irq);\n\t\ts2mu106_muic_free_irqs(muic_data);\n"
+          anchor = "\tif (muic_data) {\n"
+          if removal.count(old) != 1 or removal.count(anchor) != 1:
+              raise SystemExit("Unexpected MUIC remove cleanup layout")
+          removal = removal.replace(old, "", 1).replace(
+              anchor, anchor
+              + "\t\ts2mu106_muic_stop_detection(muic_data);\n"
+              + "\t\twake_lock_destroy(&muic_data->wake_lock);\n", 1,
+          )
+          removal = removal.replace(
+              "\t\ti2c_set_clientdata(muic_data->i2c, NULL);\n",
+              "\t\tmutex_destroy(&muic_data->bcd_rescan_mutex);\n"
+              + "\t\tplatform_set_drvdata(pdev, NULL);\n", 1,
+          )
+          source = source[:start] + removal + source[end:]
+          replace_once(
+              "\tif (unlikely(!muic_pdata))\n\t\tgoto err_kfree1;\n",
+              "\tif (unlikely(!muic_pdata)) {\n\t\tret = -ENOMEM;\n\t\tgoto err_kfree1;\n\t}\n",
+          )
+          replace_once(
+              "\t\tgoto err_init_if;\n",
+              "\t\tret = -ENOMEM;\n\t\tgoto err_init_if;\n",
+          )
+          replace_once(
+              "\tmutex_destroy(&muic_data->muic_mutex);\nerr_init_if:\n",
+              "\tplatform_set_drvdata(pdev, NULL);\n"
+              + "\tmutex_destroy(&muic_data->bcd_rescan_mutex);\n"
+              + "\tmutex_destroy(&muic_data->switch_mutex);\n"
+              + "\tmutex_destroy(&muic_data->muic_mutex);\n"
+              + "#if IS_ENABLED(CONFIG_MUIC_MANAGER)\n"
+              + "\tmuic_manager_exit(muic_if);\n"
+              + "#else\n\tkfree(muic_if);\n#endif\n"
+              + "err_init_if:\n\tmuic_core_exit(muic_pdata);\n",
+          )
+          replace_once(
+              '\t\t\t"muic,discharging", 0);\n',
+              '\t\t\t"muic,discharging", 0);\n'
+              + "\t\tif (muic_data->vbus_discharging == -EPROBE_DEFER) {\n"
+              + "\t\t\tof_node_put(np_muic);\n"
+              + "\t\t\treturn -EPROBE_DEFER;\n\t\t}\n",
+          )
+          replace_once(
+              'np_muic = of_find_node_by_name(np, "muic");',
+              'np_muic = of_find_node_by_name(of_node_get(np), "muic");',
+          )
+          replace_once(
+              '\t    (const char *)of_get_property(np_muic, "muic,uart_rxd", NULL);\n'
+              + "#endif\n\n\treturn ret;\n",
+              '\t    (const char *)of_get_property(np_muic, "muic,uart_rxd", NULL);\n'
+              + "#endif\n\n\tof_node_put(np_muic);\n\treturn ret;\n",
+          )
+          replace_once(
+              "\tret = of_s2mu106_muic_dt(&pdev->dev, muic_data);\n",
+              "\tret = of_s2mu106_muic_dt(&pdev->dev, muic_data);\n"
+              + "\tif (ret == -EPROBE_DEFER)\n\t\tgoto err_release_interface;\n",
+          )
+          replace_once(
+              "\tif (muic_data->discharging_en)\n"
+              + '\t\tgpio_request(muic_data->vbus_discharging, "s2mu106-discharging");\n',
+              "\tif (muic_data->discharging_en) {\n"
+              + "\t\tret = devm_gpio_request(&pdev->dev, muic_data->vbus_discharging,\n"
+              + '\t\t\t\t       "s2mu106-discharging");\n'
+              + "\t\tif (ret) {\n"
+              + '\t\t\tdev_err_probe(&pdev->dev, ret, "Failed to request VBUS discharge GPIO\\n");\n'
+              + "\t\t\tgoto err_release_interface;\n\t\t}\n\t}\n",
+          )
+          replace_once(
+              "\tmutex_destroy(&muic_data->muic_mutex);\n#if IS_ENABLED(CONFIG_MUIC_MANAGER)\n",
+              "\tmutex_destroy(&muic_data->muic_mutex);\n"
+              + "err_release_interface:\n#if IS_ENABLED(CONFIG_MUIC_MANAGER)\n",
+          )
+          replace_once(
+              "\tif (muic_data->pdata->init_gpio_cb)\n"
+              + "\t\tret = muic_data->pdata->init_gpio_cb(muic_data->pdata, get_switch_sel());\n"
+              + "\tif (ret) {\n"
+              + "\t\tpr_err(\"%s failed to init gpio(%d)\\n\", __func__, ret);\n"
+              + "\t\tgoto fail_init_gpio;\n"
+              + "\t}\n",
+              "\tif (muic_data->pdata->init_gpio_cb) {\n"
+              + "\t\tret = muic_data->pdata->init_gpio_cb(muic_data->pdata, get_switch_sel());\n"
+              + "\t\tif (ret) {\n"
+              + "\t\t\tpr_err(\"%s failed to init gpio(%d)\\n\", __func__, ret);\n"
+              + "\t\t\tgoto fail_init_gpio;\n"
+              + "\t\t}\n"
+              + "\t}\n",
+          )
+          license_line = 'MODULE_LICENSE("GPL");\n'
+          if source.count(license_line) != 1:
+              raise SystemExit("Unexpected MUIC module metadata")
+          source = source.replace(license_line, 'MODULE_ALIAS("platform:s2mu106-muic");\n' + license_line, 1)
+          path.write_text(source)
+          PY
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$muic" CONFIG_MUIC_S2MU106=m \
+            KCFLAGS="-I$S2MU106_STAGE/include -I$donor/include -DCONFIG_MFD_S2MU106_MODULE=1 -DCONFIG_USE_MUIC_MODULE=1 -DCONFIG_MUIC_S2MU106_MODULE=1 -DCONFIG_MUIC_S2MU106_RID=1 -DCONFIG_MUIC_CORE_MODULE=1 -DCONFIG_MUIC_NOTIFIER_MODULE=1" \
+            s2mu106-muic.o
+          llvm-readelf -h "$muic/s2mu106-muic.o" | tee reports/a31-s2mu106-muic-header.txt
+          grep -Eq 'Machine:.*AArch64' reports/a31-s2mu106-muic-header.txt
+          llvm-nm --undefined-only "$muic/s2mu106-muic.o" > reports/a31-s2mu106-muic-unresolved.txt
+
+      - name: Build GKI eBPF Image and validate S2MU106 module symbols
+        timeout-minutes: 90
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          driver="$S2MU106_STAGE/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
+          sudo apt-get install --yes dwarves
+          # Replace the earlier object-probe defconfig with the actual Android GKI
+          # baseline, then merge only the reviewed native eBPF/BTF requirements.
+          cp "$kernel/.config" reports/a31-pre-gki-probe.config
+          make -C "$kernel" ARCH=arm64 LLVM=1 gki_defconfig
+          "$kernel/scripts/kconfig/merge_config.sh" -m -O "$kernel" \
+            "$kernel/.config" \
+            "$GITHUB_WORKSPACE/configs/a31_6.6_ebpf.fragment" \
+            "$GITHUB_WORKSPACE/configs/a31_6.6_boot.fragment" \
+            "$GITHUB_WORKSPACE/configs/a31_6.6_storage.fragment"
+          # PM wake locks are required by the staged Samsung module probe. They
+          # are an integration-test setting, not a final A31 GKI ABI claim.
+          "$kernel/scripts/config" --file "$kernel/.config" \
+            -e PM_SLEEP -e PM_WAKELOCKS
+          python3 tools/test_a31_66_module_order.py
+          bash tools/a31_66_cmdq_providers.sh configure
+          python3 tools/a31_66_a315f_detect.py
+          python3 tools/a31_66_storage_supplies.py > reports/a31-storage-supplies.txt
+          python3 tools/a31_66_check_msdc_routes.py > reports/a31-msdc-routes.jsonl
+          python3 tools/test_a31_66_a315f_placement.py
+          python3 tools/a31_66_a315f_placement.py configure "$kernel"
+          git -C "$kernel" diff -- arch/arm64/kernel/head.S > reports/a315f-placement.patch
+          python3 tools/a31_66_bootdevice_name.py "$kernel/drivers/of/platform.c"
+          git -C "$kernel" diff -- drivers/of/platform.c > reports/a315f-bootdevice.patch
+          bash tools/a31_66_native_storage.sh configure
+          python3 tools/a31_66_ebpf_contract.py \
+            --config "$kernel/.config" \
+            --out reports/a31-6.6-built-ebpf.json
+          cat reports/a31-6.6-built-ebpf.json >> "$GITHUB_STEP_SUMMARY"
+          python3 tools/a31_66_boot_config.py \
+            --config "$kernel/.config" \
+            --requirements configs/a31_6.6_boot.fragment \
+            --out reports/a31-6.6-built-boot-config.json
+          cat reports/a31-6.6-built-boot-config.json >> "$GITHUB_STEP_SUMMARY"
+          python3 tools/a31_66_boot_config.py \
+            --config "$kernel/.config" \
+            --requirements configs/a31_6.6_storage.fragment \
+            --out reports/a31-6.6-built-storage-config.json
+          cat reports/a31-6.6-built-storage-config.json >> "$GITHUB_STEP_SUMMARY"
+          grep -qx 'CONFIG_PM_WAKELOCKS=y' "$kernel/.config"
+          cp "$kernel/.config" reports/a31-gki-integration.config
+          first=reports/mt6768-a315f-first-stage.dtb
+          cp reports/mt6768-a315f-boot-composed.dtb "$first"
+          fdtput -t s "$first" / compatible samsung,a31 mediatek,MT6768
+          fdtput "$first" /mmc@11230000 samsung,a31-stock-bootdevice-name
+          python3 tools/a31_66_first_stage_name.py
+          python3 tools/a31_66_a315f_reserved.py
+
+          # Build actual GKI symbol versions; modules_prepare alone cannot
+          # supply the Module.symvers needed by the external Samsung module.
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 Image vmlinux modules
+          python3 tools/a31_66_a315f_placement.py verify "$kernel"
+          bash tools/a31_66_native_storage.sh verify
+          for sym in mtk_sysirq_domain_alloc mtk_sysirq_domain_translate mtk_sysirq_set_type mtk_sysirq_of_init; do
+            grep -w "$sym" "$kernel/System.map"
+          done
+          image="$kernel/arch/arm64/boot/Image"
+          test -s "$image"
+          test "$(od -An -tx1 -j 56 -N 4 "$image" | tr -d ' \n')" = 41524d64
+          sha256sum "$image" | tee reports/a31-gki-arm64-Image.sha256
+          cp "$image" reports/a31-gki-arm64-Image
+          test -s "$kernel/Module.symvers"
+          cp "$kernel/Module.symvers" reports/a31-gki-arm64-Module.symvers
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$driver" CONFIG_MFD_S2MU106=m \
+            KCFLAGS="-I$S2MU106_STAGE/include" modules
+          test -s "$driver/mod-s2mu106-core.ko"
+          llvm-readelf -h "$driver/mod-s2mu106-core.ko" \
+            | tee reports/a31-s2mu106-module-header.txt
+          grep -Eq 'Machine:.*AArch64' reports/a31-s2mu106-module-header.txt
+          cp "$driver/mod-s2mu106-core.ko" reports/
+          cp "$kernel/.config" reports/a31-s2mu106-test-kernel.config
+
+      - name: Link CMDQ providers against this A31 Image
+        run: bash tools/a31_66_cmdq_providers.sh link
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-cmdq-cumulative-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: warn
+
+      - name: Link MUIC core and notifier with full kernel symbol validation
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          donor="$GITHUB_WORKSPACE/source-bundle/a145r-s2mu106/kernel/kernel_device_modules-6.6"
+          muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
+          test -s "$kernel/Module.symvers"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$muic" CONFIG_MUIC_CORE=m CONFIG_MUIC_NOTIFIER=m \
+            KCFLAGS="-I$donor/include -DCONFIG_MUIC_CORE_MODULE=1 -DCONFIG_MUIC_NOTIFIER_MODULE=1" modules
+          for module in mod-core-muic mod-muic-notifier; do
+            test -s "$muic/$module.ko"
+            llvm-readelf -h "$muic/$module.ko" | tee "reports/a31-$module-header.txt"
+            grep -Eq 'Machine:.*AArch64' "reports/a31-$module-header.txt"
+            cp "$muic/$module.ko" reports/
+          done
+
+      - name: Link S2MU106 MUIC with matching MFD IRQ configuration
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          donor="$GITHUB_WORKSPACE/source-bundle/a145r-s2mu106/kernel/kernel_device_modules-6.6"
+          driver="$S2MU106_STAGE/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
+          muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
+          flags="-I$S2MU106_STAGE/include -I$donor/include -DCONFIG_MFD_S2MU106_MODULE=1 -DCONFIG_USE_MUIC_MODULE=1 -DCONFIG_MUIC_S2MU106_MODULE=1 -DCONFIG_MUIC_S2MU106_RID=1 -DCONFIG_MUIC_CORE_MODULE=1 -DCONFIG_MUIC_NOTIFIER_MODULE=1"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$driver" \
+            CONFIG_MFD_S2MU106=m KCFLAGS="$flags" modules
+          test -s "$driver/Module.symvers"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$muic" \
+            CONFIG_MUIC_CORE=m CONFIG_MUIC_NOTIFIER=m CONFIG_MUIC_S2MU106=m \
+            KBUILD_EXTRA_SYMBOLS="$driver/Module.symvers" KCFLAGS="$flags" modules
+          mkdir -p reports/s2mu106-muic-paired
+          for module in "$driver/mod-s2mu106-core.ko" "$muic/mod-s2mu106-muic.ko" \
+                        "$muic/mod-core-muic.ko" "$muic/mod-muic-notifier.ko"; do
+            test -s "$module"
+            header="reports/s2mu106-muic-paired/${module##*/}.elf.txt"
+            llvm-readelf -h "$module" | tee "$header"
+            grep -Eq 'Machine:.*AArch64' "$header"
+            cp "$module" reports/s2mu106-muic-paired/
+          done
+
+      - name: Verify S2MU106 MUIC module binding metadata
+        run: |
+          module="reports/s2mu106-muic-paired/mod-s2mu106-muic.ko"
+          report="reports/s2mu106-muic-paired/mod-s2mu106-muic.modinfo.txt"
+          llvm-readelf --string-dump=.modinfo "$module" | tee "$report"
+          grep -Eq 'alias=platform:s2mu106-muic$' "$report"
+          dependencies="$(sed -n 's/.*] *depends=//p' "$report" | tr ',' '\n' | tr '-' '_')"
+          grep -qx mod_s2mu106_core <<< "$dependencies"
+          grep -qx mod_core_muic <<< "$dependencies"
+
+      - name: Resolve S2MU106 MUIC platform alias and load order offline
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          release="$(cat "$kernel/include/config/kernel.release")"
+          root="$(mktemp -d)"
+          modules="$root/lib/modules/$release"
+          mkdir -p "$modules/extra"
+          cp "$kernel"/modules.builtin{,.modinfo} "$modules/"
+          cp reports/s2mu106-muic-paired/*.ko "$modules/extra/"
+          for module_path in "$modules"/extra/*.ko; do
+            printf 'extra/%s\n' "${module_path##*/}"
+          done > "$modules/modules.order"
+          depmod -b "$root" "$release"
+          report="reports/s2mu106-muic-paired/module-load-order.txt"
+          modprobe -C /dev/null -d "$root" -S "$release" --show-depends \
+            platform:s2mu106-muic | tee "$report"
+          awk '
+            $1 == "insmod" && $NF ~ /\/mod-s2mu106-core\.ko$/ { parent = NR }
+            $1 == "insmod" && $NF ~ /\/mod-core-muic\.ko$/ { core = NR }
+            $1 == "insmod" && $NF ~ /\/mod-s2mu106-muic\.ko$/ { chip = NR }
+            END { exit !(parent && core && chip > parent && chip > core) }
+          ' "$report"
+
+      - name: Compile stock A31 S2MU106 fuel-gauge probe against ARM64 Linux 6.6
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          stock="$GITHUB_WORKSPACE/source-bundle/a31-stock"
+          mfd="$S2MU106_STAGE/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
+          stage="$S2MU106_STAGE"
+          fg="$stage/drivers/battery/fuelgauge/s2mu106_fuelgauge"
+          common="$stage/drivers/battery/common"
+          mkdir -p "$fg" "$common" "$stage/include/dt-bindings/battery"
+          cp "$stock/drivers/battery/fuelgauge/s2mu106_fuelgauge/"{s2mu106_fuelgauge.c,s2mu106_fuelgauge.h,Kconfig,Makefile} "$fg/"
+          grep -Fqx 'config FUELGAUGE_S2MU106' "$fg/Kconfig"
+          grep -Fq 'depends on (MFD_S2MU106) && I2C' "$fg/Kconfig"
+          grep -Fq 'obj-$(CONFIG_FUELGAUGE_S2MU106)' "$fg/Makefile"
+          cp "$stock/drivers/battery/common/sec_charging_common.h" "$common/"
+          cp "$stock/include/dt-bindings/battery/sec-battery.h" "$stage/include/dt-bindings/battery/"
+          sed -i '/#include <linux\/android_alarm.h>/d' "$fg/s2mu106_fuelgauge.h"
+          sed -i 's#<linux/mfd/slsi/s2mu106/s2mu106.h>#<linux/ssdev_in_mtk/mfd/samsung/s2mu106.h>#' "$fg/s2mu106_fuelgauge.h"
+          python3 tools/a31_66_import_s2mu106_fuel_gauge.py \
+            "$fg/s2mu106_fuelgauge.c" \
+            "$stage/include/a31_samsung_power_supply_compat.h"
+          test -s "$kernel/Module.symvers"
+          test -s "$mfd/Module.symvers"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 \
+            M="$fg" CONFIG_FUELGAUGE_S2MU106=m \
+            KBUILD_EXTRA_SYMBOLS="$mfd/Module.symvers" \
+            KCFLAGS="-include $stage/include/a31_samsung_power_supply_compat.h -I$stage/include -I$S2MU106_STAGE/include" modules
+          test "$(readelf -h "$fg/s2mu106_fuelgauge.ko" | awk -F: '/Machine:/{gsub(/^[[:space:]]+/, "", $2); print $2}')" = AArch64
+          llvm-readelf --string-dump=.modinfo "$fg/s2mu106_fuelgauge.ko" \
+            | tee reports/a31-s2mu106-fuel-gauge.modinfo.txt
+          grep -Eq 'alias=i2c:s2mu106-fuelgauge$' reports/a31-s2mu106-fuel-gauge.modinfo.txt
+          grep -Fq 'alias=of:N*T*Csamsung,s2mu106-fuelgauge' reports/a31-s2mu106-fuel-gauge.modinfo.txt
+          grep -Eq 'depends=$' reports/a31-s2mu106-fuel-gauge.modinfo.txt
+          cp "$fg/s2mu106_fuelgauge.ko" reports/
+
+      - name: Inventory pinned S2MU106 donor
+        run: |
+          python3 tools/a31_66_s2mu106_inventory.py \
+            --donor source-bundle/a145r-s2mu106 \
+            --target source-bundle/kernel-modules-6.6 \
+            --out reports/a31-6.6-s2mu106.json
+          cat reports/a31-6.6-s2mu106.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Audit A31 fuel-gauge port contract
+        run: |
+          python3 tools/a31_66_fuel_gauge_contract.py \
+            --a31-stock source-bundle/a31-stock \
+            --kernel-66 source-bundle/kernel-6.6 \
+            --kernel-modules source-bundle/kernel-modules-6.6 \
+            --out reports/a31-6.6-fuel-gauge.json
+          cat reports/a31-6.6-fuel-gauge.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compile MT6768 clock provider object against final ARM64 config
+        timeout-minutes: 10
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          modules="$GITHUB_WORKSPACE/source-bundle/kernel-modules-6.6"
+          clock="$modules/drivers/clk/mediatek"
+          # #115 inventory verified this exact source and Kbuild symbol.
+          # Object probe only: no driver activation, linking or runtime claim.
+          test -s "$clock/clk-mt6768.c"
+          grep -Eq 'CONFIG_COMMON_CLK_MT6768.*clk-mt6768[.]o' "$clock/Makefile"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$clock" \
+            CONFIG_COMMON_CLK_MT6768=m KCFLAGS="-I$modules/include" \
+            clk-mt6768.o 2>&1 | tee reports/a31-mt6768-clock-compile.log
+          test -s "$clock/clk-mt6768.o"
+          llvm-readelf -h "$clock/clk-mt6768.o" | tee reports/a31-mt6768-clock-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/a31-mt6768-clock-elf.txt
+          llvm-nm --undefined-only "$clock/clk-mt6768.o" > reports/a31-mt6768-clock-unresolved.txt
+
+      - name: Require a single built-in MT6768 clock provider
+        run: |
+          set -euo pipefail
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          grep -qx CONFIG_COMMON_CLK_A31_MT6768=y "$kernel/.config"
+          for sym in pll_if_on aud_intbus_mux_sel; do
+            awk -v sym="$sym" '$2==sym {n++; if ($3!="vmlinux") exit 1} END {if(n!=1) exit 1}' "$kernel/Module.symvers"
+          done
+          for compat in mediatek,topckgen mediatek,infracfg_ao; do
+            grep -Fx "$compat" "$RUNNER_TEMP/a31-vmlinux-strings.txt"
+          done
+          llvm-readelf -h "$kernel/drivers/clk/mediatek/a31-native/clk-mt6768.o" | grep -E 'Machine:.*AArch64'
+
+
+      - name: Assemble release-consistent A31 integration bundle
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          bundle="$GITHUB_WORKSPACE/a31-6.6-integration-bundle"
+          release="$(cat "$kernel/include/config/kernel.release")"
+          rm -rf "$bundle"
+          mkdir -p "$bundle/modules" "$bundle/dt" "$bundle/probes"
+          cp reports/native-storage/clock-linked-compatibles.json "$bundle/probes/"
+          test ! -e "$bundle/modules/clk-mt6768.ko"
+
+          test -s reports/a31-gki-arm64-Image
+          test -s "$kernel/vmlinux"
+          test -s "$kernel/System.map"
+          test -s reports/a31-gki-arm64-Module.symvers
+          cp reports/a31-gki-arm64-Image "$bundle/Image"
+          cp "$kernel/vmlinux" "$bundle/vmlinux"
+          cp "$kernel/System.map" "$bundle/System.map"
+          cp reports/a31-gki-integration.config "$bundle/.config"
+          cp reports/a31-gki-arm64-Module.symvers "$bundle/Module.symvers"
+          printf '%s\n' "$release" > "$bundle/kernel.release"
+
+          cp reports/mt6768-a31-pmic-composed.dtb "$bundle/dt/"
+          cp reports/a31-minimal-identity.dtbo "$bundle/dt/"
+          cp reports/a31-s2mu106-mfd.dtbo "$bundle/dt/"
+          cp reports/a31-storage.dtbo "$bundle/dt/"
+          cp reports/mt6768-a31-storage-composed.dtb "$bundle/dt/"
+          cp reports/a31-early-log-memory.dtbo "$bundle/dt/"
+          cp reports/mt6768-a31-boot-composed.dtb "$bundle/dt/"
+          cp reports/mt6768-a315f-boot-composed.dtb "$bundle/dt/"
+          cp reports/a315f-placement.{json,patch} "$bundle/"
+          cp reports/mt6768-a315f-reserved.dtb "$bundle/dt/"
+          cp reports/mt6768-a315f-first-stage.dtb "$bundle/dt/"
+          # Preserve the exact MFD/MUIC set already linked and load-order tested.
+          # The earlier standalone core probe has different IRQ compile flags.
+          cp reports/s2mu106-muic-paired/*.ko "$bundle/modules/"
+          cp reports/s2mu106_fuelgauge.ko "$bundle/modules/"
+          for paired in reports/s2mu106-muic-paired/*.ko; do
+            cmp "$paired" "$bundle/modules/${paired##*/}"
+          done
+
+          test "$(od -An -tx1 -j 56 -N 4 "$bundle/Image" | tr -d ' \n')" = 41524d64
+          test "$(od -An -tx1 -N 4 "$bundle/dt/mt6768-a31-storage-composed.dtb" | tr -d ' \n')" = d00dfeed
+          test "$(fdtget -t s "$bundle/dt/mt6768-a31-storage-composed.dtb" / model)" = \
+            'Samsung Galaxy A31'
+          node="$(fdtget -t s "$bundle/dt/mt6768-a31-storage-composed.dtb" /__symbols__ s2mu106)"
+          test "$(fdtget -t x "$bundle/dt/mt6768-a31-storage-composed.dtb" "$node" reg)" = 3d
+          test "$(fdtget -t s "$bundle/dt/mt6768-a31-boot-composed.dtb" \
+            /reserved-memory/ramoops@4d010000 compatible)" = ramoops
+
+          cp evidence/*.ko "$bundle/modules/"
+          cmp evidence/kernel.symvers "$bundle/Module.symvers"
+          cmp evidence/gki.config "$bundle/.config"
+          root="$(mktemp -d)"
+          stage="$root/lib/modules/$release"
+          mkdir -p "$stage/extra"
+          cp "$kernel"/modules.builtin{,.modinfo} "$stage/"
+          cp "$bundle"/modules/*.ko "$stage/extra/"
+          (cd "$stage" && printf '%s\n' extra/*.ko > modules.order)
+          depmod -b "$root" "$release"
+          python3 tools/a31_66_module_order.py "$root" "$release" > "$bundle/modules.load"
+          cp "$stage/modules.dep" "$bundle/staging-modules.dep"
+          : > "$bundle/module-vermagic.txt"
+          for module in "$bundle"/modules/*.ko; do
+            vermagic="$(modinfo -F vermagic "$module")"
+            module_release="${vermagic%% *}"
+            printf '%s %s\n' "${module##*/}" "$vermagic" >> "$bundle/module-vermagic.txt"
+            test "$module_release" = "$release"
+          done
+
+          cp sources/a31-6.6.lock.json "$bundle/sources.lock.json"
+          cat > "$bundle/README.txt" <<'EOF'
+          A31 Linux 6.6 integration bundle — NOT FLASHABLE
+
+          mt6768-a315f-boot-composed.dtb is an A315F-only GPIO18 candidate.
+          Image uses the A315F 0x80000 ARM64 offset. A315G placement unverified.
+          mt6768-a315f-first-stage.dtb additionally opts into eMMC bootdevice naming.
+          The shared DT retains legacy GPIO9. Neither is hardware validated.
+
+          This archive proves that the GKI-configured Image, symbol data,
+          composed A31 DT artifacts and staged Samsung and CMDQ modules were produced
+          and validated together. The MT6768 clock driver is built into Image.
+          probes/ contains its compatible-string audit.
+          It is not a boot.img, has not been signed,
+          has not passed physical-device boot testing, and must not be flashed.
+          EOF
+          sed -i 's/^          //' "$bundle/README.txt"
+
+          python3 - "$bundle" "$GITHUB_SHA" "$release" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import sys
+
+          root = Path(sys.argv[1])
+          files = []
+          for path in sorted(p for p in root.rglob("*") if p.is_file()):
+              data = path.read_bytes()
+              files.append({
+                  "path": path.relative_to(root).as_posix(),
+                  "size": len(data),
+                  "sha256": hashlib.sha256(data).hexdigest(),
+              })
+          manifest = {
+              "schema": 1,
+              "device": ["SM-A315F", "SM-A315G"],
+              "kernel_target": "android15-6.6",
+              "head_commit": sys.argv[2],
+              "kernel_release": sys.argv[3],
+              "flashable": False,
+              "physical_boot_verified": False,
+              "files": files,
+          }
+          (root / "manifest.json").write_text(
+              json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+          )
+          PY
+          (
+            cd "$bundle"
+            find . -type f ! -name SHA256SUMS -print0 \
+              | sort -z \
+              | xargs -0 sha256sum > SHA256SUMS
+          )
+
+      - name: Verify integration bundle through a local archive round trip
+        run: |
+          zip -qr a31-integration-roundtrip.zip a31-6.6-integration-bundle
+          mkdir uploaded-integration-bundle
+          unzip -q a31-integration-roundtrip.zip -d uploaded-integration-bundle
+          cd uploaded-integration-bundle/a31-6.6-integration-bundle
+          test -s .config
+          sha256sum --check SHA256SUMS | tee ../../reports/a31-integration-archive-checksums.txt
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          manifest = json.loads(Path("manifest.json").read_text())
+          assert manifest["head_commit"] == os.environ["GITHUB_SHA"]
+          expected = {entry["path"]: entry for entry in manifest["files"]}
+          actual = {p.as_posix() for p in Path(".").rglob("*") if p.is_file()}
+          assert actual == set(expected) | {"manifest.json", "SHA256SUMS"}, (actual, expected.keys())
+          for name, entry in expected.items():
+              p = Path(name)
+              assert p.stat().st_size == entry["size"], name
+              with p.open("rb") as stream:
+                  assert hashlib.file_digest(stream, "sha256").hexdigest() == entry["sha256"], name
+          assert ".config" in expected
+          report = {"status": "pass", "head_commit": manifest["head_commit"],
+                    "manifest_files_verified": len(expected),
+                    "config_present": True, "physical_boot_verified": False}
+          Path("../../reports/a31-integration-archive-verification.json").write_text(
+              json.dumps(report, indent=2) + "\n")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-6.6-integration-bundle-${{ github.sha }}
+          path: a31-6.6-integration-bundle/
+          if-no-files-found: error
+          compression-level: 6
+          include-hidden-files: true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-6.6-source-inventory
+          path: reports/

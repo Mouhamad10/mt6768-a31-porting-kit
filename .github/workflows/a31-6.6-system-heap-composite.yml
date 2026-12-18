@@ -1,0 +1,131 @@
+name: A31 native system heap composite build
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-system-heap-composite.yml
+      - tools/a31_66_fix_smi_stub_linkage.py
+      - tests/test_a31_66_fix_smi_stub_linkage.py
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-storage-drm-helpers-NOT-FLASHABLE
+          run-id: 49598766658
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-drm-remaining-providers-NOT-FLASHABLE
+          run-id: 49597556226
+          github-token: ${{ github.token }}
+          path: previous
+      - name: Install LLVM dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves
+      - name: Build the native Kbuild system heap composite
+        run: |
+          set -euo pipefail
+          python3 -m unittest tests/test_a31_66_fix_smi_stub_linkage.py -v
+          (cd baseline && sha256sum -c SHA256SUMS)
+          (cd previous && sha256sum -c SHA256SUMS)
+          mkdir evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from a31_66_sources import load_manifest,materialize
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(selected)==2
+          Path("evidence/sources.json").write_text(json.dumps(materialize(selected,Path("source-bundle")),indent=2)+"\n")
+          PY
+          kernel="$PWD/source-bundle/kernel-6.6"
+          donor="$PWD/source-bundle/kernel-modules-6.6"
+          heap="$donor/drivers/dma-buf/heaps"
+          python3 tools/a31_66_fix_smi_stub_linkage.py "$donor/include/soc/mediatek/smi.h"
+          test -s "$heap/Makefile"
+          test -s "$heap/mtk_system_heap.c"
+          cp previous/gki.config "$kernel/.config"
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 modules_prepare
+          native_smi="$donor/include/soc/mediatek/smi.h"
+          native_m4u="$donor/include/dt-bindings/memory/mtk-memory-port.h"
+          test -s "$native_smi"
+          test -s "$native_m4u"
+          mapfile -t aee < <(find "$donor" -type f -path '*/mt-plat/aee.h' | sort)
+          test "${#aee[@]}" -eq 1
+          aee_include="$(dirname "$(dirname "${aee[0]}")")"
+          # Preserve pr_fmt ordering exactly as in the prior successful
+          # translation-unit build while applying one native ABI to the full
+          # five-object Kbuild composite.
+          python3 - "$heap/mtk_system_heap.c" "$heap/mtk_heap_priv.h" "$native_m4u" "$native_smi" <<'PY'
+          import re,sys
+          from pathlib import Path
+          p=Path(sys.argv[1]); priv=Path(sys.argv[2]); m4u=sys.argv[3]; smi=sys.argv[4]
+          raw=p.read_text()
+          m=list(re.finditer(r'(?m)^#define pr_fmt\(fmt\)[^\n]*$',raw))
+          assert len(m)==1
+          i=m[0].end()
+          p.write_text(raw[:i]+'\n#include "'+m4u+'"\n#include "'+smi+'"\n'+raw[i:])
+          raw=priv.read_text()
+          old='#include <dt-bindings/memory/mtk-memory-port.h>'
+          assert raw.count(old)==1
+          priv.write_text(raw.replace(old,'#include "'+m4u+'"'))
+          PY
+          git -C "$donor" diff -- include/soc/mediatek/smi.h drivers/dma-buf/heaps/mtk_system_heap.c drivers/dma-buf/heaps/mtk_heap_priv.h > evidence/native-heap-abi.patch
+          test -s evidence/native-heap-abi.patch
+          cp "$heap/Makefile" evidence/donor.Makefile
+          # Resolve the native composite target from the pinned donor Kbuild.
+          target="$(python3 - "$heap/Makefile" <<'PY'
+          import re,sys
+          from pathlib import Path
+          raw=Path(sys.argv[1]).read_text().replace(chr(92)+chr(10)," ")
+          matches=re.findall(r'^([\w-]+)-(?:y|objs)\s*[:+?]?=\s*([^\n]+)',raw,re.M)
+          targets={name+".o" for name,objects in matches if "mtk_system_heap.o" in objects.split()}
+          assert len(targets)==1, (targets,raw)
+          print(targets.pop())
+          PY
+          )"
+          echo "Native composite target: $target"
+          cat "$heap/Makefile"
+          make -C "$kernel" ARCH=arm64 LLVM=1 M="$heap" DEVICE_MODULES_PATH="$donor" \
+            CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM=m \
+            KCFLAGS="-I$donor/include -I$aee_include" -j2 "$target" \
+            2>&1 | tee evidence/system_heap.compile.log
+          if [ "$target" != system_heap.o ]; then cp "$heap/$target" "$heap/system_heap.o"; fi
+          for obj in mtk_system_heap.o mtk_page_pool.o mtk_cache_pool.o mtk_dmabuf_monitor.o mtk-deferred-free-helper.o system_heap.o; do
+            test -s "$heap/$obj"
+            cp "$heap/$obj" evidence/
+            llvm-readelf -h "$heap/$obj" > "evidence/$obj.elf.txt"
+            grep -Eq 'Machine:.*AArch64' "evidence/$obj.elf.txt"
+          done
+          python3 - <<'PY'
+          import collections,json,subprocess
+          from pathlib import Path
+          composite=Path("evidence/system_heap.o")
+          defined={l.split()[-1] for l in subprocess.check_output(["llvm-nm","--defined-only","--extern-only",str(composite)],text=True).splitlines() if len(l.split())>=3}
+          undefined={l.split()[-1] for l in subprocess.check_output(["llvm-nm","--undefined-only",str(composite)],text=True).splitlines() if l.split() and l.split()[0]=="U"}
+          expected={"dmabuf_log_allocate","dmabuf_log_begin_cpu","dmabuf_log_begin_cpu_partial","dmabuf_log_end_cpu","dmabuf_log_end_cpu_partial","dmabuf_log_map","dmabuf_log_mmap","dynamic_page_pools_create","dynamic_page_pools_free","mtk_cache_pool_init","mtk_deferred_free","mtk_deferred_freelist_init","mtk_dmabuf_page_pool_init_shrinker"}
+          missing=sorted(expected-defined)
+          assert not missing,missing
+          base={f[1] for line in Path("baseline/Module.symvers").read_text().splitlines() if len(f:=line.split())>=4}
+          report={"composite":"system_heap.o","constituents":["mtk_system_heap.o","mtk_page_pool.o","mtk_cache_pool.o","mtk_dmabuf_monitor.o","mtk-deferred-free-helper.o"],"expected_provider_symbols":sorted(expected),"expected_provider_symbols_defined":sorted(expected&defined),"undefined":sorted(undefined),"undefined_not_in_baseline_exports":sorted(undefined-base),"relocatable_composite_link_verified":True,"full_image_link_verified":False,"flashable":False}
+          Path("evidence/system-heap-composite.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps({"defined_expected":len(expected&defined),"undefined":len(undefined),"undefined_not_in_baseline_exports":report["undefined_not_in_baseline_exports"]},indent=2))
+          PY
+          (cd evidence && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-system-heap-composite-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error
+

@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * A31 root identity, independently verified in run 49372349253.
+ * Preserve the exact MT6768 compatible spelling in the pinned base tree.
+ * No device node, MMIO range, or provider status is changed.
+ */
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "samsung,a31", "mediatek,MT6768";
+
+	fragment@0 {
+		target-path = "/";
+		__overlay__ {
+			compatible = "samsung,a31", "mediatek,MT6768";
+		};
+	};
+};

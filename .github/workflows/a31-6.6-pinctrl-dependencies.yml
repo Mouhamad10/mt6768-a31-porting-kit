@@ -1,0 +1,119 @@
+name: A31 MT6768 pinctrl dependency object link
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pinctrl-dependencies.yml
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ARM64 LLVM build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang llvm lld flex bison libelf-dev libssl-dev dwarves kmod
+      - name: Materialize locked kernel and platform sources
+        run: |
+          python3 - <<'PY'
+          import sys,json
+          from pathlib import Path
+          sys.path.insert(0,"tools")
+          from a31_66_sources import load_manifest,materialize
+          lock=load_manifest(Path("sources/a31-6.6.lock.json"))
+          sources=[s for s in lock if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(sources)==2
+          Path("evidence").mkdir()
+          Path("evidence/sources.json").write_text(json.dumps(materialize(sources,Path("source-bundle")),indent=2)+"\n")
+          PY
+      - name: Compile and link MT6768 pinctrl provider dependency objects
+        run: |
+          set -euo pipefail
+          kernel="$PWD/source-bundle/kernel-6.6"
+          donor="$PWD/source-bundle/kernel-modules-6.6"
+          pin="$donor/drivers/pinctrl/mediatek"
+          test -s "$pin/pinctrl-mt6768.c"
+          grep -Fq '"mediatek,mt6768-pinctrl"' "$pin/pinctrl-mt6768.c"
+          grep -F 'pinctrl-mt6768.o' "$pin/Makefile" | tee evidence/donor-kbuild.txt
+          sha256sum "$pin/pinctrl-mt6768.c" > evidence/pinctrl-source.sha256
+          make -C "$kernel" ARCH=arm64 LLVM=1 gki_defconfig
+          "$kernel/scripts/kconfig/merge_config.sh" -m -O "$kernel" "$kernel/.config" \
+            "$PWD/configs/a31_6.6_ebpf.fragment" "$PWD/configs/a31_6.6_boot.fragment" "$PWD/configs/a31_6.6_storage.fragment"
+          "$kernel/scripts/config" --file "$kernel/.config" -e PM_SLEEP -e PM_WAKELOCKS
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          # Correct the disabled-EINT void stub, not the live interrupt path.
+          python3 - "$pin/mtk-eint.h" <<'PY'
+          import re,sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          s=p.read_text()
+          pattern=r'(static\s+inline\s+void\s+dump_eint_pin_status\s*\([^)]*\)\s*\{\s*)return\s+-EOPNOTSUPP\s*;'
+          fixed,n=re.subn(pattern,r'\g<1>return;',s)
+          assert n==1,"expected exactly one invalid void stub"
+          p.write_text(fixed)
+          PY
+          git -C "$donor" diff -- drivers/pinctrl/mediatek/mtk-eint.h > evidence/eint-void-stub.patch
+          test -s evidence/eint-void-stub.patch
+          # Compile matching downstream Paris and common-v2 implementations.
+          # This is a relocatable link probe, not a final provider selection.
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 modules_prepare
+          stage="$RUNNER_TEMP/pinctrl-deps"
+          mkdir "$stage"
+          for src in pinctrl-mt6768 pinctrl-paris pinctrl-mtk-common-v2; do
+            test -s "$pin/$src.c"
+            cp "$pin/$src.c" "$stage/"
+          done
+          printf '%s\n' 'obj-m := pinctrl-mt6768.o pinctrl-paris.o pinctrl-mtk-common-v2.o' > "$stage/Makefile"
+          # Kbuild's own include directories precede KCFLAGS. Resolve the
+          # missing binding from the actual locked donor, not a guessed value.
+          mapfile -t binding < <(grep -rlE '^#define[[:space:]]+MTK_PULL_SET_RSEL_MAX[[:space:]]' "$donor/include/dt-bindings" | sort)
+          printf '%s\n' "${binding[@]}" > evidence/rsel-binding-candidates.txt
+          test "${#binding[@]}" -eq 1
+          binding_header="${binding[0]}"
+          sha256sum "$binding_header" > evidence/rsel-binding.sha256
+          grep -E '^#define[[:space:]]+MTK_PULL_SET_RSEL' "$binding_header" > evidence/rsel-bindings.txt
+          # Scope the matching donor binding header to these three probes.
+          # Preserve the base header and collect the exact donor/base diff.
+          base_header="$kernel/include/${binding_header#"$donor/include/"}"
+          if test -f "$base_header"; then
+            diff -u "$base_header" "$binding_header" > evidence/rsel-binding.diff || test "$?" -eq 1
+          fi
+          cp "$kernel/.config" evidence/gki.config
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$stage" \
+            KCFLAGS="-include $binding_header -I$pin -I$donor/include -I$kernel/drivers/pinctrl/mediatek -I$kernel/drivers/pinctrl" \
+            pinctrl-mt6768.o pinctrl-paris.o pinctrl-mtk-common-v2.o 2>&1 | tee evidence/compile.log
+          # Do not combine separate module entry points. Check dependency closure
+          # against the defined symbols from the actual supporting objects.
+          for src in pinctrl-mt6768 pinctrl-paris pinctrl-mtk-common-v2; do
+            llvm-readelf -h "$stage/$src.o" | grep -E 'Machine:.*AArch64'
+            llvm-nm --defined-only "$stage/$src.o" > "evidence/$src.defined.txt"
+            llvm-nm --undefined-only "$stage/$src.o" > "evidence/$src.undefined.txt"
+            cp "$stage/$src.o" evidence/
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("evidence")
+          def symbols(file):
+              return {l.split()[-1] for l in file.read_text().splitlines() if l.split()}
+          needed={s for s in symbols(p/"pinctrl-mt6768.undefined.txt") if s.startswith(("mtk_paris_","mtk_pinconf_"))}
+          defined=symbols(p/"pinctrl-paris.defined.txt")|symbols(p/"pinctrl-mtk-common-v2.defined.txt")
+          assert needed
+          missing=needed-defined
+          report={"provider_dependencies":sorted(needed),"missing":sorted(missing),"full_link_verified":False,"physical_verified":False,"flashable":False}
+          (p/"dependency-closure.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert not missing
+          PY
+          printf '%s\n' 'Object-level symbol closure only. EINT and final vmlinux link remain separate gates.' > evidence/README.txt
+          (cd evidence && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-pinctrl-dependencies-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

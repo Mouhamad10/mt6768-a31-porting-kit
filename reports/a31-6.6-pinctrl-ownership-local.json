@@ -1,0 +1,73 @@
+{
+  "candidate_dtb_sha256": "2f02c4e901a07244194735f0c921679cf03577e5ae23005bb72adddc889a9c52",
+  "stock_boot_sha256": "015e1261036d62db53c3544541b795d30e0ecc20cb80e9998ca5dfd5bc15c7be",
+  "audit_generator_git_blob": "f7eb55ea35d74583e2d9f108980138d34e00b7c6",
+  "local_report_sha256": "d9ed3d6f93e91923e82adc038db5b220123caa58448b674f21eb8cf6552b4633",
+  "pinctrl_windows": 10,
+  "enabled_alias_overlaps": 15,
+  "exact_stock_aliases": 6,
+  "donor_only_aliases": 8,
+  "modified_stock_gpio_alias": 1,
+  "stock_gpio_range_count": 186,
+  "virtual_gpio_to_eint": [
+    [
+      180,
+      144
+    ],
+    [
+      181,
+      145
+    ],
+    [
+      182,
+      147
+    ],
+    [
+      183,
+      148
+    ],
+    [
+      184,
+      149
+    ],
+    [
+      185,
+      150
+    ],
+    [
+      186,
+      151
+    ]
+  ],
+  "tests": {
+    "deterministic_reproduction": true,
+    "corrupt_input_rejections": 3
+  },
+  "source_evidence": {
+    "run": 49361956176,
+    "artifact": 16794643797,
+    "archive_sha256": "b69622b2fb16a24937b097c6f3bc757b4e15067e49e87479f8ee3f5e52bd6a80",
+    "manifest_entries": 47,
+    "native_direct_compatible_hits": 0,
+    "donor_direct_compatible_hits": 2,
+    "stock_direct_compatible_hits": 65,
+    "stock_scp": "drivers/misc/mediatek/scp/mt6768/scp_dvfs.c:840-861 maps GPIO through of_iomap and reads VREQ mode",
+    "donor_scp": "drivers/misc/mediatek/scp/cm4/scp_dvfs.c:1090 resolves GPIO syscon via subsys_name[SYS_GPIO], lines 1510-1520 read VREQ mode",
+    "stock_other_consumers": [
+      "USB20 MT6768",
+      "display DBI/DPI",
+      "UDI"
+    ],
+    "gpio154_mode": {
+      "register_offset": "0x430",
+      "shift": 8,
+      "legacy_mask": 7,
+      "expected_mode": 1
+    },
+    "conclusion": "Legacy aliases are real consumers in stock, so do not remove or disable on address overlap alone. Donor GPIO mode read uses same stock register and mask; preserve existing alias until actual driver binding and ownership are validated. No SCP PMIC or DVFS writes are authorized."
+  },
+  "dt_changed": false,
+  "hardware_verified": false,
+  "registration_allowed": false,
+  "flashable": false
+}

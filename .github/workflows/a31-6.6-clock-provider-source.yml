@@ -1,0 +1,137 @@
+name: A31 clock provider reproducible source snapshot
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-clock-provider-source.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-bootdevice-source-NOT-FLASHABLE
+          run-id: 49501324906
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-provider-arm64-NOT-FLASHABLE
+          run-id: 49507624424
+          github-token: ${{ github.token }}
+          path: provider
+      - name: Reconstruct pinned source and verify single-file delta
+        run: |
+          set -euo pipefail
+          for d in baseline provider; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p output/patches
+          # The porting kit already tracks kernel/a31-6.6/dts; do not nest the upstream checkout there.
+          test ! -e upstream-kernel
+          git init upstream-kernel
+          git -C upstream-kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C upstream-kernel fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel checkout --detach FETCH_HEAD
+          test "$(git -C upstream-kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel apply --check --index "$PWD/baseline/unified-registration.patch"
+          git -C upstream-kernel apply --index "$PWD/baseline/unified-registration.patch"
+          old_tree="$(git -C upstream-kernel write-tree)"
+          test "$old_tree" = "$(cat baseline/source-tree.sha1)"
+          git -C upstream-kernel diff --exit-code
+          git -C upstream-kernel apply --check --index "$PWD/provider/provider-validation.patch"
+          git -C upstream-kernel apply --index "$PWD/provider/provider-validation.patch"
+          new_tree="$(git -C upstream-kernel write-tree)"
+          test "$new_tree" != "$old_tree"
+          printf '%s\n' "$old_tree" > output/base-tree.sha1
+          printf '%s\n' "$new_tree" > output/source-tree.sha1
+          git -C upstream-kernel diff --name-only "$old_tree" "$new_tree" > output/provider-changed-paths.txt
+          printf '%s\n' 'drivers/clk/mediatek/clk-a31-mt6768-candidate.c' > output/provider-expected-paths.txt
+          cat output/provider-changed-paths.txt
+          diff -u output/provider-expected-paths.txt output/provider-changed-paths.txt
+          echo 'PASS: exact one-file delta'
+          sha256sum upstream-kernel/drivers/clk/mediatek/clk-a31-mt6768-candidate.c provider/clk-a31-mt6768-candidate.c
+          cmp upstream-kernel/drivers/clk/mediatek/clk-a31-mt6768-candidate.c provider/clk-a31-mt6768-candidate.c
+          echo 'PASS: exact validated driver bytes'
+          git -C upstream-kernel update-index --refresh
+          git -C upstream-kernel diff --exit-code
+          echo 'PASS: worktree matches index'
+          git -C upstream-kernel ls-files --others --exclude-standard > output/untracked-paths.txt
+          cat output/untracked-paths.txt
+          test ! -s output/untracked-paths.txt
+          echo 'PASS: no untracked paths'
+          git -C upstream-kernel ls-files -z > output/source-files.nul
+          git -C upstream-kernel diff --cached --binary HEAD > output/complete-kernel.patch
+          cp baseline/unified-registration.patch provider/provider-validation.patch output/patches/
+          cp baseline/kernel.config baseline/kernel.release baseline/source-lock.txt baseline/source-manifest.json output/
+          mv output/source-manifest.json output/baseline-source-manifest.json
+          cp -av baseline/board baseline/staged-source output/
+          PYTHONPATH=tools python3 - <<'PY'
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt
+          p=Path("output/board/a31-bootdevice-name-candidate.dtb")
+          assert "samsung,a31-clock-ownership-reviewed" not in Fdt(p).nodes["/"]
+          PY
+      - name: Archive and verify every tracked source entry
+        run: |
+          set -euo pipefail
+          epoch="$(git -C upstream-kernel show -s --format=%ct HEAD)"
+          tar -C upstream-kernel --format=gnu --mtime="@$epoch" --owner=0 --group=0 --numeric-owner --no-recursion --null --files-from=output/source-files.nul -cf - | gzip -n -6 > output/a31-linux-6.6-clock-provider-source.tar.gz
+          gzip -t output/a31-linux-6.6-clock-provider-source.tar.gz
+          python3 - <<'PY'
+          import hashlib,json,os,tarfile
+          from pathlib import Path
+          root=Path("upstream-kernel")
+          out=Path("output")
+          archive=out/"a31-linux-6.6-clock-provider-source.tar.gz"
+          tracked=set(os.fsdecode(p) for p in (out/"source-files.nul").read_bytes().split(b"\0") if p)
+          seen=set()
+          def digest(file):
+              h=hashlib.sha256()
+              for chunk in iter(lambda:file.read(1024*1024),b""): h.update(chunk)
+              return h.hexdigest()
+          with tarfile.open(archive,"r|gz") as tar:
+              for member in tar:
+                  name=member.name
+                  assert name in tracked and name not in seen,name
+                  seen.add(name)
+                  p=root/name
+                  if member.issym():
+                      assert p.is_symlink() and os.readlink(p)==member.linkname,name
+                  else:
+                      assert member.isfile() and p.is_file() and not p.is_symlink(),name
+                      with p.open("rb") as f:
+                          assert digest(tar.extractfile(member))==digest(f),name
+                      assert bool(member.mode & 0o111)==bool(p.stat().st_mode & 0o111),name
+          assert seen==tracked,(len(seen),len(tracked))
+          with archive.open("rb") as f: sha=digest(f)
+          report={"upstream_commit":"6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2","base_tree":(out/"base-tree.sha1").read_text().strip(),"patched_tree":(out/"source-tree.sha1").read_text().strip(),"tracked_entries_verified":len(seen),"provider_source_run":49507624424,"baseline_source_run":49501324906,"archive_sha256":sha,"archive_bytes":archive.stat().st_size,"kernel_config_unchanged":True,"full_image_build_verified_by_this_run":False,"staged_samsung_sources_from_baseline":True,"physical_boot_verified":False,"flashable":False}
+          (out/"source-manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          printf '%s\n' 'Reproducible pinned kernel source, full patch and baseline configuration. Samsung staged sources are inherited, not newly rebuilt. Not a flash image. SCM identity must be reconstructed from pinned upstream plus complete-kernel.patch.' > output/README.txt
+          (cd output && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - name: Preserve diagnostics on failure
+        if: failure()
+        run: |
+          mkdir -p diagnostics
+          cp -f output/*paths.txt output/*.sha1 diagnostics/ 2>/dev/null || true
+          if test -d upstream-kernel/.git; then
+            git -C upstream-kernel status --porcelain=v1 > diagnostics/git-status.txt
+            git -C upstream-kernel diff --stat > diagnostics/worktree-diff.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: a31-clock-provider-source-diagnostics
+          path: diagnostics/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-linux-6.6-clock-provider-source-NOT-FLASHABLE
+          path: output/
+          if-no-files-found: error
+          compression-level: 0

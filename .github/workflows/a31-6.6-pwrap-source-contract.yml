@@ -1,0 +1,91 @@
+name: A31 pinned PWRAP driver source contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-source-contract.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-clock-contract-NOT-FLASHABLE
+          run-id: 49550964998
+          github-token: ${{ github.token }}
+          path: board
+      - name: Compare pinned stock and 6.6 driver binding contracts
+        run: |
+          set -euo pipefail
+          (cd board && sha256sum -c SHA256SUMS)
+          mkdir -p evidence
+          python3 - <<'PY'
+          import hashlib,json,re,subprocess
+          from pathlib import Path
+          lock={s["name"]:s for s in json.loads(Path("sources/a31-6.6.lock.json").read_text())["sources"]}
+          report=json.loads(Path("board/clock-contract.json").read_text())
+          stock=lock["a31-stock"]; kernel=lock["kernel-6.6"]; modules=lock["kernel-modules-6.6"]
+          def fetch(s,path,optional=False):
+              root=s["url"].removesuffix(".git")
+              if "github.com/" in root:
+                  url=root.replace("https://github.com/","https://raw.githubusercontent.com/")+"/"+s["revision"]+"/"+path
+              else:
+                  url=root+"/-/raw/"+s["revision"]+"/"+path
+              proc=subprocess.run(["curl","--fail","--silent","--show-error","--location","--retry","2","--max-time","60",url],capture_output=True)
+              if proc.returncode:
+                  if optional and "404" in proc.stderr.decode(): return None
+                  raise RuntimeError(f"source fetch failed: {s['name']} {path}: {proc.stderr.decode()}")
+              body=proc.stdout
+              return {"source":s["name"],"revision":s["revision"],"path":path,"sha256":hashlib.sha256(body).hexdigest(),"text":body.decode()}
+          path="drivers/soc/mediatek/mtk-pmic-wrap.c"
+          st=fetch(stock,path)
+          hdr=fetch(stock,"include/dt-bindings/clock/mt6768-clk.h")
+          base=fetch(kernel,path,True)
+          ext=fetch(modules,path,True)
+          def inspect(src):
+              t=src["text"]
+              match=re.search(r"pwrap_mt6768\s*=\s*\{(.*?)\n\};",t,re.S)
+              caps=re.search(r"\.caps\s*=\s*(.*?),",match.group(1),re.S) if match else None
+              return {k:v for k,v in src.items() if k!="text"} | {
+                  "mt6768_match":bool(re.search(r'\.compatible\s*=\s*"mediatek,mt6768-pwrap"',t)),
+                  "mt6358_matches":sorted(set(re.findall(r'\.compatible\s*=\s*"(mediatek,mt6358[^"]*)"',t))),
+                  "clock_get_names":sorted(set(re.findall(r'devm_clk_get\s*\([^,]+,\s*"([^"]+)"',t))),
+                  "mt6768_caps":" ".join(caps.group(1).split()) if caps else None}
+          a=inspect(st); assert a["mt6768_match"] and {"spi","wrap"}<=set(a["clock_get_names"])
+          assert a["mt6768_caps"] and not any(x in a["mt6768_caps"] for x in ("PWRAP_CAP_ULPOSC_CLK","PWRAP_CAP_SYS_CLK"))
+          mappings=[]
+          for rec in report["consumers"]["/mmc@11230000"]["clocks"]:
+              prefix="TOP" if "topckgen" in rec["provider"] else "IFR"
+              assert len(rec["specifier"])==1
+              n=rec["specifier"][0]
+              symbols=re.findall(r"^#define\s+(CLK_"+prefix+r"_\w+)\s+"+str(n)+r"\s*$",hdr["text"],re.M)
+              assert len(symbols)==1,(rec,symbols)
+              mappings.append({"name":rec["name"],"id":n,"stock_symbol":symbols[0]})
+          expected={"source":"CLK_TOP_MSDC50_0","hclk":"CLK_IFR_MSDC0","source_cg":"CLK_IFR_MSDC0_SRC","crypto_clk":"CLK_IFR_FAES_FDE"}
+          assert {x["name"]:x["stock_symbol"] for x in mappings}==expected
+          sources=[inspect(x) for x in (base,ext) if x is not None]
+          assert sources,"no pinned 6.6 PWRAP driver found at inspected paths"
+          child=report["emmc_supply_ancestry"][-1]["compatible"]
+          result={"stock_driver":a,"stock_header":{k:v for k,v in hdr.items() if k!="text"},
+                  "candidate_emmc_stock_clock_ids":mappings,"candidate_pmic_compatible":child,
+                  "candidate_pwrap_clocks":report["consumers"]["/pwrap@1000d000"]["clocks"],
+                  "inspected_6_6_drivers":sources,
+                  "mt6768_match_in_inspected_6_6_drivers":any(x["mt6768_match"] for x in sources),
+                  "stock_pmic_match":bool(set(child)&set(a["mt6358_matches"])),
+                  "hardware_verified":False,"flashable":False,
+                  "limitations":"Source match inventory, not driver selection, register ownership or physical validation; external driver paths outside the inspected location remain unverified."}
+          Path("evidence/source-contract.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps(result,indent=2))
+          PY
+          (cd evidence && sha256sum source-contract.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-pwrap-source-contract-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

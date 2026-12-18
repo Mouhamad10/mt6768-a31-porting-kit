@@ -1,0 +1,107 @@
+name: A31 stock PMIC clock ownership contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-clock-ownership.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: delivery
+      - name: Establish stock clock reference and identify competing MMIO nodes
+        run: |
+          set -euo pipefail
+          (cd delivery && sha256sum -c SHA256SUMS)
+          mkdir -p stock evidence
+          base=https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          for f in arch/arm64/boot/dts/mediatek/mt6768.dts drivers/clk/mediatek/clk-mt6768.c include/dt-bindings/clock/mt6768-clk.h drivers/misc/mediatek/pmic_wrap/mt6768/pwrap_hal.c; do
+            curl -fsSL --retry 3 "$base/$f" -o "stock/$(basename "$f")"
+          done
+          echo '6f8466dce3436ea146ba03d46e7f1de2b25a88ca1acc88e517bf718b129b1876  stock/pwrap_hal.c' | sha256sum -c -
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,re,tarfile
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,provider_map,clock_phandles,optional_strings,optional_cells
+          root=Path("delivery")
+          m=json.loads((root/"delivery-manifest.json").read_text())
+          dtb=root/"board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb"
+          assert hashlib.sha256(dtb.read_bytes()).hexdigest()==m["candidate_dtb_sha256"]
+          f=Fdt(dtb)
+          path="/pwrap@1000d000"
+          stock=Path("stock/mt6768.dts").read_text()
+          block=re.search(r"pwrap:\s*pwrap@1000d000\s*\{(.*?)main_pmic:",stock,re.S).group(1)
+          assert re.search(r"clocks\s*=\s*<&clk26m>\s*,\s*<&clk26m>\s*;",block)
+          assert re.search(r'clock-names\s*=\s*"spi"\s*,\s*"wrap"',block)
+          providers=provider_map(f)
+          names=f.strings(path,"clock-names")
+          clocks=clock_phandles(f,path,providers)
+          assert names==["spi","wrap"] and len(clocks)==2
+          assert all(f.cells(providers[x],"clock-frequency")==[26000000] for x in clocks)
+          assert all(f.strings(providers[x],"compatible")==["fixed-clock"] for x in clocks)
+          # Restrict physical interval interpretation to direct root children.
+          # Other buses require ranges translation and are not inferred here.
+          ac=f.cells("/","#address-cells")[0]
+          sc=f.cells("/","#size-cells")[0]
+          assert ac in (1,2) and sc in (1,2)
+          def num(cells):
+              v=0
+              for cell in cells:v=(v<<32)|cell
+              return v
+          windows=[]
+          for node in f.children("/"):
+              p="/"+node
+              cells=optional_cells(f,p,"reg")
+              if not cells or len(cells)%(ac+sc):continue
+              for i in range(0,len(cells),ac+sc):
+                  start=num(cells[i:i+ac]);size=num(cells[i+ac:i+ac+sc])
+                  if size:
+                      windows.append((p,start,start+size))
+          owners={}
+          for base in (0x10000000,0x10001000,0x1000d000):
+              rows=[]
+              for p,start,end in windows:
+                  if start<base+0x1000 and base<end:
+                      rows.append({"node":p,"start":hex(start),"end_exclusive":hex(end),"status":optional_strings(f,p,"status") or ["okay"],"compatible":optional_strings(f,p,"compatible")})
+              owners[hex(base)]=rows
+          assert all(owners.values())
+          native=""
+          with tarfile.open(root/"source/a31-linux-6.6-legacy-hint-source.tar.gz","r|gz") as t:
+              for member in t:
+                  if member.name.removeprefix("./")=="drivers/clk/mediatek/clk-a31-mt6768-candidate.c":
+                      native=t.extractfile(member).read().decode()
+                      break
+          assert native
+          legacy=Path("stock/clk-mt6768.c").read_text()
+          gates=[]
+          for name,idx in (("PMIC_TMR",0),("PMIC_AP",1),("PMIC_MD",2),("PMIC_CONN",3)):
+              pattern=r'GATE_IFR2\(CLK_IFR_'+name+r',\s*"ifr_pmic_\w+",\s*"f_f26m_ck",\s*'+str(idx)+r'\)'
+              assert re.search(pattern,legacy),name
+              pattern=r'GATE_MTK\(CLK_IFR_'+name+r',\s*"ifr_pmic_\w+",\s*"f_f26m_ck",\s*&ifr2_cg_regs,\s*'+str(idx)+r','
+              assert re.search(pattern,native),name
+              gates.append({"gate":name,"bit":idx,"stock_and_candidate_agree":True})
+          def offsets(src):
+              body=re.search(r"ifr2_cg_regs\s*=\s*\{(.*?)\};",src,re.S).group(1)
+              return {k:int(v,16) for k,v in re.findall(r"\.(set_ofs|clr_ofs|sta_ofs)\s*=\s*(0x[0-9a-fA-F]+)",body)}
+          assert offsets(legacy)==offsets(native)=={"set_ofs":0x80,"clr_ofs":0x84,"sta_ofs":0x90}
+          report={"target":"SM-A315F","stock_dts_fixed_clock_references_match_candidate":True,"clock_reference_change_needed":False,"gate_table_matches":gates,"gate_offsets":offsets(native),"overlapping_root_mmio_nodes":owners,"stock_source_sha256":{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in Path("stock").iterdir()},"clock_ownership_review_complete":False,"hardware_access_verified":False,"flashable":False}
+          Path("evidence/manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          (cd evidence && sha256sum manifest.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-stock-pwrap-clock-ownership-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

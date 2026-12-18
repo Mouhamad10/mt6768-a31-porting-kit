@@ -1,0 +1,73 @@
+name: A31 native MT6358 RTC and NVMEM contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-rtc.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-core-NOT-FLASHABLE
+          run-id: 49277456120
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Inspect exact native MFD and RTC implementation
+        run: |
+          set -euo pipefail
+          mkdir -p reports/source
+          (cd baseline && sha256sum -c SHA256SUMS)
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          for f in drivers/mfd/mfd-core.c drivers/mfd/mt6397-core.c drivers/rtc/rtc-mt6397.c drivers/rtc/nvmem.c; do
+            cp "kernel/$f" "reports/source/$(basename "$f")"
+          done
+          grep -F 'mediatek,mt6358-rtc' reports/source/mt6397-core.c
+          grep -F 'mediatek,mt6358-rtc' reports/source/rtc-mt6397.c
+          grep -nE 'of_device_is_available|of_compatible|for_each_child_of_node' reports/source/mfd-core.c > reports/mfd-selection.txt
+          grep -niE 'nvmem|spare|rtc_register' reports/source/rtc-mt6397.c > reports/rtc-nvmem.txt || true
+          grep -A12 '^config RTC_DRV_MT6397$' kernel/drivers/rtc/Kconfig > reports/rtc-kconfig.txt
+          cat reports/rtc-nvmem.txt reports/rtc-kconfig.txt
+      - name: Enable native RTC in isolated config and compile ARM64 objects
+        run: |
+          set -euo pipefail
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev
+          cp baseline/kernel.config kernel/.config
+          kernel/scripts/config --file kernel/.config -e RTC_DRV_MT6397
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          for sym in MFD_MT6397 RTC_CLASS RTC_DRV_MT6397 RTC_NVMEM NVMEM; do
+            grep -Fx "CONFIG_${sym}=y" kernel/.config
+          done
+          cp kernel/.config reports/kernel.config
+          diff -u baseline/kernel.config kernel/.config > reports/config.delta || test "$?" -eq 1
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C kernel ARCH=arm64 LLVM=1 -j2 drivers/rtc/rtc-mt6397.o drivers/mfd/mt6397-core.o 2>&1 | tee reports/build.log
+          for obj in drivers/rtc/rtc-mt6397.o drivers/mfd/mt6397-core.o; do
+            cp "kernel/$obj" reports/
+            llvm-readelf -h "kernel/$obj" | grep -E 'Machine:.*AArch64'
+            llvm-nm "kernel/$obj" > "reports/$(basename "$obj").symbols"
+          done
+          printf '%s\n' 'Isolated native RTC build only. Review actual NVMEM provider and child matching before integration; no board activation or physical test.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-rtc-contract-NOT-FLASHABLE
+          path: reports/

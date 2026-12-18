@@ -1,5 +1,15 @@
 # MT6768 / Galaxy A31 (SM-A315F) Porting Kit
 
+[A315F #146](AI_COORDINATION/guides/Guide_0029.md) passed ARM64 header alignment and private Boot V2 round trip. Physical placement, AVB and Android compatibility unverified. DO NOT FLASH.
+
+[A31 CMDQ ownership](https://github.com/Mouhamad10/mt6768-a31-porting-kit/blob/a31-6.6-bringup/AI_COORDINATION/guides/Guide_0018.md) — Native IOMMU debug requires MTK_IOMMU_MISC. MODPOST and device testing remain pending.
+
+A31 Linux 6.6 — [CMDQ evidence](https://github.com/Mouhamad10/mt6768-a31-porting-kit/blob/a31-6.6-bringup/AI_COORDINATION/guides/Guide_0017.md). Artifact 17041103668 confirms four direct CMDQ providers and the SMI dependency of SMI debug. Module and cumulative validation pending. No physical boot evidence. NOT FLASHABLE.
+
+A31 Linux 6.6 — [CMDQ evidence](https://github.com/Mouhamad10/mt6768-a31-porting-kit/blob/a31-6.6-bringup/AI_COORDINATION/guides/Guide_0016.md). CMDQ native Kbuild LD [M] passed with 314 definitions and 136 imports in artifact 17040289130. Module and cumulative validation pending. No physical boot evidence. NOT FLASHABLE.
+
+A31 Linux 6.6 — [CMDQ evidence](https://github.com/Mouhamad10/mt6768-a31-porting-kit/blob/a31-6.6-bringup/AI_COORDINATION/guides/Guide_0015.md). Relocatable ARM64 CMDQ link passed with all three private references resolved. Artifact 17040329674 passed ZIP and internal hashes. Native module build remains pending. No physical boot evidence. NOT FLASHABLE.
+
 A field guide and toolbox for **kernel and GSI porting** on the **MediaTek MT6768 (Helio P65)**,
 targeting the **Samsung Galaxy A31 (SM-A315F)**. It collects the parts that are hard to find and
 hard to re-derive: a **crash database** from real boots, a **data-safe test method**, the **A31
@@ -114,6 +124,103 @@ This kit holds the **patches and documentation**, not gigabytes of upstream sour
 | **Lucreticus** (4.14.357 + eBPF backports) | stardustps mt6768 | [`Mouhamad10/kernel_samsung_mt6768-lucreticus`](https://github.com/Mouhamad10/kernel_samsung_mt6768-lucreticus) (branch `r1-Armaros`) |
 | **A31 4.19 port** (this kit) | Xiaomi `fire` 4.19.325-cip @ `9937de9f6` | upstream [`mt6768-dev/android_kernel_xiaomi_fire`](https://github.com/mt6768-dev/android_kernel_xiaomi_fire) + apply [`patches/`](patches/) |
 | **ROM** | One UI 8 port on stock A12 vendor | [`Mouhamad10/UN1CA`](https://github.com/Mouhamad10/UN1CA) (branch `sixteen`) |
+
+## A31 Linux 6.6 track — experimental, pinned and non-flashable
+
+The exact currently-running A315F Atrocious V6 public0 boot supplied by the
+device owner is recorded as a **working legacy donor**, separately from the
+stock boot contract. Its hashes, boot-v2 layout, embedded config inventory,
+ramdisk identity, DT-table identity and audited charging values are pinned in
+[`sources/a31-working-boot-atrocious-v6-public0.json`](sources/a31-working-boot-atrocious-v6-public0.json).
+The binary itself is not committed. This evidence confirms legacy support for
+RTL8187/RTL8822BU, S2MU106 charging/battery and the user's Android 16/17 ramdisk
+contract; it does not make those drivers Linux 6.6-compatible by itself and it
+does not prove AVB is globally disabled. Charging limits will not be copied
+without preserving the original thermal, cable and PD/MUIC safety controls.
+
+The 6.6 effort is separate from the GSI system-image engine and the historical
+4.14/4.19 work. Its reproducible source lock is
+[`sources/a31-6.6.lock.json`](sources/a31-6.6.lock.json), and the completed,
+evidence-linked CI sequence is recorded in
+[`docs/a31-6.6-ci-progress.md`](docs/a31-6.6-ci-progress.md).
+
+### Verified host-build status
+
+- Android 15 Linux 6.6 `gki_defconfig` builds a real ARM64 `Image`,
+  `vmlinux`, `System.map`, BTF, `Module.symvers`, in-tree modules and the
+  final `.config`.
+- Native eBPF/BTF settings and a checked generic early-boot minimum are merged
+  into that build. The verified minimum covers initramfs/devtmpfs, Android
+  Binder/BinderFS, cgroups, seccomp, SELinux, modules, MMC block, pstore/ramoops,
+  EXT4/F2FS/EROFS, dm-crypt/dm-verity and filesystem/inline encryption.
+- The pinned MT6768 base DTB is compiled through Linux 6.6 Kbuild and composed
+  offline with the A31 identity and S2MU106 overlays. The resolved tree retains
+  the A31 model and S2MU106 addresses; the fuel-gauge node deliberately remains
+  disabled until its runtime contract is complete.
+- Staged S2MU106 MFD/IRQ, MUIC core/notifier/chip and A31 fuel-gauge sources
+  compile and pass real `MODPOST`, alias, dependency/load-order and matching
+  kernel-release checks against the same GKI build.
+- Run [#100](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/49027629723)
+  completed the tenth meaningful cycle after #90. Its release-consistent
+  integration bundle is artifact `16640606032`, digest
+  `sha256:23382b720048453edb3f14bd9187a326b0914782391fa3087f38ac602de9811b`.
+- Cumulative preflight [#134](https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/49702513166)
+  passed 69 unit tests plus the complete Image, DT, S2MU106/MUIC/fuel-gauge,
+  clock-probe and archive-manifest gates. Its externally downloaded integration
+  artifact `16956214362` passed all 22 internal hashes (ZIP SHA256
+  `3a3595b6cc44369c06d55842673459d0127e7f75ec2d3dc23318fe25ee029718`).
+- Native MML now compiles and links as a 35-object AArch64 relocatable composite.
+  This is deliberately recorded as **not** a full-Image display link and not a
+  hardware/display result.
+- The native five-object MediaTek system-heap Kbuild composite now compiles as
+  ARM64 and supplies all 13 heap-provider symbols identified by the DRM audit.
+  Replacing the isolated heap object reduced the measured transitive DRM gap
+  from 24 symbols to 6. Module-entry and SMI diagnostic symbol collisions are
+  still open, so this is not a full-Image display link or flashable output.
+- Four additional pinned native provider objects close those last six measured
+  imports. The post-provider audit now reports zero missing transitive symbols,
+  zero pending ACK helpers and zero baseline export collisions across the 20
+  objects. Native Kbuild topology still has to eliminate independent module
+  entry points and duplicate SMI diagnostic helpers before a real integrated
+  link can be claimed.
+
+These are compilation, link, metadata and offline-DT results. They do **not**
+prove A31 boot, storage access, display, charging, radio or any other hardware
+operation, and the integration bundle is intentionally non-flashable.
+
+### Sources, packaging boundary and next work
+
+The source lock pins Android Common Kernel 6.6, the A31 stock source, MT6768
+platform modules and Connac1 connectivity. The Samsung S2MU106 donor is pinned
+separately and transformed by deterministic repository tools; its provenance
+and exact revisions are recorded in the source manifests rather than branch
+names. `tools/a31_66_sources.py` refuses moved source tips.
+
+The checked boot contract records A31 header-v2 facts (2048-byte page, 32 MiB
+partition, load offsets, board identifier and Samsung trailer) from a pinned
+public recovery reference, but deliberately rejects that reference's permissive
+command line and test AVB key. An exact SM-A315F stock boot image from firmware marker `A315FXXU5DXJ1` has now
+been supplied and audited by SHA-256. It confirms header v2, 2048-byte pages, a
+32 MiB partition, board `SRPSL24A005`, one Android DT-table entry, the production
+ramdisk and an AVB 1.0 footer. The proprietary binary is not committed. The
+repacker preserves the stock ramdisk/header contract and replaces only the
+kernel and DT table, but emits an explicitly unsigned candidate without copying
+the stale stock AVB footer. No physical boot or flash-safe release is claimed.
+
+Remaining kernel work includes the device-specific MT6768 storage controller,
+clock/regulator/power dependencies, complete A31 board DT, charger/USB-PD,
+panel/touch and remaining vendor modules. Future A41 support must reuse only
+proven common MT6768 layers and stays deferred until the A31 path is complete;
+no A41 pipeline is built here.
+
+To reproduce the locked checkout without overwriting anything:
+
+```sh
+python3 tools/a31_66_sources.py \
+  --manifest sources/a31-6.6.lock.json \
+  --destination ../a31-6.6-source-bundle \
+  --out ../a31-6.6-sources.json
+```
 
 ## Start here
 
@@ -747,4 +854,5 @@ Importantly, this reference layout does **not** prove a 5.9 GB System partition:
 - GoFile mirror: https://gofile.io/d/IOqlcLxu
 
 **Run result: CI SUCCESS; System repairs applied; EROFS metadata verification PASS; BPF compatibility BLOCKED; capacity BLOCKED at stock System size; flash/boot readiness NOT ESTABLISHED.** Keep the PR draft and do not merge to `main`.
+
 

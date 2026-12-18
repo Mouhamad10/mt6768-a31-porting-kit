@@ -1,0 +1,19 @@
+From: A31 Linux 6.6 Bring-up <a31-6.6@example.invalid>
+Subject: [PATCH] arm64: dts: mediatek: expose IS_ENABLED to external DT build
+
+The pinned MT6768 vendor DTS uses IS_ENABLED() but assumes the vendor build
+injects the kernel Kconfig helpers.  The ACK external dtstree route does not.
+Include the standard Linux Kconfig helper explicitly.  This is a build-system
+compatibility fix and does not alter the resulting enabled device nodes.
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt6768.dts b/arch/arm64/boot/dts/mediatek/mt6768.dts
+--- a/arch/arm64/boot/dts/mediatek/mt6768.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6768.dts
+@@ -3,6 +3,7 @@
+  */
+ 
+ /dts-v1/;
++#include <linux/kconfig.h>
+ #include <dt-bindings/mmc/mt6768-msdc.h>
+ #include <dt-bindings/interrupt-controller/arm-gic.h>
+ #include <dt-bindings/interrupt-controller/irq.h>

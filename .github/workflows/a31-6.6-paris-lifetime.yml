@@ -1,0 +1,93 @@
+name: A31 native Paris pinctrl and GPIO lifetime
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_paris_lifetime.py
+      - .github/workflows/a31-6.6-paris-lifetime.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-eint-lifetime-NOT-FLASHABLE
+          run-id: 49169179019
+          github-token: ${{ github.token }}
+          path: pins
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-rtc-btf-NOT-FLASHABLE
+          run-id: 49304056593
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Exercise per-device descriptor and GPIO lifecycle model
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          mkdir -p reports/test
+          for artifact in pins baseline; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          python3 tools/a31_66_paris_lifetime.py pins/source/pinctrl-paris.c reports/pinctrl-paris.c reports/test
+          grep -Fx 'PASS: two independent descriptors, allocation failure and four GPIO registration cases' reports/test/paris-test.log
+          printf '%s  %s\n' 6d7e01fd073db14893be84ac3f3bf2bbc1b0145081f2cfd6c03bd0d4e5dec3dc reports/pinctrl-paris.c | sha256sum -c -
+          PYTHONPATH=tools python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          import a31_66_paris_lifetime as m
+          old = Path("pins/source/pinctrl-paris.c").read_text()
+          p=Path("reports/test/old-gpio.c")
+          p.write_text(m.MOCK+m.HELPER+m.extract(old,"static int mtk_build_gpiochip(")+"\n"+m.TEST)
+          subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-Wno-unused-function",str(p),"-o","reports/test/old-gpio"],check=True)
+          r=subprocess.run(["reports/test/old-gpio"],capture_output=True,text=True)
+          Path("reports/test/old-gpio.log").write_text(r.stdout+r.stderr+"\nreturncode="+str(r.returncode)+"\n")
+          assert r.returncode != 0 and "managed_calls==board" in r.stderr
+          Path("reports/test/old-gpio").unlink()
+          print("PASS: original unmanaged A31 GPIO registration rejected")
+          PY
+      - name: Compile exact corrected Paris driver and retain kernel devres evidence
+        run: |
+          set -euo pipefail
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel apply --check --include=drivers/pinctrl/mediatek/pinctrl-paris.c "$PWD/baseline/unified-rtc-btf.patch"
+          git -C kernel apply --include=drivers/pinctrl/mediatek/pinctrl-paris.c "$PWD/baseline/unified-rtc-btf.patch"
+          cmp kernel/drivers/pinctrl/mediatek/pinctrl-paris.c pins/source/pinctrl-paris.c
+          git -C kernel add drivers/pinctrl/mediatek/pinctrl-paris.c
+          cp reports/pinctrl-paris.c kernel/drivers/pinctrl/mediatek/pinctrl-paris.c
+          git -C kernel diff -- drivers/pinctrl/mediatek/pinctrl-paris.c > reports/paris-lifetime.patch
+          test -s reports/paris-lifetime.patch
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves
+          cp baseline/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx CONFIG_PINCTRL_MTK_PARIS=y kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C kernel ARCH=arm64 LLVM=1 -j2 drivers/pinctrl/mediatek/pinctrl-paris.o 2>&1 | tee reports/build.log
+          cp kernel/drivers/pinctrl/mediatek/pinctrl-paris.o reports/
+          llvm-readelf -h reports/pinctrl-paris.o > reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm reports/pinctrl-paris.o > reports/symbols.txt
+          grep -Eq '[[:space:]]mtk_paris_pinctrl_probe$' reports/symbols.txt
+          grep -E '[[:space:]]devm_gpiochip_add_data(_with_key)?$' reports/symbols.txt
+          cp kernel/drivers/gpio/gpiolib-devres.c reports/
+          printf '%s\n' 'Host model and native ARM64 compile only. Per-device descriptor for common Paris callers; managed GPIO only for MT6768. No driver activation, MMIO access or hardware boot test. NOT FLASHABLE.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-paris-lifetime-NOT-FLASHABLE
+          path: reports/

@@ -1,0 +1,165 @@
+name: A31 native GKI module and boot contract validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-native-module-btf.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-rtc-btf-NOT-FLASHABLE
+          run-id: 49304056593
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-paris-lifetime-NOT-FLASHABLE
+          run-id: 49332486230
+          github-token: ${{ github.token }}
+          path: paris
+      - name: Verify source lock and capture exact ARM64 boot contract
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          for artifact in baseline paris; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          printf '%s  %s\n' 6ceb7e8633a1d0cca516d35acebe105c34f7c3ebce9ebdffc10138c46b00bd71 baseline/unified-rtc-btf.patch 158e414165bd79338288975b45460985047a3c5e459eee536ce6e347243852b5 baseline/kernel.config 10cda5619cfadecc11cbf7350bf686bcfb9919d8256f51e92c18ba403bf2caff baseline/vmlinux.symvers | sha256sum -c -
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          cp kernel/Documentation/arch/arm64/booting.rst reports/arm64-booting.rst
+          grep -n -C 6 -E '2MB aligned|2 MiB aligned|2 MB aligned|text_offset' reports/arm64-booting.rst > reports/arm64-load-contract.txt
+          cat reports/arm64-load-contract.txt
+          cp kernel/arch/arm64/kernel/head.S kernel/arch/arm64/kernel/image.h reports/
+          git -C kernel apply --check "$PWD/baseline/unified-rtc-btf.patch"
+          git -C kernel apply "$PWD/baseline/unified-rtc-btf.patch"
+          cmp kernel/drivers/rtc/rtc-mt6397.c baseline/rtc-mt6397.c
+          cp baseline/kernel.config kernel/.config
+          git -C kernel apply --check "$PWD/paris/paris-lifetime.patch"
+          git -C kernel apply "$PWD/paris/paris-lifetime.patch"
+          cmp kernel/drivers/pinctrl/mediatek/pinctrl-paris.c paris/pinctrl-paris.c
+          grep -Fx 'PASS: two independent descriptors, allocation failure and four GPIO registration cases' paris/test/paris-test.log
+          cp paris/test/paris-test.log paris/test/old-gpio.log reports/
+          paths=(drivers/clk/mediatek drivers/mmc/host/mtk-sd.c drivers/pinctrl/mediatek drivers/rtc/rtc-mt6397.c drivers/soc/mediatek/mtk-pmic-wrap.c include/dt-bindings/clock/mt6768-clk.h)
+          git -C kernel ls-files --others --exclude-standard -z -- "${paths[@]}" | xargs -0 -r git -C kernel add -N --
+          git -C kernel diff --binary -- "${paths[@]}" > reports/unified-rtc-btf.patch
+          git apply --numstat reports/unified-rtc-btf.patch > reports/patch-paths.txt
+          diff -u <(cut -f3 baseline/patch-paths.txt | LC_ALL=C sort) <(cut -f3 reports/patch-paths.txt | LC_ALL=C sort)
+          cp baseline/source-lock.txt reports/
+          printf '%s\n' 'Paris lifecycle 49332486230' >> reports/source-lock.txt
+      - name: Build complete native Image and configured modules
+        run: |
+          set -euo pipefail
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc cpio rsync lz4 zstd kmod
+          clang --version | tee reports/clang-version.txt
+          pahole --version | tee reports/pahole-version.txt
+          df -h . | tee reports/disk-before.txt
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          cp kernel/.config reports/kernel.config
+          cmp kernel/.config baseline/kernel.config
+          for sym in MODULES MODVERSIONS DEBUG_INFO_BTF DEBUG_INFO_BTF_MODULES RTC_DRV_MT6397; do
+            grep -Fx "CONFIG_${sym}=y" kernel/.config
+          done
+          make -C kernel ARCH=arm64 LLVM=1 -j"$(nproc)" Image modules 2>&1 | tee reports/build.log
+          test -s kernel/Module.symvers
+          test -s kernel/modules.order
+          test -s kernel/vmlinux
+          cp kernel/Module.symvers kernel/modules.order kernel/modules.builtin kernel/modules.builtin.modinfo kernel/System.map reports/
+          make -s -C kernel ARCH=arm64 LLVM=1 kernelrelease > reports/kernel.release
+          cmp reports/kernel.release baseline/kernel.release
+          llvm-readelf -h -SW kernel/vmlinux > reports/vmlinux-elf.txt
+          grep -E '\.BTF[[:space:]]' reports/vmlinux-elf.txt
+          sha256sum kernel/vmlinux > reports/vmlinux.sha256
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          def exports(path, core_only=False):
+              out={}
+              for line in Path(path).read_text().splitlines():
+                  crc,symbol,module,kind,*namespace=line.split("\t")
+                  if core_only and module!="vmlinux": continue
+                  value=[crc,kind,*namespace]
+                  if symbol in out: raise ValueError("duplicate symbol "+symbol)
+                  out[symbol]=value
+              return out
+          a=exports("baseline/vmlinux.symvers",True)
+          b=exports("reports/Module.symvers",True)
+          missing=sorted(a.keys()-b.keys()); added=sorted(b.keys()-a.keys())
+          changed=sorted(k for k in a.keys()&b.keys() if a[k]!=b[k])
+          report={"baseline_core_exports":len(a),"rebuilt_core_exports":len(b),"missing":missing,"added":added,"changed":changed,"comparison":"same config with Paris lifetime repair, compared against prior core exports; not certified GKI KMI or legacy vendor compatibility"}
+          Path("reports/core-export-comparison.json").write_text(json.dumps(report,indent=2)+"\n")
+          assert not missing and not changed, report
+          PY
+      - name: Audit native module ELF, BTF, metadata and dependency installation
+        run: |
+          set -euo pipefail
+          export RELEASE="$(cat reports/kernel.release)"
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,os,subprocess,hashlib
+          root=Path("kernel"); release=os.environ["RELEASE"]
+          raw=[x.strip() for x in Path("reports/modules.order").read_text().splitlines() if x.strip()]
+          entries=[]
+          for item in raw:
+              p=Path(item)
+              assert not p.is_absolute() and ".." not in p.parts,item
+              assert p.suffix in (".o",".ko"),item
+              entries.append(str(p.with_suffix(".ko")))
+          assert len(entries)==len(set(entries)) and entries
+          records=[]
+          for item in entries:
+              p=root/item
+              assert p.is_file(),p
+              elf=subprocess.check_output(["llvm-readelf","-h","-SW",str(p)],text=True)
+              assert "AArch64" in elf,p
+              vm=subprocess.check_output(["modinfo","-F","vermagic",str(p)],text=True).strip()
+              assert vm.split()[0]==release,(p,vm)
+              records.append({"path":item,"bytes":p.stat().st_size,"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"btf":any(line.split()[1:3]==[".BTF","PROGBITS"] or "] .BTF " in line for line in elf.splitlines()),"vermagic":vm})
+          result={"count":len(records),"btf_count":sum(r["btf"] for r in records),"modules":records,"vendor_module_compatibility_verified":False,"runtime_load_verified":False}
+          Path("reports/module-inventory.json").write_text(json.dumps(result,indent=2)+"\n")
+          assert result["btf_count"]==result["count"],"one or more native modules lack BTF"
+          Path("reports/modules.normalized.order").write_text("\n".join(entries)+"\n")
+          print("native modules",result["count"],"with BTF",result["btf_count"])
+          PY
+          make -C kernel ARCH=arm64 LLVM=1 INSTALL_MOD_PATH="$PWD/stage" INSTALL_MOD_STRIP=1 modules_install 2>&1 | tee reports/modules-install.log
+          depmod -b "$PWD/stage" -e -E "$PWD/reports/Module.symvers" "$RELEASE" 2>&1 | tee reports/depmod.log
+          test -s "stage/lib/modules/$RELEASE/modules.dep"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          root=Path("stage/lib/modules")/os.environ["RELEASE"]
+          expected={"kernel/"+x for x in Path("reports/modules.normalized.order").read_text().splitlines()}
+          actual={p.relative_to(root).as_posix() for p in root.rglob("*.ko")}
+          assert expected==actual,{"missing":sorted(expected-actual),"extra":sorted(actual-expected)}
+          PY
+          cp "stage/lib/modules/$RELEASE/modules.dep" "stage/lib/modules/$RELEASE/modules.alias" reports/
+          find stage/lib/modules -name '*.ko' -type f -print0 | sort -z | xargs -0 -r sha256sum > reports/installed-modules.sha256
+          # Remove build/source links to transient runner directories.
+          rm -f "stage/lib/modules/$RELEASE/build" "stage/lib/modules/$RELEASE/source"
+          tar -C stage -cf - lib/modules | zstd -T2 -5 -o reports/native-modules.tar.zst
+          zstd -T2 -5 kernel/vmlinux -o reports/vmlinux.zst
+          cp kernel/arch/arm64/boot/Image reports/
+          gzip -n -9 -c reports/Image > reports/Image.gz
+          printf '%s\n' 'Native configured modules only, not the full A31 vendor module stack. Fresh build may use a new generated signing certificate; verify matching kernel/module set. No runtime load, hardware activation or physical boot verified. NOT FLASHABLE.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-native-modules-btf-NOT-FLASHABLE
+          path: reports/

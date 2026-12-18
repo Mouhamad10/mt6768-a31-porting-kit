@@ -1,0 +1,19 @@
+# A31 MT6768 storage-controller gate. Board wiring follows in a separate DT step.
+# Built-in is required for the first root-filesystem boot path.
+# Run108 artifact had ARCH_MEDIATEK disabled despite a successful MMC build.
+# Integration profile only; actual provider bindings and driver availability remain separate gates.
+CONFIG_ARCH_MEDIATEK=y
+CONFIG_MMC_MTK=y
+# Preserve the core provider frameworks independently verified in the #114 final config.
+# This does not assert MT6768-specific driver registration or physical storage probe.
+CONFIG_COMMON_CLK_MEDIATEK=y
+CONFIG_PINCTRL_MTK=y
+CONFIG_MTK_INFRACFG=y
+
+# Native early-power dependencies: the parallel storage probe #1 compiled
+# these built-in ACK objects with all four symbols selected. MT6768-specific
+# binding/ABI and physical power validation remain separate release gates.
+CONFIG_MTK_PMIC_WRAP=y
+CONFIG_MFD_MT6397=y
+CONFIG_REGULATOR=y
+CONFIG_REGULATOR_MT6358=y

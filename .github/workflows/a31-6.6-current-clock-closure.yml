@@ -1,0 +1,108 @@
+name: A31 current storage clock parent closure
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-current-clock-closure.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  closure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-storage-clock-descriptors-NOT-FLASHABLE
+          run-id: 49465464692
+          github-token: ${{ github.token }}
+          path: descriptors
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-runtime-contract-NOT-FLASHABLE
+          run-id: 49170495278
+          github-token: ${{ github.token }}
+          path: clocks
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-native-eint-NOT-FLASHABLE
+          run-id: 49377401340
+          github-token: ${{ github.token }}
+          path: board
+      - name: Resolve current native descriptor parent paths without assuming live clock selection
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          for artifact in descriptors clocks board; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          PYTHONPATH=tools python3 - <<'PY'
+          import json,re,hashlib
+          from pathlib import Path
+          from a31_66_clock_dt_identity import unresolved
+          from a31_66_dtb_boot_deps import Fdt
+          source=Path("clocks/all-clocks.c").read_text()
+          assert hashlib.sha256(source.encode()).hexdigest()=="b75156055cb6644810844764ff0c328993c2e16182eadc277d448787e81df0a9"
+          dtb=Path("board/mt6768-a31-native-eint-candidate.dtb")
+          assert hashlib.sha256(dtb.read_bytes()).hexdigest()==json.loads(Path("board/contract.json").read_text())["output_sha256"]
+          f=Fdt(dtb)
+          parents={k:re.findall(r'"([^"]+)"',v) for k,v in re.findall(r"static const char \* const (\w+)\[\]\s*=\s*\{([^{}]*)\};",source)}
+          graph={}
+          kinds={}
+          def add(name,ancestry,kind):
+              assert name not in graph,("duplicate",name)
+              graph[name]=ancestry
+              kinds[name]=kind
+          for macro,ident,name,parent in re.findall(r'(?m)^\s*(FIXED_CLK|FACTOR_FLAGS|GATE_MTK|MUX_GATE_CLR_SET_UPD_FLAGS|MUX|DIV_GATE)\(\s*(CLK_\w+)\s*,\s*"([^"]+)"\s*,\s*("[^"]+"|\w+)\s*,',source):
+              if not ident.startswith(("CLK_TOP_","CLK_IFR_","CLK_APMIXED_")):
+                  continue
+              add(name,[] if parent=="NULL" else [parent.strip('"')] if parent.startswith('"') else parents.get(parent,["UNPARSED_ARRAY:"+parent]),macro)
+          for ident,name in re.findall(r'\.id\s*=\s*(CLK_APMIXED_\w+)\s*,\s*\.name\s*=\s*"([^"]+)"',source):
+              # The existing pinned descriptor parser models PLLs with clk26m.
+              # Keep this assumption explicit and separate from runtime evidence.
+              add(name,["clk26m"],"PLL_model")
+          roots={}
+          for node in ("clk26m","clk13m","clk32k","ulposc1"):
+              path="/clocks/"+node
+              assert f.strings(path,"compatible")==["fixed-clock"]
+              assert f.cells(path,"#clock-cells")==[0]
+              freq=f.cells(path,"clock-frequency")
+              assert len(freq)==1 and freq[0]>0
+              if "clock-output-names" in f.nodes[path]:
+                  assert f.strings(path,"clock-output-names")==[node]
+              add(node,[],"DT_fixed_clock")
+              roots[node]=freq[0]
+          refs=json.loads(Path("descriptors/descriptor-contract.json").read_text())["references"]
+          records=[]
+          for ref in refs:
+              if "fixed_rate_hz" in ref:
+                  name="clk26m"
+              else:
+                  names={re.search(r'"([^"]+)"',l)[1] for l in ref["descriptor_source_lines"]}
+                  assert len(names)==1
+                  name=names.pop()
+              visited=set()
+              def walk(n):
+                  if n in visited:return
+                  visited.add(n)
+                  for parent in graph.get(n,[]):walk(parent)
+              missing=unresolved(graph,name)
+              walk(name)
+              records.append({"consumer":ref["consumer"],"clock":ref["name"],"descriptor":name,"unresolved_parents":missing,"reachable_names":sorted(visited),"pll_model_inputs":[n for n in sorted(visited) if kinds.get(n)=="PLL_model"]})
+          assert len(records)==9
+          assert unresolved({"a":["missing"]},"a")==["missing"]
+          assert unresolved({"a":["b"],"b":[]},"a")==[]
+          try: unresolved({"a":["a"]},"a")
+          except ValueError: pass
+          else: raise AssertionError("cycle not rejected")
+          report={"parsed_early_descriptors":len(graph)-len(roots),"fixed_clock_rates":roots,"references":records,"resolved_paths":sum(not r["unresolved_parents"] for r in records),"pll_input_model_requires_hardware_confirmation":True,"runtime_verified":False,"registration_allowed":False,"flashable":False}
+          Path("reports/parent-closure.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          (cd reports && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-current-clock-parent-closure-NOT-FLASHABLE
+          path: reports/

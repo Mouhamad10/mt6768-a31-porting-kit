@@ -1,0 +1,118 @@
+{
+  "schema": 1,
+  "target": "SM-A315F",
+  "provenance": "Re-examined both original user-uploaded boot binaries locally; SHA256 values match the previously pinned reference records. No proprietary payload is included.",
+  "stock": {
+    "header_version": 2,
+    "page_size": 2048,
+    "board": "SRPSL24A005",
+    "kernel_addr": "0x40080000",
+    "ramdisk_addr": "0x47c80000",
+    "init_elf_machine": 183,
+    "kernel_modules_in_ramdisk": 0,
+    "fstab_uses_bootdevice": true,
+    "fstab_has_avb_flags": true,
+    "boot_sha256": "af9ef4265e3d15bb0cc3ff8c0b968eeb6da0253db305e37908aa649cfba176f1",
+    "ramdisk_sha256": "2fd0c06bc73a1ac50895c124816c7f547f897e97d2149427606ceb0090729f7e",
+    "ramdisk_cpio_bytes": 3257344,
+    "fstab_sha256": "b63a9b3f42af1d2d88398f1b2792a4ebb3d014fd7e59173f933556e88bf4514c",
+    "first_stage_filesystems": {
+      "/system": [
+        "ext4"
+      ],
+      "/vendor": [
+        "ext4"
+      ],
+      "/product": [
+        "ext4"
+      ],
+      "/odm": [
+        "ext4"
+      ],
+      "/metadata": [
+        "ext4"
+      ],
+      "/prism": [
+        "ext4"
+      ],
+      "/optics": [
+        "ext4"
+      ],
+      "/misc": [
+        "emmc"
+      ],
+      "/recovery": [
+        "emmc"
+      ],
+      "/boot": [
+        "emmc"
+      ]
+    }
+  },
+  "working_reference": {
+    "header_version": 2,
+    "page_size": 2048,
+    "board": "SRPSL24A005",
+    "kernel_addr": "0x40080000",
+    "ramdisk_addr": "0x47c80000",
+    "init_elf_machine": 183,
+    "kernel_modules_in_ramdisk": 0,
+    "fstab_uses_bootdevice": true,
+    "fstab_has_avb_flags": true,
+    "boot_sha256": "015e1261036d62db53c3544541b795d30e0ecc20cb80e9998ca5dfd5bc15c7be",
+    "ramdisk_sha256": "f2d17949c50e45e94237a95ddef9af71020da40d35f729f9d22098fd9d95f024",
+    "ramdisk_cpio_bytes": 1546472,
+    "fstab_sha256": "7f1199e43c3ce0d037e8ceeb740bb87214acf33f454e14906c16058f47738f18",
+    "first_stage_filesystems": {
+      "/system": [
+        "erofs",
+        "f2fs",
+        "ext4"
+      ],
+      "/vendor": [
+        "erofs",
+        "f2fs",
+        "ext4"
+      ],
+      "/product": [
+        "erofs",
+        "f2fs",
+        "ext4"
+      ],
+      "/odm": [
+        "erofs",
+        "f2fs",
+        "ext4"
+      ],
+      "/metadata": [
+        "ext4"
+      ],
+      "/prism": [
+        "ext4"
+      ],
+      "/optics": [
+        "ext4"
+      ],
+      "/misc": [
+        "emmc"
+      ],
+      "/recovery": [
+        "emmc"
+      ],
+      "/boot": [
+        "emmc"
+      ]
+    }
+  },
+  "first_boot_requirements": {
+    "storage_and_dependencies_available_before_first_stage_mount": true,
+    "reference_ramdisks_have_no_kernel_modules": true,
+    "erofs_gsi_requires_compatible_first_stage_fstab": true,
+    "bootdevice_naming_required": true,
+    "existing_avb_policy_preserved": true,
+    "stock_ramdisk_is_not_directly_equivalent_to_working_reference": true
+  },
+  "actual_linux_6_6_init_verified": false,
+  "physical_boot_verified": false,
+  "flashable": false
+}

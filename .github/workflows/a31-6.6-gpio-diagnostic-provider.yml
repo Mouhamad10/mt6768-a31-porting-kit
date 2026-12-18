@@ -1,0 +1,67 @@
+name: A31 native GPIO diagnostic dependency
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-gpio-diagnostic-provider.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Materialize locked native source and ACK trees
+        run: |
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0,"tools")
+          from a31_66_sources import load_manifest,materialize
+          sources=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(sources)==2
+          materialize(sources,Path("source-bundle"))
+          PY
+      - name: Locate actual GPIO diagnostic implementation and build contract
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 - <<'PY'
+          import json,re,hashlib,subprocess
+          from pathlib import Path
+          result={}
+          for tree in ("kernel-6.6","kernel-modules-6.6"):
+              root=Path("source-bundle")/tree
+              p=subprocess.run(["git","-C",str(root),"grep","-n","-e","gpio_dump_regs_range","HEAD","--","drivers","include"],capture_output=True,text=True)
+              assert p.returncode in (0,1),p.stderr
+              hits=p.stdout.splitlines()
+              files=sorted({line.split(":",3)[1] for line in hits if line.startswith("HEAD:")})
+              details=[]
+              for name in files:
+                  file=root/name
+                  lines=file.read_text(errors="replace").splitlines()
+                  chosen=set()
+                  for n,line in enumerate(lines):
+                      if "gpio_dump_regs_range" in line:
+                          chosen.update(range(max(0,n-8),min(len(lines),n+24)))
+                  info={"path":name,"sha256":hashlib.sha256(file.read_bytes()).hexdigest(),"context":[{"line":i+1,"text":lines[i]} for i in sorted(chosen)]}
+                  for sibling in ("Makefile","Kbuild","Kconfig"):
+                      b=file.parent/sibling
+                      if b.is_file():
+                          info[sibling]=b.read_text(errors="replace")
+                  details.append(info)
+              result[tree]={"hits":hits,"files":details}
+          Path("evidence/gpio-diagnostic-source.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps(result,indent=2))
+          assert result["kernel-modules-6.6"]["hits"],"No native GPIO diagnostic references"
+          PY
+          (cd evidence && sha256sum gpio-diagnostic-source.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-gpio-diagnostic-provider-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

@@ -1,0 +1,175 @@
+name: A31 opt-in native pinctrl registration build
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pinctrl-registration.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-samsung-modules-NOT-FLASHABLE
+          run-id: 49373238805
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-native-eint-NOT-FLASHABLE
+          run-id: 49377401340
+          github-token: ${{ github.token }}
+          path: board
+      - name: Verify board contract and replay exact kernel patch
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          for artifact in baseline board; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          cmp baseline/unified-gpio.patch board/unified-gpio.patch
+          PYTHONPATH=tools python3 - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,audit
+          r=json.loads(Path("board/contract.json").read_text())
+          p=Path("board/mt6768-a31-native-eint-candidate.dtb")
+          assert r["resource_contract_matches"] and r["native_irq_specifiers_verified"]
+          assert not r["physical_irq_verified"] and not r["registration_allowed"]
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==r["output_sha256"]
+          f=Fdt(p)
+          assert f.strings("/","compatible")[0]=="samsung,a31"
+          assert f.strings("/apirq@1000b000","status")==["disabled"]
+          assert f.cells("/pinctrl","#interrupt-cells")==[2]
+          assert f.strings("/pinctrl","reg-names")[-1]=="eint"
+          assert audit(f)["summary"]["pass"]
+          PY
+          git init native
+          git -C native remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C native fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C native checkout --detach FETCH_HEAD
+          test "$(git -C native rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C native apply --check "$PWD/baseline/unified-gpio.patch"
+          git -C native apply --index "$PWD/baseline/unified-gpio.patch"
+      - name: Add board-guarded opt-in built-in pinctrl registration
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          d=Path("native/drivers/pinctrl/mediatek")
+          p=d/"pinctrl-a31-mt6768-candidate.c"
+          text=p.read_text()
+          tail=Path("tools/a31_66_native_pinctrl_driver.inc.c").read_text()
+          assert text.endswith(tail),"unexpected candidate source tail"
+          assert text.count('.probe = mtk_paris_pinctrl_probe,')==1
+          old='static struct platform_driver a31_native_pinctrl_driver __used = {'
+          assert text.count(old)==1
+          guard="""#include <linux/init.h>
+          #include <linux/ioport.h>
+          #include <linux/sizes.h>
+
+          static int a31_native_pinctrl_probe(struct platform_device *pdev)
+          {
+              struct device_node *np = pdev->dev.of_node;
+              struct device_node *legacy;
+              struct resource *eint;
+              bool legacy_disabled;
+              u32 cells;
+
+              if (!np || !of_machine_is_compatible("samsung,a31") ||
+                  !of_device_is_compatible(np, "mediatek,mt6768-pinctrl"))
+                  return -ENODEV;
+
+              eint = platform_get_resource_byname(pdev, IORESOURCE_MEM, "eint");
+              if (!eint || eint->start != 0x1000b000 ||
+                  resource_size(eint) != SZ_4K ||
+                  of_property_read_u32(np, "#interrupt-cells", &cells) ||
+                  cells != 2 || of_property_count_u32_elems(np, "interrupts") != 4 ||
+                  of_find_property(np, "mediatek,eint", NULL))
+                  return -EINVAL;
+
+              legacy = of_find_node_by_path("/apirq@1000b000");
+              legacy_disabled = legacy && !of_device_is_available(legacy);
+              of_node_put(legacy);
+              if (!legacy_disabled)
+                  return -EINVAL;
+
+              return mtk_paris_pinctrl_probe(pdev);
+          }
+
+          """
+          text=text.replace(old,guard+old,1)
+          text=text.replace('.probe = mtk_paris_pinctrl_probe,','.probe = a31_native_pinctrl_probe,',1)
+          text=text.replace('.name = "mt6768-pinctrl-a31",','.name = "mt6768-pinctrl-a31",\n\t\t.suppress_bind_attrs = true,',1)
+          text+="""
+          #ifdef CONFIG_A31_MT6768_PINCTRL_BRINGUP
+          static int __init a31_native_pinctrl_init(void)
+          {
+              return platform_driver_register(&a31_native_pinctrl_driver);
+          }
+          arch_initcall(a31_native_pinctrl_init);
+          #endif
+          """
+          p.write_text(text)
+          k=d/"Kconfig"
+          s=k.read_text()
+          assert "config A31_MT6768_PINCTRL_BRINGUP" not in s
+          k.write_text(s+"""
+          config A31_MT6768_PINCTRL_BRINGUP
+              bool "Experimental Samsung A31 MT6768 native pinctrl registration"
+              depends on ARCH_MEDIATEK && PINCTRL_MTK_PARIS=y && EINT_MTK=y
+              default n
+              help
+                Opt-in build candidate for the reviewed A31 DT resource layout.
+                This has not been validated on physical hardware.
+          """)
+          PY
+          git -C native diff --binary > reports/pinctrl-registration.patch
+          test -s reports/pinctrl-registration.patch
+          test "$(git -C native diff --name-only | wc -l)" -eq 2
+          cp native/drivers/pinctrl/mediatek/pinctrl-a31-mt6768-candidate.c reports/
+      - name: Verify default-disabled and explicit opt-in ARM64 object
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc cpio rsync lz4 zstd kmod
+          cp baseline/kernel.config native/.config
+          make -C native ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx '# CONFIG_A31_MT6768_PINCTRL_BRINGUP is not set' native/.config
+          obj=drivers/pinctrl/mediatek/pinctrl-a31-mt6768-candidate.o
+          make -C native ARCH=arm64 LLVM=1 -j2 "$obj"
+          llvm-nm native/"$obj" > reports/default.symbols
+          ! grep -E 'a31_native_pinctrl_init|__platform_driver_register' reports/default.symbols
+          cp native/.config reports/default.config
+          native/scripts/config --file native/.config -e A31_MT6768_PINCTRL_BRINGUP
+          make -C native ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx 'CONFIG_A31_MT6768_PINCTRL_BRINGUP=y' native/.config
+          cp native/.config reports/opt-in.config
+          make -C native ARCH=arm64 LLVM=1 -j2 "$obj"
+          llvm-nm native/"$obj" > reports/opt-in.symbols
+          grep -E 'a31_native_pinctrl_init' reports/opt-in.symbols
+          grep -E '__platform_driver_register' reports/opt-in.symbols
+          llvm-readelf -h native/"$obj" | grep -E 'Machine:.*AArch64'
+          make -C native ARCH=arm64 LLVM=1 -j"$(nproc)" Image 2>&1 | tee reports/build.log
+          llvm-nm native/vmlinux > reports/vmlinux.symbols
+          grep -E 'a31_native_pinctrl_init' reports/vmlinux.symbols
+          grep -E 'a31_native_pinctrl_probe' reports/vmlinux.symbols
+          test -s native/arch/arm64/boot/Image
+          cp native/arch/arm64/boot/Image native/System.map reports/
+          cp board/mt6768-a31-native-eint-candidate.dtb reports/
+          cp baseline/unified-gpio.patch baseline/source-lock.txt reports/
+          printf '%s\n' 'Opt-in pinctrl registration compiled and linked. Default remains disabled. Hardware probe, interrupt delivery and boot not tested; NOT FLASHABLE.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-pinctrl-registration-NOT-FLASHABLE
+          path: reports/

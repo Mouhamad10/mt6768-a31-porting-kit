@@ -1,0 +1,92 @@
+name: A31 stock PMIC wrapper register and pinctrl source comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-stock-storage-driver-comparison.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: delivery
+      - name: Compare pinned A315F register offsets against native wrapper tables
+        run: |
+          set -euo pipefail
+          (cd delivery && sha256sum -c SHA256SUMS)
+          mkdir -p stock evidence
+          base=https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          for file in drivers/misc/mediatek/pmic_wrap/mt6768/pwrap_hal.h drivers/misc/mediatek/pmic_wrap/mt6768/pwrap_hal.c drivers/pinctrl/mediatek/pinctrl-mt6768.c; do
+            curl --fail --silent --show-error --location --retry 3 "$base/$file" -o "stock/$(basename "$file")"
+          done
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,re,tarfile
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,optional_strings
+          from a31_66_boot_config import parse_config
+          base=Path("delivery")
+          m=json.loads((base/"delivery-manifest.json").read_text())
+          dtb=base/"board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb"
+          assert hashlib.sha256(dtb.read_bytes()).hexdigest()==m["candidate_dtb_sha256"]
+          f=Fdt(dtb)
+          assert "mediatek,mt6768-pwrap" in optional_strings(f,"/pwrap@1000d000","compatible")
+          assert "mediatek,mt6768-pinctrl" in optional_strings(f,"/pinctrl","compatible")
+          cfg=parse_config((base/"kernel/kernel.config").read_text())
+          stock=Path("stock/pwrap_hal.h").read_text()
+          offsets={k:int(v,16) for k,v in re.findall(r"#define\s+PMIC_WRAP_(\w+)\s+\(\(UINT32P\)\(PMIC_WRAP_BASE\s*\+\s*(0[xX][0-9a-fA-F]+)\)\)",stock)}
+          assert len(offsets)>100 and offsets["WACS2_EN"]==0x90
+          native=""
+          pin_sources={}
+          pin_kconfig={}
+          with tarfile.open(base/"source/a31-linux-6.6-legacy-hint-source.tar.gz","r|gz") as t:
+              for member in t:
+                  path=member.name.removeprefix("./")
+                  if not member.isfile():continue
+                  if path=="drivers/soc/mediatek/mtk-pmic-wrap.c":
+                      native=t.extractfile(member).read().decode()
+                  elif path.startswith("drivers/pinctrl/"):
+                      if path.endswith((".c",".h")):
+                          data=t.extractfile(member).read().decode(errors="replace")
+                          if "mediatek,mt6768-pinctrl" in data or "mt6768" in Path(path).name:
+                              pin_sources[path]=[{"line":i+1,"text":l} for i,l in enumerate(data.splitlines()) if "mt6768" in l.lower()][:80]
+                      elif Path(path).name in ("Kconfig","Makefile"):
+                          data=t.extractfile(member).read().decode(errors="replace")
+                          selected=[{"line":i+1,"text":l} for i,l in enumerate(data.splitlines()) if "6768" in l or "6765" in l]
+                          if selected:pin_kconfig[path]=selected
+          assert native
+          tables={}
+          for name,body in re.findall(r"static\s+(?:const\s+)?(?:int|u32|unsigned\s+int)\s+(\w+)\s*\[\s*[^\]]*\]\s*=\s*\{(.*?)\};",native,re.S):
+              entries={k:int(v,16) for k,v in re.findall(r"\[PWRAP_(\w+)\]\s*=\s*(0[xX][0-9a-fA-F]+)",body)}
+              if entries:tables[name]=entries
+          assert tables, "Native wrapper register table parser found no tables"
+          comparison=[]
+          for name,entries in tables.items():
+              common=sorted(offsets.keys()&entries.keys())
+              equal=[k for k in common if offsets[k]==entries[k]]
+              different=[{"register":k,"stock_offset":hex(offsets[k]),"native_offset":hex(entries[k])} for k in common if offsets[k]!=entries[k]]
+              comparison.append({"table":name,"common_registers":len(common),"equal_offsets":len(equal),"different_offsets":different,"native_names_without_exact_stock_name":sorted(entries.keys()-offsets.keys()),"stock_names_without_exact_native_name":sorted(offsets.keys()-entries.keys())})
+          comparison.sort(key=lambda r:(-r["equal_offsets"],len(r["different_offsets"]),r["table"]))
+          report={"target":"SM-A315F","stock_revision":"7094c6dc05cfe30576d0f01bf0109bcc1c369ed5","stock_file_sha256":{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in Path("stock").iterdir()},"stock_register_count":len(offsets),"native_register_tables":len(tables),"native_exact_pwrap_compatible_present":bool(re.search(r'\.compatible\s*=\s*"mediatek,mt6768-pwrap"',native)),"native_pinctrl_source_candidates":sorted(pin_sources),"pinctrl_config":{k:v for k,v in cfg.items() if "PINCTRL" in k and ("676" in k or "MTK" in k)},"best_offset_candidates":[{k:r[k] for k in ("table","common_registers","equal_offsets")} | {"different_offsets":len(r["different_offsets"])} for r in comparison[:5]],"hardware_compatibility_verified":False,"fallback_alias_authorized":False,"flashable":False}
+          for name,data in (("register-comparison",comparison),("pinctrl-source-candidates",pin_sources),("pinctrl-build-wiring",pin_kconfig),("audit-manifest",report)):
+              Path("evidence",name+".json").write_text(json.dumps(data,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          for r in comparison[:3]:
+              print(r["table"],r["different_offsets"][:15])
+          PY
+          printf '%s\n' 'Register-name comparison is not proof of electrical or functional compatibility. No fallback compatible, clock write, driver change or boot image is authorized by this report.' > evidence/README.txt
+          (cd evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-stock-storage-driver-comparison-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

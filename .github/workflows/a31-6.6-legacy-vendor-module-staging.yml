@@ -1,0 +1,108 @@
+name: A31 legacy aligned matched vendor module staging tree
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-legacy-vendor-module-staging.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: delivery
+      - name: Build offline dependency-indexed module staging tree
+        run: |
+          set -euo pipefail
+          (cd delivery && sha256sum -c SHA256SUMS)
+          sudo apt-get update
+          sudo apt-get install -y kmod llvm
+          release="$(cat delivery/kernel/kernel.release)"
+          root="$PWD/staging"
+          mods="$root/lib/modules/$release"
+          mkdir -p "$mods/kernel" "$mods/extra/samsung" "$root/evidence"
+          cp -a delivery/modules/in-tree-modules/. "$mods/kernel/"
+          cp delivery/modules/samsung-modules/*.ko "$mods/extra/samsung/"
+          cp delivery/modules/in-tree-module-metadata/modules.builtin{,.modinfo} "$mods/"
+          while IFS= read -r path; do printf 'kernel/%s\n' "$path"; done < delivery/modules/in-tree-module-paths.txt > "$mods/modules.order"
+          (cd "$mods" && find extra/samsung -name '*.ko' | LC_ALL=C sort) >> "$mods/modules.order"
+          depmod -b "$root" "$release"
+          depmod -b "$root" -e -F "$PWD/delivery/kernel/System.map" "$release" 2>&1 | tee "$root/evidence/depmod-symbols.txt"
+          test ! -s "$root/evidence/depmod-symbols.txt"
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,subprocess
+          from pathlib import Path
+          from a31_66_boot_config import parse_config
+          base=Path("delivery")
+          root=Path("staging")
+          release=(base/"kernel/kernel.release").read_text().strip()
+          mods=root/"lib/modules"/release
+          m=json.loads((base/"delivery-manifest.json").read_text())
+          assert m["module_count"]==104 and m["checked_symbol_crcs"]==5388
+          assert m["kernel_release"]==release and not m["flashable"]
+          assert m["native_run"]==49512299482 and m["source_run"]==49518806900
+          assert int.from_bytes((base/"kernel/Image").open("rb").read(16)[8:16],"little")==0x80000
+          deps={}
+          for line in (mods/"modules.dep").read_text().splitlines():
+              name,sep,requires=line.partition(":")
+              assert sep and name not in deps
+              deps[name]=requires.split()
+          paths={p.relative_to(mods).as_posix():p for p in mods.rglob("*.ko")}
+          assert set(paths)==set(deps) and len(paths)==104
+          assert all(d in paths for ds in deps.values() for d in ds)
+          def closure(node,visiting,done,ordered):
+              assert node not in visiting,("cycle",node)
+              if node in done:return
+              visiting.add(node)
+              for d in deps[node]:closure(d,visiting,done,ordered)
+              visiting.remove(node)
+              done.add(node)
+              ordered.append(node)
+          order=[]
+          done=set()
+          for n in sorted(paths):closure(n,set(),done,order)
+          assert len(order)==104
+          power=sorted(n for n in paths if n.startswith("extra/samsung/"))
+          assert len(power)==6
+          power_order=[]
+          done=set()
+          for n in power:closure(n,set(),done,power_order)
+          rows=[]
+          for n,p in sorted(paths.items()):
+              origin=base/"modules"/("samsung-modules" if n.startswith("extra/samsung/") else "in-tree-modules")
+              original=origin/(p.name if n.startswith("extra/samsung/") else n.removeprefix("kernel/"))
+              data=p.read_bytes()
+              assert data==original.read_bytes(),n
+              vermagic=subprocess.check_output(["modinfo","-F","vermagic",str(p)],text=True).strip()
+              assert vermagic.split()[0]==release,n
+              assert "AArch64" in subprocess.check_output(["llvm-readelf","-h",str(p)],text=True)
+              rows.append({"path":n,"sha256":hashlib.sha256(data).hexdigest(),"vermagic":vermagic,"dependencies":deps[n]})
+          cfg=parse_config((base/"kernel/kernel.config").read_text())
+          early=("CONFIG_MMC_MTK","CONFIG_MMC_BLOCK","CONFIG_BLK_DEV_DM","CONFIG_EXT4_FS","CONFIG_EROFS_FS","CONFIG_F2FS_FS","CONFIG_BLK_DEV_INITRD","CONFIG_DEVTMPFS")
+          assert all(cfg.get(n)=="y" for n in early)
+          evidence=root/"evidence"
+          (evidence/"module-inventory.json").write_text(json.dumps(rows,indent=2)+"\n")
+          (evidence/"dependency-order.txt").write_text("\n".join(order)+"\n")
+          (evidence/"power-dependency-order.txt").write_text("\n".join(power_order)+"\n")
+          report={"target":"SM-A315F","source_delivery_run":49531440489,"kernel_release":release,"module_count":len(rows),"dependency_graph_acyclic":True,"power_dependency_count":len(power_order),"early_storage_builtin":{n:cfg[n] for n in early},"vendor_image_modified":False,"vendor_image_verified":False,"runtime_module_loading_verified":False,"automatic_module_loading_config_written":False,"charger_pd_integrated":False,"physical_boot_verified":False,"flashable":False}
+          (evidence/"staging-manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          cp delivery/delivery-manifest.json "$root/evidence/"
+          printf '%s\n' 'Legacy-aligned offline module staging directory only, not a vendor partition or a flash package. Dependency order is reference evidence, not a modules.load file. Actual A31 vendor ABI, module loading policy, charger and hardware tests remain open.' > "$root/README.txt"
+          (cd staging && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-legacy-vendor-module-staging-NOT-FLASHABLE
+          path: staging/
+          if-no-files-found: error

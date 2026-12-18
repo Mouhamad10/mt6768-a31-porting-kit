@@ -1,0 +1,369 @@
+name: A31 native DRM remaining provider compile
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-drm-remaining-providers.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-dsi-preconfig-gate-NOT-FLASHABLE
+          run-id: 49578409232
+          github-token: ${{ github.token }}
+          path: patches
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-drm-external-providers-NOT-FLASHABLE
+          run-id: 49592608353
+          github-token: ${{ github.token }}
+          path: requirements
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-drm-provider-compile-NOT-FLASHABLE
+          run-id: 49594964556
+          github-token: ${{ github.token }}
+          path: previous
+      - name: Install LLVM dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves
+      - name: Compile remaining native display provider candidates
+        run: |
+          set -euo pipefail
+          (cd patches && sha256sum -c SHA256SUMS)
+          (cd requirements && sha256sum -c SHA256SUMS)
+          (cd previous && sha256sum -c SHA256SUMS)
+          mkdir evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from a31_66_sources import load_manifest,materialize
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(selected)==2
+          Path("evidence/sources.json").write_text(json.dumps(materialize(selected,Path("source-bundle")),indent=2)+"\n")
+          PY
+          kernel="$PWD/source-bundle/kernel-6.6"
+          donor="$PWD/source-bundle/kernel-modules-6.6"
+          stage="$donor/drivers/gpu/drm/mediatek/mediatek_v2"
+          # Consume only the two exact, reviewed DSI patches. Reject any
+          # unexpected path instead of applying a broad patch glob.
+          git -C "$donor" status --porcelain=v1 > evidence/donor-before.txt
+          target=drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.c
+          for patch in patches/0001-dsi-exit-ulps-result.patch patches/0002-dsi-preconfig-gate.patch; do
+            test -s "$patch"
+            git -C "$donor" apply --numstat "$PWD/$patch" | tee -a evidence/patch-numstat.txt
+            git -C "$donor" apply --check --include="$target" "$PWD/$patch"
+            git -C "$donor" apply --include="$target" "$PWD/$patch"
+          done
+          git -C "$donor" status --porcelain=v1 > evidence/donor-after.txt
+          grep -Fq "$target" evidence/donor-after.txt
+          python3 - "$stage" <<'PY'
+          import hashlib,json,sys
+          from pathlib import Path
+          s=Path(sys.argv[1])
+          p=json.loads(Path("patches/preconfig-gate.json").read_text())
+          assert hashlib.sha256((s/"mtk_dsi.c").read_bytes()).hexdigest()==p["patched_sha256"]
+          assert hashlib.sha256((s/"mtk_mipi_tx.c").read_bytes()).hexdigest()=="d56f071cc47b52f1b5b9d9b1abd439ca739179884090369784a0488a488d230b"
+          for f in ("mtk_dsi.c","mtk_mipi_tx.c"):
+              Path("evidence/"+f+".includes.txt").write_text("\n".join(l for l in (s/f).read_text().splitlines() if l.lstrip().startswith("#include"))+"\n")
+          PY
+          cp "$stage/Makefile" evidence/donor.Makefile
+          if test -f "$stage/Kconfig"; then cp "$stage/Kconfig" evidence/donor.Kconfig; fi
+          git -C "$donor" diff -- drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.c > evidence/dsi-integrated.patch
+          # Locate the real SMI hang-detection provider before configuration.
+          git -C "$donor" grep -n -w mtk_smi_dbg_hang_detect -- '*.h' '*.c' | tee evidence/smi-provider.txt
+          python3 - "$donor" <<'PY'
+          import json,re,sys,subprocess
+          from pathlib import Path
+          d=Path(sys.argv[1])
+          hits=subprocess.check_output(["git","-C",str(d),"grep","-l","-w","mtk_smi_dbg_hang_detect","--","*.h","*.c"],text=True).splitlines()
+          report={}
+          for f in hits:
+              if not re.search(r"smi|mtk_dsi",f,re.I): continue
+              lines=(d/f).read_text(errors="replace").splitlines()
+              report[f]=[{"line":i+1,"context":"\n".join(lines[max(0,i-20):i+8])} for i,l in enumerate(lines) if "mtk_smi_dbg_hang_detect" in l]
+          assert any(f.endswith(".h") for f in report)
+          assert any(f.endswith(".c") and "smi" in f for f in report)
+          Path("evidence/smi-provider-context.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          # Import the actual native Kconfig declarations. The compile probe
+          # must use generated autoconf, not synthetic CONFIG -D switches.
+          python3 - "$kernel" "$donor" <<'PY'
+          import re,sys,json
+          from pathlib import Path
+          k,d=map(Path,sys.argv[1:])
+          wanted=("MTK_CMDQ_MBOX_EXT","MMPROFILE","MTK_MMPROFILE_SUPPORT","DEVICE_MODULES_MTK_SMI","DEVICE_MODULES_DRM_MEDIATEK")
+          candidates=list((d/"drivers/misc/mediatek/cmdq").rglob("Kconfig*"))+list((d/"drivers/misc/mediatek/mmp").rglob("Kconfig*"))+list((d/"drivers/misc/mediatek/smi").rglob("Kconfig*"))+list((d/"drivers/memory").rglob("Kconfig*"))
+          candidates+=list((d/"drivers/gpu/drm").rglob("Kconfig*"))+list((d/"drivers/interconnect").rglob("Kconfig*"))
+          qos_header=d/"include/soc/mediatek/mmqos.h"
+          qos_raw=qos_header.read_text()
+          print(qos_raw)
+          qos_symbols=set(re.findall(r'\bCONFIG_([A-Z0-9_]*MMQOS[A-Z0-9_]*)\b',qos_raw))
+          assert qos_symbols,qos_header
+          declared=set()
+          for p in candidates:
+              if p.is_file():
+                  declared.update(re.findall(r'(?m)^\s*(?:menu)?config\s+(\w+)',p.read_text(errors="replace")))
+          qos_symbols=sorted(qos_symbols&declared)
+          assert qos_symbols,"No native MMQOS Kconfig declaration"
+          wanted+=tuple(qos_symbols)
+          Path("evidence/mmqos-config-symbols.txt").write_text("\n".join(qos_symbols)+"\n")
+          existing=set()
+          for p in k.rglob("Kconfig*"):
+              if p.is_file():
+                  existing.update(re.findall(r'(?m)^\s*(?:menu)?config\s+(\w+)',p.read_text(errors="replace")))
+          imported=[]
+          for sym in wanted:
+              if sym in existing:
+                  imported.append({"symbol":sym,"source":"ACK existing"})
+                  continue
+              matches=[]
+              for p in candidates:
+                  if not p.is_file(): continue
+                  m=re.search(r'(?m)^(?:menu)?config[ \t]+'+sym+r'[ \t]*\n.*?(?=^(?:menuconfig|config|choice|endchoice|if|endif|menu|endmenu|source|comment)\b|\Z)',p.read_text(),re.S|re.M)
+                  if m: matches.append((p,m.group()))
+              assert len(matches)==1,(sym,[str(p) for p,_ in matches])
+              p,block=matches[0]
+              imported.append({"symbol":sym,"source":str(p.relative_to(d)),"declaration":block})
+          # Preserve upstream declarations verbatim for this isolated probe.
+          fragment="\n".join(x["declaration"] for x in imported if "declaration" in x)
+          # The donor SMI prompt is visible only under COMPILE_TEST.
+          # Select it through a scoped tristate consumer rather than forcing
+          # a hidden symbol or globally enabling COMPILE_TEST.
+          fragment+="\nconfig A31_DSI_SMI_PROBE\n\ttristate \"A31 native DSI SMI compile probe\"\n\tdepends on ARCH_MEDIATEK\n\tselect DEVICE_MODULES_MTK_SMI\n"
+          fragment+="\nconfig A31_DRM_COMPOSITE_PROBE\n\ttristate \"A31 native DRM composite probe\"\n\tdepends on ARCH_MEDIATEK && DRM\n\tselect DEVICE_MODULES_DRM_MEDIATEK\n"
+          fragment+="\nconfig A31_MMQOS_PROBE\n\tbool \"A31 native MMQOS compile probe\"\n\tdepends on ARCH_MEDIATEK\n"+"".join("\tselect "+s+"\n" for s in qos_symbols)
+          (k/"Kconfig.a31_dsi_probe").write_text(fragment+"\n")
+          root=k/"Kconfig"
+          root.write_text(root.read_text()+'\nsource "Kconfig.a31_dsi_probe"\n')
+          Path("evidence/native-kconfig.json").write_text(json.dumps(imported,indent=2)+"\n")
+          print(fragment)
+          PY
+          # Native PHY has actual implementations inside this feature guard,
+          # yet its tables reference those functions unconditionally.
+          # Compile the original guarded functions, not replacement stubs.
+          grep -Fq '#ifdef MTK_FILL_MIPI_IMPEDANCE' "$stage/mtk_mipi_tx.c"
+          grep -Fq 'static void backup_mipitx_impedance_mt6983' "$stage/mtk_mipi_tx.c"
+          printf '\nCFLAGS_mtk_mipi_tx.o += -DMTK_FILL_MIPI_IMPEDANCE=\n' >> "$stage/Makefile"
+          # The ACK SMI header does not expose the native debug ABI. Bind
+          # only this DSI compilation unit to the pinned native header.
+          native_smi="$donor/include/soc/mediatek/smi.h"
+          grep -Fq 's32 mtk_smi_dbg_hang_detect(char *user);' "$native_smi"
+          grep -Fq 'EXPORT_SYMBOL_GPL(mtk_smi_dbg_hang_detect)' "$donor/drivers/misc/mediatek/smi/mtk-smi-dbg.c"
+          sha256sum "$native_smi" > evidence/smi-header.sha256
+          if test -f "$kernel/include/soc/mediatek/smi.h"; then
+            diff -u "$kernel/include/soc/mediatek/smi.h" "$native_smi" > evidence/smi-header-abi.diff || test "$?" -eq 1
+          fi
+          # DRM CRTC and master use the same real SMI ABI as DSI.
+          for symbol in mtk_smi_init_power_off mtk_smi_dbg_hang_detect mtk_smi_dbg_dump_for_disp; do
+            grep -Eq "\b$symbol\(" "$native_smi"
+            git -C "$donor" grep -n -E "EXPORT_SYMBOL(_GPL)?\($symbol\)" -- drivers/misc/mediatek/smi drivers/memory | tee -a evidence/core-smi-providers.txt
+          done
+          # The composite includes WDMA, ODDMR, DP and IOMMU consumers too.
+          # Apply one consistent native SMI ABI throughout this directory,
+          # including nested Kbuild objects, instead of fixing callers singly.
+          grep -Fq 'struct mtk_smi_larb_iommu' "$native_smi"
+          printf '\nsubdir-ccflags-y += -include %s\n' "$native_smi" >> "$stage/Makefile"
+          # Record the actual M4U domain constant provider and its guards.
+          git -C "$donor" grep -n -w MTK_M4U_DOM_NR_MAX -- '*.h' '*.c' | tee evidence/m4u-domain-provider.txt
+          python3 - "$donor" "$kernel" <<'PY'
+          import re,sys,json
+          from pathlib import Path
+          d,k=map(Path,sys.argv[1:])
+          headers=[]
+          for tree in (d,k):
+              for p in (tree/"include").rglob("*.h"):
+                  raw=p.read_text(errors="replace")
+                  if re.search(r'\bMTK_M4U_DOM_NR_MAX\b',raw):
+                      headers.append({"tree":tree.name,"path":str(p.relative_to(tree)),"text":raw})
+          Path("evidence/m4u-domain-headers.json").write_text(json.dumps(headers,indent=2)+"\n")
+          for h in headers:
+              print(h["tree"],h["path"])
+              for l in h["text"].splitlines():
+                  if re.search(r"MTK_M4U_DOM_NR_MAX|^\s*#\s*(if|elif|else|endif)",l): print(l)
+          PY
+          # GEM consumes the donor IOMMU ABI. Resolve the original binding
+          # rather than inventing an array dimension or replacing the ABI.
+          python3 - "$donor" "$kernel" "$stage" <<'PY'
+          import hashlib,json,re,sys
+          from pathlib import Path
+          d,k,s=map(Path,sys.argv[1:])
+          iommu=d/"drivers/iommu/mtk_iommu.h"
+          rels=["include/dt-bindings/memory/mtk-memory-port.h","include/dt-bindings/memory/mtk-smi-larb-port.h"]
+          def domain(p):
+              m=re.search(r'(?m)^\s*#define\s+MTK_M4U_DOM_NR_MAX\s+(\d+)\b',p.read_text())
+              assert m,p
+              return int(m[1])
+          assert len({domain(d/p) for p in rels})==1
+          includes=re.findall(r'(?m)^\s*#include\s*[<"]([^>"]+)[>"]',iommu.read_text())
+          matching=[p for p in rels if p.removeprefix("include/") in includes]
+          chosen=d/(matching[0] if matching else rels[0])
+          report={"iommu_header":str(iommu.relative_to(d)),"iommu_includes":includes,"binding":str(chosen.relative_to(d)),"sha256":hashlib.sha256(chosen.read_bytes()).hexdigest(),"domain_count":domain(chosen),"ack_same_path_exists":(k/chosen.relative_to(d)).is_file()}
+          if report["ack_same_path_exists"]:
+              ack=k/chosen.relative_to(d)
+              report["ack_sha256"]=hashlib.sha256(ack.read_bytes()).hexdigest()
+              report["ack_declares_domain_count"]=bool(re.search(r'(?m)^\s*#define\s+MTK_M4U_DOM_NR_MAX\b',ack.read_text()))
+          # Keep this compatibility include local to the sole failed unit.
+          with (s/"Makefile").open("a") as f:
+              f.write("\nCFLAGS_mtk_drm_gem.o += -include "+str(chosen)+"\n")
+          Path("evidence/gem-m4u-binding.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          git -C "$donor" diff -- drivers/gpu/drm/mediatek/mediatek_v2/Makefile > evidence/phy-kbuild.patch
+          make -C "$kernel" ARCH=arm64 LLVM=1 gki_defconfig
+          "$kernel/scripts/config" --file "$kernel/.config" -e ARCH_MEDIATEK -e DRM -e DRM_MIPI_DSI -e DRM_PANEL -e COMMON_CLK_MEDIATEK -e GENERIC_PHY -m MTK_CMDQ_MBOX_EXT -m MMPROFILE -e MTK_MMPROFILE_SUPPORT -m A31_DSI_SMI_PROBE -m A31_DRM_COMPOSITE_PROBE -e A31_MMQOS_PROBE
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          cp "$kernel/.config" evidence/gki.config
+          while IFS= read -r sym; do grep -E "^CONFIG_$sym=[ym]$" "$kernel/.config"; done < evidence/mmqos-config-symbols.txt
+          for sym in ARCH_MEDIATEK MTK_CMDQ_MBOX_EXT MMPROFILE A31_DSI_SMI_PROBE DEVICE_MODULES_MTK_SMI A31_DRM_COMPOSITE_PROBE DEVICE_MODULES_DRM_MEDIATEK; do
+            grep -E "^CONFIG_${sym}=[ym]$" "$kernel/.config"
+          done
+          grep -E "^CONFIG_MTK_MMPROFILE_SUPPORT=[ym]$" "$kernel/.config"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 modules_prepare
+          mapfile -t aee < <(find "$donor" -type f -path '*/mt-plat/aee.h' | sort)
+          test "${#aee[@]}" -eq 1
+          aee_include="$(dirname "$(dirname "${aee[0]}")")"
+          # Compile actual native provider translation units in their own
+          # Kbuild directories; no dummy CMDQ, MMP or SMI implementations.
+          # Keep the successful DRM configuration and native source lock.
+          # Use the same native SMI and M4U headers proven in the successful
+          # 71-object DRM composite, scoped to CMDQ and SMI provider units.
+          native_m4u="$donor/include/dt-bindings/memory/mtk-memory-port.h"
+          test -s "$native_smi"
+          test -s "$native_m4u"
+          grep -Eq '^#define[[:space:]]+MTK_M4U_DOM_NR_MAX[[:space:]]+16\b' "$native_m4u"
+          # Find the pinned donor SIP header, not a fabricated command ID.
+          git -C "$donor" grep -n -w MTK_SIP_CMDQ_CONTROL -- '*.h' | tee evidence/cmdq-sip-header-search.txt
+          python3 - "$donor" "$kernel" <<'PY'
+          import hashlib,json,re,sys
+          from pathlib import Path
+          d,k=map(Path,sys.argv[1:])
+          matches=[]
+          for p in (d/"include").rglob("*.h"):
+              raw=p.read_text(errors="replace")
+              if re.search(r'(?m)^\s*#define\s+MTK_SIP_CMDQ_CONTROL\b',raw):
+                  matches.append(p)
+          assert len(matches)==1,[str(p) for p in matches]
+          sip=matches[0]
+          rel=sip.relative_to(d)
+          ack=k/rel
+          report={"native_path":str(rel),"native_sha256":hashlib.sha256(sip.read_bytes()).hexdigest(),"ack_same_path_exists":ack.is_file(),"ack_sha256":hashlib.sha256(ack.read_bytes()).hexdigest() if ack.is_file() else None,"scope":"compile only; firmware compatibility not verified"}
+          Path("evidence/cmdq-sip-header.json").write_text(json.dumps(report,indent=2)+"\n")
+          Path("evidence/cmdq-sip-path.txt").write_text(str(sip)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          native_sip="$(cat evidence/cmdq-sip-path.txt)"
+          for obj in mtk-cmdq-helper-ext mtk-cmdq-mailbox-ext cmdq-util; do
+            printf '\nCFLAGS_%s.o += -include %s -include %s -include %s\n' "$obj" "$native_m4u" "$native_smi" "$native_sip" >> "$donor/drivers/misc/mediatek/cmdq/mailbox/Makefile"
+          done
+          printf '\nCFLAGS_mtk-smi-dbg.o += -include %s -include %s\n' "$native_m4u" "$native_smi" >> "$donor/drivers/misc/mediatek/smi/Makefile"
+          printf '\nCFLAGS_mtk-smi.o += -include %s -include %s\n' "$native_m4u" "$native_smi" >> "$donor/drivers/memory/Makefile"
+          git -C "$donor" diff -- drivers/misc/mediatek/cmdq/mailbox/Makefile drivers/misc/mediatek/smi/Makefile drivers/memory/Makefile > evidence/provider-kbuild.patch
+          # Select only real donor sources with exports for the remaining
+          # 30 original DRM requirements. ACK helpers are separate config
+          # integration work; do not pretend an isolated object is a module.
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          req=json.loads(Path("requirements/drm-external-providers.json").read_text())
+          prev=json.loads(Path("previous/provider-compile.json").read_text())
+          left=set(prev["remaining_without_compiled_provider"])
+          assert len(left)==30
+          candidates={}
+          for sym in sorted(left):
+              candidates[sym]=[h for h in req["native_export_candidates"].get(sym,[]) if not h["dummy_path"]]
+          paths=sorted({h["path"] for rows in candidates.values() for h in rows if h["tree"]=="kernel-modules-6.6" and h["path"].endswith(".c")})
+          assert all(not p.startswith("/") and ".." not in Path(p).parts for p in paths)
+          assert paths
+          Path("evidence/remaining-provider-plan.json").write_text(json.dumps(candidates,indent=2)+"\n")
+          Path("evidence/remaining-provider-paths.txt").write_text("\n".join(paths)+"\n")
+          print(json.dumps(candidates,indent=2))
+          PY
+          # Preserve the native fatal diagnostic; remove invalid token paste
+          # before a variadic argument with no preceding token.
+          python3 - "$donor" <<'PY'
+          import sys
+          from pathlib import Path
+          p=Path(sys.argv[1])/"drivers/gpu/drm/mediatek/mml/mtk-mml-core.h"
+          raw=p.read_text()
+          old="#define mml_fatal(args...) mml_aee(##args)"
+          assert raw.count(old)==1
+          p.write_text(raw.replace(old,"#define mml_fatal(args...) mml_aee(args)"))
+          PY
+          git -C "$donor" diff -- drivers/gpu/drm/mediatek/mml/mtk-mml-core.h > evidence/mml-variadic.patch
+          failures=0
+          while IFS= read -r rel; do
+            src="$donor/$rel"
+            dir="$(dirname "$src")"
+            obj="$(basename "$src" .c)"
+            test -s "$src"
+            if ! test -s "$dir/Makefile"; then
+              echo "No local Kbuild Makefile: $rel" | tee -a evidence/missing-kbuild.txt
+              failures=$((failures+1))
+              continue
+            fi
+            # Scope already verified native ABI headers to these units.
+            if test "$obj" = mtk_system_heap; then
+              # pr_fmt must precede printk headers. Insert the ABI includes
+              # after the existing source-local format definition.
+              python3 - "$src" "$native_m4u" "$native_smi" <<'PY'
+          import sys,re
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          raw=p.read_text()
+          m=list(re.finditer(r'(?m)^#define pr_fmt\(fmt\)[^\n]*$',raw))
+          assert len(m)==1
+          i=m[0].end()
+          p.write_text(raw[:i]+"\n"+''.join('#include "'+h+'"\n' for h in sys.argv[2:])+raw[i:])
+          PY
+            else
+              printf '\nCFLAGS_%s.o += -include %s -include %s\n' "$obj" "$native_m4u" "$native_smi" >> "$dir/Makefile"
+            fi
+            cp "$dir/Makefile" "evidence/$obj.Makefile"
+            sha256sum "$src" | tee -a evidence/provider-source-sha256.txt
+            if make -C "$kernel" ARCH=arm64 LLVM=1 M="$dir" DEVICE_MODULES_PATH="$donor" KCFLAGS="-I$donor/include -I$aee_include" -j2 "$obj.o" 2>&1 | tee "evidence/$obj.compile.log"; then
+              test -s "$dir/$obj.o"
+              llvm-readelf -h "$dir/$obj.o" > "evidence/$obj.elf.txt"
+              grep -Eq 'Machine:.*AArch64' "evidence/$obj.elf.txt"
+              cp "$dir/$obj.o" evidence/
+            else
+              failures=$((failures+1))
+            fi
+          done < evidence/remaining-provider-paths.txt
+          python3 - <<'PY'
+          import collections,json,subprocess
+          from pathlib import Path
+          out=Path("evidence")
+          wanted=set(json.loads(Path("previous/provider-compile.json").read_text())["remaining_without_compiled_provider"])
+          providers=collections.defaultdict(list)
+          undefined={}
+          for p in sorted(out.glob("*.o")):
+              raw=subprocess.check_output(["llvm-nm","--defined-only","--extern-only",str(p)],text=True)
+              for line in raw.splitlines():
+                  f=line.split()
+                  if len(f)>=3 and f[-2] in ("T","D","B","R"): providers[f[-1]].append(p.name)
+              raw=subprocess.check_output(["llvm-nm","--undefined-only",str(p)],text=True)
+              undefined[p.name]=sorted({l.split()[-1] for l in raw.splitlines() if l.split() and l.split()[0]=="U"})
+          covered=sorted(wanted&providers.keys())
+          report={"compiled":sorted(undefined),"drm_missing_before":len(wanted),"drm_symbols_defined_by_objects":covered,"remaining_without_compiled_provider":sorted(wanted-providers.keys()),"providers":dict(providers),"provider_undefined":undefined,"full_link_verified":False,"flashable":False}
+          (out/"provider-compile.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps({"compiled":report["compiled"],"covered":len(covered),"remaining":len(report["remaining_without_compiled_provider"]),"remaining_symbols":report["remaining_without_compiled_provider"]},indent=2))
+          PY
+          (cd evidence && sha256sum * > SHA256SUMS)
+          test "$failures" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-drm-remaining-providers-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

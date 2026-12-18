@@ -1,0 +1,157 @@
+name: A31 legacy aligned Samsung PDIC module link
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-legacy-pdic-link.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  link:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-legacy-hint-source-NOT-FLASHABLE
+          run-id: 49518806900
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-power-NOT-FLASHABLE
+          run-id: 49518184885
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pdic-common-objects-NOT-FLASHABLE
+          run-id: 49514189047
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Reconstruct exact successful source and original PDIC declarations
+        run: |
+          set -euo pipefail
+          for d in source baseline verified; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          for f in complete-kernel.patch source-tree.sha1 kernel.config kernel.release; do cmp "source/$f" "baseline/$f"; done
+          mkdir -p reports/source reports/patches
+          git init upstream-kernel
+          git -C upstream-kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C upstream-kernel fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel checkout --detach FETCH_HEAD
+          test "$(git -C upstream-kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel apply --check --index "$PWD/source/complete-kernel.patch"
+          git -C upstream-kernel apply --index "$PWD/source/complete-kernel.patch"
+          test "$(git -C upstream-kernel write-tree)" = "$(cat source/source-tree.sha1)"
+          git init donor
+          git -C donor remote add origin https://github.com/physwizz/A145r.git
+          git -C donor sparse-checkout init --cone
+          git -C donor sparse-checkout set kernel/kernel_device_modules-6.6/drivers/samsung kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ssdev_in_mtk/typec/common kernel/kernel_device_modules-6.6/include
+          git -C donor fetch --no-tags --depth 1 --filter=blob:none origin 652449d2c4e9e18ec41a3c4277ab8b2230534878
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 652449d2c4e9e18ec41a3c4277ab8b2230534878
+          donor="$PWD/donor/kernel/kernel_device_modules-6.6"
+          mkdir -p stage/class stage/pdic
+          for n in pdic_notifier pdic_sysfs pdic_core pdic_misc; do
+            cmp "$donor/drivers/misc/mediatek/ssdev_in_mtk/typec/common/$n.c" "verified/source/$n.c"
+            cp "verified/source/$n.c" stage/pdic/
+          done
+          cmp "$donor/drivers/samsung/sec_class.c" verified/source/sec_class.c
+          cmp "$donor/include/linux/sec_class.h" verified/source/sec_class.h
+          cp verified/source/pdic_core.after.c stage/pdic/pdic_core.c
+          cp "$donor/drivers/samsung/"{sec_class.c,sec_extention.c} stage/class/
+          cp -a stage/. reports/source/
+          # Independent compile/link experiment: use actual class provider,
+          # propagate initialization errors, never substitute a success stub.
+          python3 - <<'PY'
+          from pathlib import Path
+          import difflib
+          changes={
+            "class/sec_extention.c":[("sec_class_create();","return sec_class_create();")],
+            "class/sec_class.c":[
+              ('pr_err("Not yet created class(sec)!\\n");\n\t\tBUG();','pr_err("Not yet created class(sec)!\\n");\n\t\treturn ERR_PTR(-ENODEV);'),
+              ('pr_err("Failed to create class(sec) %ld\\n", PTR_ERR(sec_class));\n\t\tBUG();','pr_err("Failed to create class(sec) %ld\\n", PTR_ERR(sec_class));\n\t\treturn ERR_CAST(sec_class);')],
+            "pdic/pdic_core.c":[
+              ('if (IS_ERR(pdic_device))','if (IS_ERR_OR_NULL(pdic_device))'),
+              ('ret = -ENODEV;\n\t\tgoto out;\n\t}\n\tdev_set_drvdata(pdic_device, NULL);','ret = IS_ERR(pdic_device) ? PTR_ERR(pdic_device) : -ENODEV;\n\t\tpdic_device = NULL;\n\t\tgoto out;\n\t}\n\tdev_set_drvdata(pdic_device, NULL);')],
+            "pdic/pdic_notifier.c":[
+              ('if (!pdic_notifier_init_done)\n\t\tpdic_notifier_init();','if (!pdic_notifier_init_done) {\n\t\tret = pdic_notifier_init();\n\t\tif (ret)\n\t\t\treturn ret;\n\t}'),
+              ('pdic_notifier_init_done = 1;\n\tpdic_core_init();\n\tBLOCKING_INIT_NOTIFIER_HEAD(&(pdic_notifier.notifier_call_chain));','ret = pdic_core_init();\n\tif (ret)\n\t\treturn ret;\n\tBLOCKING_INIT_NOTIFIER_HEAD(&(pdic_notifier.notifier_call_chain));\n\tpdic_notifier_init_done = 1;')]
+          }
+          for rel, pairs in changes.items():
+              p=Path("stage")/rel
+              before=p.read_text()
+              after=before
+              for old,new in pairs:
+                  expected=4 if old=='if (IS_ERR(pdic_device))' else 1
+                  assert after.count(old)==expected,(rel,old,after.count(old))
+                  after=after.replace(old,new)
+              p.write_text(after)
+              dst=Path("reports/source")/rel
+              dst.with_name(dst.name+".after").write_text(after)
+              (Path("reports/patches")/(p.name+".patch")).write_text("".join(difflib.unified_diff(before.splitlines(True),after.splitlines(True),fromfile="a/"+rel,tofile="b/"+rel)))
+          PY
+          printf '%s\n' 'obj-m += a31-sec-class-probe.o' 'a31-sec-class-probe-y := sec_extention.o sec_class.o' > stage/class/Makefile
+          printf '%s\n' 'obj-m += mod-pdic-notifier.o' 'mod-pdic-notifier-y := pdic_notifier.o pdic_sysfs.o pdic_core.o pdic_misc.o' > stage/pdic/Makefile
+          cp stage/class/Makefile reports/source/class/
+          cp stage/pdic/Makefile reports/source/pdic/
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc kmod
+          cp baseline/kernel.config upstream-kernel/.config
+          make -C upstream-kernel ARCH=arm64 LLVM=1 olddefconfig
+          cmp baseline/kernel.config upstream-kernel/.config
+          make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          test "$(make -s -C upstream-kernel ARCH=arm64 LLVM=1 kernelrelease)" = "$(cat baseline/kernel.release)"
+          cp baseline/Module.symvers baseline/vmlinux upstream-kernel/
+      - name: Link real class provider then common PDIC using Kbuild MODPOST
+        run: |
+          set -euo pipefail
+          flags="-I$PWD/donor/kernel/kernel_device_modules-6.6/include -DCONFIG_DRV_SAMSUNG_MODULE=1 -DCONFIG_PDIC_NOTIFIER_MODULE=1"
+          make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/stage/class" KCFLAGS="$flags" modules 2>&1 | tee reports/class-build.log
+          cp stage/class/a31-sec-class-probe.ko reports/
+          cp stage/class/Module.symvers reports/class.symvers
+          make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/stage/pdic" KCFLAGS="$flags" KBUILD_EXTRA_SYMBOLS="$PWD/stage/class/Module.symvers" modules 2>&1 | tee reports/pdic-build.log
+          cp stage/pdic/mod-pdic-notifier.ko reports/
+          cp stage/pdic/Module.symvers reports/pdic.symvers
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,subprocess
+          out=Path("reports")
+          release=Path("baseline/kernel.release").read_text().strip()
+          symbols={}
+          for p in [Path("baseline/Module.symvers"),out/"class.symvers",out/"pdic.symvers"]:
+              for l in p.read_text().splitlines():
+                  crc,name,*_=l.split()
+                  assert name not in symbols or symbols[name]==int(crc,16),name
+                  symbols[name]=int(crc,16)
+          count=0
+          modules=sorted(out.glob("*.ko"))
+          assert len(modules)==2
+          for p in modules:
+              assert subprocess.check_output(["modinfo","-F","vermagic",str(p)],text=True).split()[0]==release
+              assert "AArch64" in subprocess.check_output(["llvm-readelf","-h",str(p)],text=True)
+              for line in subprocess.check_output(["modprobe","--show-modversions",str(p)],text=True).splitlines():
+                  crc,name=line.split()
+                  assert symbols.get(name)==int(crc,16),(p,name)
+                  count+=1
+          deps=subprocess.check_output(["modinfo","-F","depends",str(out/"mod-pdic-notifier.ko")],text=True).strip()
+          assert "a31_sec_class_probe" in deps.replace("-","_").split(","),deps
+          report={"kernel_release":release,"linked_probe_modules":2,"checked_symbol_crcs":count,"class_dependency":deps,"legacy_aligned_native_run":49512299482,"common_pdic_only":True,"class_and_notifier_concurrency_and_teardown_review_complete":False,"pd_controller_integrated":False,"runtime_verified":False,"flashable":False}
+          (out/"link-contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+      - name: Preserve exact source and diagnostics
+        if: always()
+        run: |
+          mkdir -p reports
+          printf '%s\n' 'Offline module link probe only. Class init and PDIC errors are propagated; concurrency, teardown, full USB PD controller and hardware validation remain open. Do not load or flash these probe modules.' > reports/README.txt
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-legacy-pdic-link-NOT-FLASHABLE
+          path: reports/
+          if-no-files-found: error

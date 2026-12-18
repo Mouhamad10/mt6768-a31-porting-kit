@@ -1,0 +1,164 @@
+name: A31 bootdevice kernel with corrected power modules and CRC closure
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-bootdevice-corrected-power.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-bootdevice-unified-core-NOT-FLASHABLE
+          run-id: 49474665639
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-hardened-power-stack-NOT-FLASHABLE
+          run-id: 49500691045
+          github-token: ${{ github.token }}
+          path: power
+      - name: Restore the verified bootdevice source and exported ABI
+        run: |
+          set -euo pipefail
+          for d in baseline power; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc kmod
+          mkdir -p source-bundle output
+          git init source-bundle/kernel-6.6
+          kernel="$PWD/source-bundle/kernel-6.6"
+          git -C "$kernel" remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C "$kernel" fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C "$kernel" checkout --detach FETCH_HEAD
+          test "$(git -C "$kernel" rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C "$kernel" apply --check "$PWD/baseline/unified-registration.patch"
+          git -C "$kernel" apply "$PWD/baseline/unified-registration.patch"
+          cp baseline/kernel.config "$kernel/.config"
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          cmp "$kernel/.config" baseline/kernel.config
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 modules_prepare
+          test "$(make -s -C "$kernel" ARCH=arm64 LLVM=1 kernelrelease)" = "$(cat baseline/kernel.release)"
+          cp baseline/Module.symvers baseline/vmlinux "$kernel/"
+          cp baseline/{Module.symvers,System.map,kernel.config,kernel.release,in-tree-module-paths.txt,unified-registration.patch} output/
+          cp -a baseline/board baseline/in-tree-module-metadata output/
+          # Native modules are reused byte-for-byte from the same exported ABI.
+          cp -a baseline/in-tree-modules output/
+          PYTHONPATH=tools python3 - <<'PY'
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,audit
+          f=Fdt(Path("output/board/a31-bootdevice-name-candidate.dtb"))
+          assert audit(f)["summary"]["pass"]
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          assert f.nodes["/mmc@11230000"]["samsung,a31-stock-bootdevice-name"]==b""
+          PY
+      - name: Rebuild six Samsung modules directly from archived transformed source
+        run: |
+          set -euo pipefail
+          kernel="$PWD/source-bundle/kernel-6.6"
+          mkdir -p rebuilt output/samsung-modules output/in-tree-modules output/staged-source
+          python3 - <<'PY'
+          import hashlib,json,tarfile
+          from pathlib import Path
+          p=Path("power/source/power-stack-sources.tar.gz")
+          m=json.loads(Path("power/source/source-manifest.json").read_text())
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==m["archive_sha256"]
+          with tarfile.open(p) as t:
+              assert set(t.getnames())==set(m["source_hashes"])
+              for member in t:
+                  path=Path(member.name)
+                  assert member.isfile() and not path.is_absolute() and ".." not in path.parts
+                  data=t.extractfile(member).read()
+                  assert hashlib.sha256(data).hexdigest()==m["source_hashes"][member.name]
+                  dest=Path("rebuilt")/path
+                  dest.parent.mkdir(parents=True,exist_ok=True)
+                  dest.write_bytes(data)
+          assert len(m["source_hashes"])>=106
+          assert m["kernel_run"]==49473085987
+          PY
+          stage="$PWD/rebuilt/stage"
+          donor="$PWD/rebuilt/donor/kernel/kernel_device_modules-6.6"
+          mfd="$stage/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
+          pm="$stage/drivers/battery/charger/s2mu106_charger"
+          muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
+          fg="$stage/drivers/battery/fuelgauge/s2mu106_fuelgauge"
+          irqflags="-DCONFIG_MFD_S2MU106_MODULE=1 -DCONFIG_PM_S2MU106_MODULE=1 -DCONFIG_MUIC_S2MU106_MODULE=1 -DCONFIG_USE_MUIC_MODULE=1 -DCONFIG_MUIC_S2MU106_RID=1 -DCONFIG_MUIC_CORE_MODULE=1 -DCONFIG_MUIC_NOTIFIER_MODULE=1"
+          flags="-I$stage/include -I$donor/include -include $stage/include/a31_samsung_power_supply_compat.h $irqflags"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$mfd" CONFIG_MFD_S2MU106=m KCFLAGS="$flags" modules 2>&1 | tee output/mfd-build.log
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$pm" CONFIG_PM_S2MU106=m KCFLAGS="$flags" KBUILD_EXTRA_SYMBOLS="$mfd/Module.symvers" modules 2>&1 | tee output/pmeter-build.log
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$muic" CONFIG_MUIC_CORE=m CONFIG_MUIC_NOTIFIER=m CONFIG_MUIC_S2MU106=m KBUILD_EXTRA_SYMBOLS="$mfd/Module.symvers" KCFLAGS="-I$stage/include -I$donor/include $irqflags" modules 2>&1 | tee output/muic-build.log
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$fg" CONFIG_FUELGAUGE_S2MU106=m KBUILD_EXTRA_SYMBOLS="$mfd/Module.symvers" KCFLAGS="$flags" modules 2>&1 | tee output/fuelgauge-build.log
+          cp "$mfd/mod-s2mu106-core.ko" "$pm/s2mu106_pmeter.ko" "$muic/"{mod-s2mu106-muic,mod-core-muic,mod-muic-notifier}.ko "$fg/s2mu106_fuelgauge.ko" output/samsung-modules/
+          cp "$mfd/Module.symvers" output/samsung-mfd.symvers
+          cp "$pm/Module.symvers" output/samsung-pmeter.symvers
+          cp "$muic/Module.symvers" output/samsung-muic.symvers
+          cp "$fg/Module.symvers" output/samsung-fuelgauge.symvers
+          cp power/source/power-stack-sources.tar.gz power/source/source-manifest.json output/staged-source/
+          test "$(find output/samsung-modules -name '*.ko' | wc -l)" -eq 6
+          while IFS= read -r mod; do cmp "baseline/in-tree-modules/$mod" "output/in-tree-modules/$mod"; done < output/in-tree-module-paths.txt
+          cmp "$kernel/Module.symvers" baseline/Module.symvers
+          cmp "$kernel/.config" baseline/kernel.config
+      - name: Verify unified module dependency and CRC closure
+        run: |
+          set -euo pipefail
+          release="$(cat output/kernel.release)"
+          root="$PWD/output/module-tree"
+          mods="$root/lib/modules/$release"
+          mkdir -p "$mods/kernel" "$mods/extra/samsung"
+          cp -a output/in-tree-modules/. "$mods/kernel/"
+          cp output/samsung-modules/*.ko "$mods/extra/samsung/"
+          cp output/in-tree-module-metadata/modules.builtin{,.modinfo} "$mods/"
+          while IFS= read -r mod; do printf 'kernel/%s\n' "$mod"; done < output/in-tree-module-paths.txt > "$mods/modules.order"
+          (cd "$mods" && find extra/samsung -name '*.ko' | LC_ALL=C sort) >> "$mods/modules.order"
+          test "$(find "$mods" -name '*.ko' | wc -l)" -eq 104
+          depmod -b "$root" "$release"
+          depmod -b "$root" -e -F "$PWD/output/System.map" "$release" 2>&1 | tee output/depmod-symbols.txt
+          test ! -s output/depmod-symbols.txt
+          python3 - <<'PY'
+          import json,subprocess
+          from pathlib import Path
+          out=Path("output")
+          release=(out/"kernel.release").read_text().strip()
+          mods=out/"module-tree/lib/modules"/release
+          symvers={}
+          for p in [out/"Module.symvers",*sorted(out.glob("samsung-*.symvers"))]:
+              for line in p.read_text().splitlines():
+                  crc,name,*_=line.split()
+                  crc=int(crc,16)
+                  assert name not in symvers or symvers[name]==crc,(name,p)
+                  symvers[name]=crc
+          count=0
+          modules=sorted(mods.rglob("*.ko"))
+          assert len(modules)==104
+          for mod in modules:
+              assert subprocess.check_output(["modinfo","-F","vermagic",str(mod)],text=True).split()[0]==release
+              assert "AArch64" in subprocess.check_output(["llvm-readelf","-h",str(mod)],text=True)
+              for line in subprocess.check_output(["modprobe","--show-modversions",str(mod)],text=True).splitlines():
+                  crc,name=line.split()
+                  assert symvers.get(name)==int(crc,16),(mod,name,crc,symvers.get(name))
+                  count+=1
+          report={"kernel_release":release,"modules":len(modules),"checked_symbol_crcs":count,"same_exported_kernel_abi_and_samsung_modules":True,"fuelgauge_lifetime_and_calibration_gate_integrated":True,"clock_lifetime_hardened":True,"bootdevice_naming_integrated":True,"clock_ownership_gate_present":False,"charger_pd_integrated":False,"physical_boot_verified":False,"flashable":False}
+          (out/"complete-build-manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          for name in platform:s2mu106-muic s2mu106_pmeter i2c:s2mu106-fuelgauge; do
+            modprobe -C /dev/null -d "$root" -S "$release" --show-depends "$name" | tee "output/load-${name//:/-}.txt"
+          done
+          rm -rf "$root"
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p output
+          (cd output && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-bootdevice-corrected-power-NOT-FLASHABLE
+          path: output/

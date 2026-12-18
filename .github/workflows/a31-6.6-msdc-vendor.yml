@@ -1,0 +1,56 @@
+name: A31 exact MSDC vendor source and native binding contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-msdc-vendor.yml
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract pinned MediaTek 6.6 MSDC implementation and Samsung stock inventory
+        run: |
+          set -euo pipefail
+          mkdir -p reports/donor reports/stock
+          git init donor
+          git -C donor remote add origin https://gitlab.com/mt6768-dev/kernel-modules-6.6.git
+          git -C donor fetch --depth=1 --filter=blob:none origin 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          test "$(git -C donor rev-parse FETCH_HEAD)" = 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          git -C donor ls-tree -r --name-only FETCH_HEAD > reports/donor/tree.txt
+          for file in drivers/mmc/host/Kconfig drivers/mmc/host/Makefile drivers/mmc/host/mtk-mmc.c drivers/mmc/host/mtk-mmc.h drivers/mmc/host/mtk-mmc-dbg.c drivers/mmc/host/mtk-mmc-dbg.h drivers/mmc/host/mtk-mmc-wp.c include/dt-bindings/mmc/mt6768-msdc.h; do
+            mkdir -p "reports/donor/$(dirname "$file")"
+            git -C donor show "FETCH_HEAD:$file" > "reports/donor/$file"
+            test -s "reports/donor/$file"
+          done
+          git init stock
+          git -C stock remote add origin https://github.com/Mouhamad10/SM-A315F.git
+          git -C stock fetch --depth=1 --filter=blob:none origin 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          test "$(git -C stock rev-parse FETCH_HEAD)" = 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          git -C stock ls-tree -r --name-only FETCH_HEAD | grep -Ei '(^|/)(mmc|msdc|sdcard)(/|[^/]*\.(c|h)$)|mt6768.*\.(dts|dtsi)$|a31.*\.(dts|dtsi)$' > reports/stock/tree.txt
+          while IFS= read -r file; do
+            case "$file" in
+              */mtk_msdc.c|*/msdc.c|*/msdc.h|*/msdc_reg.h|*/msdc_reg_*.h|*/mtk-mmc.c|*/mtk-mmc.h|*/mt6768-msdc.h|*/mtk-sd.c)
+                mkdir -p "reports/stock/$(dirname "$file")"
+                git -C stock show "FETCH_HEAD:$file" > "reports/stock/$file"
+                ;;
+            esac
+          done < reports/stock/tree.txt
+          grep -nE 'mt6768|of_device_id|of_match_table|msdc_of_ids|mtk_mmc_compatible' reports/donor/drivers/mmc/host/mtk-mmc.c > reports/donor/matches.txt
+          grep -nE 'MMC.*MTK|MTK.*MMC|mtk-mmc' reports/donor/drivers/mmc/host/{Kconfig,Makefile} > reports/donor/kbuild.txt
+          cat reports/donor/matches.txt reports/donor/kbuild.txt
+          printf '%s\n' 'Vendor MSDC source inventory only. No DT binding, MMIO programming or physical boot authorized.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-msdc-vendor-source-NOT-FLASHABLE
+          path: reports/

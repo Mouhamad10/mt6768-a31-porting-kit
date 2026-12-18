@@ -1,0 +1,102 @@
+name: A31 charger stock and native power supply enum contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-charger-enum-contract.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-bootdevice-source-NOT-FLASHABLE
+          run-id: 49501324906
+          github-token: ${{ github.token }}
+          path: native
+      - name: Compare real enum values before designing charger translation
+        run: |
+          set -euo pipefail
+          (cd native && sha256sum -c SHA256SUMS)
+          mkdir -p reports/charger-enum-contract
+          git init stock
+          git -C stock remote add origin https://github.com/Mouhamad10/SM-A315F.git
+          git -C stock sparse-checkout init --cone
+          git -C stock sparse-checkout set include/linux arch/arm64/configs drivers/battery/charger/s2mu106_charger
+          git -C stock fetch --no-tags --depth 1 --filter=blob:none origin 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          git -C stock checkout --detach FETCH_HEAD
+          test "$(git -C stock rev-parse HEAD)" = 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          test "$(git -C stock hash-object include/linux/power_supply.h)" = 700d55dc0878cb9ee03afd9225a5006735c4b2cf
+          test "$(git -C stock hash-object arch/arm64/configs/a31_defconfig)" = 9849f31fc26d57dd1ecb7fd448ad83d182d6a98b
+          tar -xOf native/a31-linux-6.6-bootdevice-source.tar.gz include/linux/power_supply.h > native/power_supply.h
+          python3 - <<'PY'
+          import hashlib,json,re,subprocess
+          from pathlib import Path
+          out=Path("reports/charger-enum-contract")
+          def values(label,header,config):
+              raw=header.read_text()
+              raw=re.sub(r"/\*[\s\S]*?\*/|//[^\n]*","",raw)
+              # Preserve conditional branches between the first status enum
+              # and the complete supply type enum, including the stock
+              # alternative health layouts. Never invent missing constants.
+              first=re.search(r"\benum\s*\{\s*POWER_SUPPLY_STATUS_UNKNOWN",raw)
+              last=re.search(r"\benum\s+power_supply_type\s*\{[^{}]*\};",raw)
+              assert first and last and first.start()<last.end(),label
+              segment=raw[first.start():last.end()]
+              definitions=[]
+              cfg=dict(line.split("=",1) for line in config.read_text().splitlines() if line.startswith("CONFIG_") and "=" in line)
+              for key in sorted(set(re.findall(r"\bCONFIG_[A-Z0-9_]+\b",segment))):
+                  val=cfg.get(key)
+                  if val=="y": definitions.append("#define "+key+" 1")
+                  elif val=="m": definitions.append("#define "+key+"_MODULE 1")
+              if label=="stock":
+                  assert cfg.get("CONFIG_BATTERY_SAMSUNG")=="y"
+                  assert cfg.get("CONFIG_SSDEV_IN_MTK") not in ("y","m")
+              src="\n".join(definitions)+"\n"+segment+"\n"
+              pre=subprocess.run(["cc","-E","-P","-x","c","-"],input=src,text=True,capture_output=True,check=True).stdout
+              names=sorted(set(re.findall(r"\bPOWER_SUPPLY_(?:STATUS|CHARGE_TYPE|HEALTH|PROP|TYPE)_[A-Z0-9_]+\b",pre)))
+              assert len(names)>70
+              generated='#include <stdio.h>\n'+pre+'\nint main(void){\n'
+              for n in names:
+                  generated+='printf("'+n+' %d\\n", (int)'+n+');\n'
+              generated+="return 0;\n}\n"
+              c=out/(label+"-enum-probe.c")
+              c.write_text(generated)
+              exe=Path("/tmp/a31-"+label+"-enum-probe")
+              subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",str(c),"-o",str(exe)],check=True)
+              result={k:int(v) for k,v in (line.split() for line in subprocess.check_output([str(exe)],text=True).splitlines())}
+              assert len(result)==len(names)
+              return result,hashlib.sha256(header.read_bytes()).hexdigest()
+          stock,stock_sha=values("stock",Path("stock/include/linux/power_supply.h"),Path("stock/arch/arm64/configs/a31_defconfig"))
+          native,native_sha=values("native",Path("native/power_supply.h"),Path("native/kernel.config"))
+          charger=Path("stock/drivers/battery/charger/s2mu106_charger/s2mu106_charger.c").read_text()
+          used=sorted(set(re.findall(r"\bPOWER_SUPPLY_(?:STATUS|CHARGE_TYPE|HEALTH|PROP|TYPE)_[A-Z0-9_]+\b",charger)))
+          groups=("STATUS","CHARGE_TYPE","HEALTH","PROP","TYPE")
+          def group(n):
+              return next((g for g in groups if n.startswith("POWER_SUPPLY_"+g+"_")),None)
+          rows=[]
+          for name in used:
+              s,n=stock.get(name),native.get(name)
+              aliases=[k for k,v in native.items() if s is not None and v==s and group(k)==group(name) and k!=name]
+              rows.append({"identifier":name,"stock_value":s,"native_value":n,"same_numeric_id":s is not None and s==n,"stock_id_collides_with_native":aliases})
+          missing=[r["identifier"] for r in rows if r["stock_value"] is not None and r["native_value"] is None]
+          shifted=[r["identifier"] for r in rows if r["stock_value"] is not None and r["native_value"] is not None and not r["same_numeric_id"]]
+          assert "POWER_SUPPLY_PROP_CHARGE_OTG_CONTROL" in missing
+          assert "POWER_SUPPLY_PROP_INPUT_VOLTAGE_REGULATION" in missing
+          assert shifted
+          report={"stock_header_sha256":stock_sha,"native_header_sha256":native_sha,"stock_values":stock,"native_values":native,"charger_identifiers":rows,"stock_only":missing,"numeric_shift":shifted,"direct_numeric_translation_allowed":False,"driver_activation_allowed":False,"physical_boot_verified":False,"flashable":False,"scope":"Compiled enum declarations using A31 stock defconfig and matching native config; no kernel code, charging controls, register writes or policy changes. Enum names and numeric values alone do not prove semantics."}
+          (out/"contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps({"stock_only":missing,"numeric_shift":shifted,"used_identifiers":len(used)},indent=2))
+          PY
+          (cd reports/charger-enum-contract && sha256sum *.c *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-charger-enum-contract-NOT-FLASHABLE
+          path: reports/charger-enum-contract/

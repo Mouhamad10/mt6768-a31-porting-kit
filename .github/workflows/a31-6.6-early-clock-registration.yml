@@ -1,0 +1,157 @@
+name: A31 early clock registration and ownership gate
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_early_clock_registration.inc.c
+      - .github/workflows/a31-6.6-early-clock-registration.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  clock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-samsung-modules-NOT-FLASHABLE
+          run-id: 49373238805
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-native-eint-NOT-FLASHABLE
+          run-id: 49377401340
+          github-token: ${{ github.token }}
+          path: board
+      - name: Verify current board and build source
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          for artifact in baseline board; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          cmp baseline/unified-gpio.patch board/unified-gpio.patch
+          PYTHONPATH=tools python3 - <<'PY'
+          from pathlib import Path
+          import json,hashlib
+          from a31_66_dtb_boot_deps import Fdt,audit
+          d=Path("board/mt6768-a31-native-eint-candidate.dtb")
+          contract=json.loads(Path("board/contract.json").read_text())
+          assert hashlib.sha256(d.read_bytes()).hexdigest()==contract["output_sha256"]
+          f=Fdt(d)
+          assert f.strings("/","compatible")[0]=="samsung,a31"
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          assert audit(f)["summary"]["pass"]
+          PY
+          git init native
+          git -C native remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C native fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C native checkout --detach FETCH_HEAD
+          test "$(git -C native rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C native apply --check "$PWD/baseline/unified-gpio.patch"
+          git -C native apply --index "$PWD/baseline/unified-gpio.patch"
+      - name: Test registration guard and provider order using the exact C fragment
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          src=Path("tools/a31_66_early_clock_registration.inc.c").read_text()
+          fragment="\n".join(x for x in src.splitlines() if not x.startswith("#include"))
+          harness=r'''
+          #include <assert.h>
+          #include <stdbool.h>
+          #include <stddef.h>
+          #include <stdio.h>
+          #include <string.h>
+          #define CONFIG_A31_MT6768_CLOCK_BRINGUP 1
+          #define __init
+          #define arch_initcall(x)
+          #define ENODEV 19
+          #define ARRAY_SIZE(x) (sizeof(x)/sizeof((x)[0]))
+          struct device_node { int unused; };
+          struct platform_driver { int id; };
+          static struct platform_driver a31_apmixed_driver={1},a31_top_driver={2},a31_infra_driver={3};
+          static struct device_node root;
+          static int board_ok,root_exists,ownership,ret,node_get_count,node_put_count,regs;
+          static bool of_machine_is_compatible(const char *s) {assert(!strcmp(s,"samsung,a31"));return board_ok;}
+          static struct device_node *of_find_node_by_path(const char *s) {assert(!strcmp(s,"/"));node_get_count++;return root_exists?&root:NULL;}
+          static bool of_property_read_bool(struct device_node *n,const char *s) {assert(n==&root);assert(!strcmp(s,"samsung,a31-clock-ownership-reviewed"));return ownership;}
+          static void of_node_put(struct device_node *n) {assert(n==&root);node_put_count++;}
+          static int platform_register_drivers(struct platform_driver * const *d,size_t n) {assert(n==3);for(size_t i=0;i<n;i++)assert(d[i]->id==(int)i+1);regs++;return ret;}
+          '''
+          checks=r'''
+          int main(void) {
+              int cases=0;
+              for(board_ok=0;board_ok<2;board_ok++)
+              for(root_exists=0;root_exists<2;root_exists++)
+              for(ownership=0;ownership<2;ownership++)
+              for(ret=-5;ret<=0;ret+=5) {
+                  node_get_count=node_put_count=regs=0;
+                  int expected=!board_ok?0:!root_exists?-ENODEV:!ownership?0:ret;
+                  assert(a31_early_clock_init()==expected);
+                  assert(node_get_count==board_ok);
+                  assert(node_put_count==(board_ok&&root_exists));
+                  assert(regs==(board_ok&&root_exists&&ownership));
+                  cases++;
+              }
+              printf("PASS: %d registration guard, provider order and error propagation cases\n",cases);
+          }
+          '''
+          Path("reports/registration-test.c").write_text(harness+fragment+"\n"+checks)
+          PY
+          cc -std=c11 -Wall -Wextra -Werror reports/registration-test.c -o /tmp/a31-clock-registration-test
+          /tmp/a31-clock-registration-test | tee reports/host-test.log
+      - name: Integrate optional registration and compile default and opt-in ARM64 objects
+        run: |
+          set -euo pipefail
+          dir=drivers/clk/mediatek
+          src="$dir/clk-a31-mt6768-candidate.c"
+          test -s "native/$src"
+          ! grep -F 'a31_early_clock_init' "native/$src"
+          cat tools/a31_66_early_clock_registration.inc.c >> "native/$src"
+          cat >> "native/$dir/Kconfig" <<'EOF'
+
+          config A31_MT6768_CLOCK_BRINGUP
+              bool "Experimental A31 MT6768 early clock registration"
+              depends on ARCH_MEDIATEK && COMMON_CLK_MEDIATEK=y
+              default n
+              help
+                Compile the early APMIXED, TOP and INFRA driver registration.
+                Requires explicit board identity and reviewed DT ownership.
+                Not validated on physical hardware.
+          EOF
+          git -C native diff --binary > reports/early-clock-registration.patch
+          test "$(git -C native diff --name-only | wc -l)" -eq 2
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves
+          cp baseline/kernel.config native/.config
+          make -C native ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx '# CONFIG_A31_MT6768_CLOCK_BRINGUP is not set' native/.config
+          obj="$dir/clk-a31-mt6768-candidate.o"
+          make -C native ARCH=arm64 LLVM=1 -j2 "$obj"
+          llvm-nm "native/$obj" > reports/default.symbols
+          ! grep -E 'a31_early_clock_init|__platform_register_drivers' reports/default.symbols
+          cp native/.config reports/default.config
+          native/scripts/config --file native/.config -e A31_MT6768_CLOCK_BRINGUP
+          make -C native ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx CONFIG_A31_MT6768_CLOCK_BRINGUP=y native/.config
+          make -C native ARCH=arm64 LLVM=1 -j2 "$obj"
+          llvm-nm "native/$obj" > reports/opt-in.symbols
+          grep -E 'a31_early_clock_init' reports/opt-in.symbols
+          grep -E '__platform_register_drivers' reports/opt-in.symbols
+          llvm-readelf -h "native/$obj" | grep -E 'Machine:.*AArch64'
+          cp native/.config reports/opt-in.config
+          cp "native/$src" "native/$obj" reports/
+          printf '%s\n' 'Default disabled; current DT lacks ownership authorization; no live provider registration or hardware validation. NOT FLASHABLE.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-early-clock-registration-NOT-FLASHABLE
+          path: reports/

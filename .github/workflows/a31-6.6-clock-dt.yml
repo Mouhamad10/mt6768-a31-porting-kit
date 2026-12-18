@@ -1,0 +1,80 @@
+name: A31 clock DT identity and storage ancestry
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_clock_dt_identity.py
+      - tools/a31_66_storage_clock_closure.py
+      - .github/workflows/a31-6.6-clock-dt.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-eint-irq-candidate-NOT-FLASHABLE
+          run-id: 49159115163
+          github-token: ${{ github.token }}
+          path: irq
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-fixed-NOT-FLASHABLE
+          run-id: 49165990430
+          github-token: ${{ github.token }}
+          path: clocks
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-msdcpll-NOT-FLASHABLE
+          run-id: 49167411347
+          github-token: ${{ github.token }}
+          path: msdcpll
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-dt-NOT-FLASHABLE
+          run-id: 49167321248
+          github-token: ${{ github.token }}
+          path: prior-audit
+      - name: Stage A31 root identity and audit storage dependency closure
+        run: |
+          set -euo pipefail
+          for artifact in irq clocks; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          mkdir -p reports
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y device-tree-compiler
+          python3 tools/a31_66_clock_dt_identity.py irq/a31-eint-irq-candidate.dtb clocks/link/a31-clock-candidate.c clocks/mt6768-clk.h reports/a31-clock-identity-candidate.dtb reports/clock-ancestry.json
+          cat reports/clock-ancestry.json
+          dtc -q -I dtb -O dts -o reports/a31-clock-identity-candidate.dts reports/a31-clock-identity-candidate.dtb
+          python3 - <<'PY'
+          import json
+          r=json.load(open("reports/clock-ancestry.json"))
+          emmc=r["consumer_clock_paths"]["/mmc@11230000"]
+          assert emmc["source"]["unresolved_possible_parents"] == ["msdcpll"]
+          assert emmc["hclk"]["unresolved_possible_parents"] == []
+          assert emmc["source_cg"]["unresolved_possible_parents"] == ["msdcpll"]
+          assert emmc["crypto_clk"]["unresolved_possible_parents"] == ["msdcpll"]
+          assert not r["flashable"] and not r["provider_registered"]
+          PY
+      - name: Verify corrected storage clock ancestry without changing the DT
+        run: |
+          set -euo pipefail
+          for artifact in msdcpll prior-audit; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          cmp prior-audit/clock-ancestry.json reports/clock-ancestry.json
+          python3 tools/a31_66_storage_clock_closure.py clocks/link/a31-clock-candidate.c msdcpll/candidate.c clocks/mt6768-clk.h reports/clock-ancestry.json reports/storage-clock-closure.json
+          cat reports/storage-clock-closure.json
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-clock-dt-NOT-FLASHABLE
+          path: reports/

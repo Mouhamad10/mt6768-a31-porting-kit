@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * A31 fixed early-log reservations from the audited SM-A315F DTB/LK map.
+ *
+ * The Samsung log regions below are copied byte-for-byte from the working
+ * A315F donor DTB.  LK additionally reports the adjacent 0x4d010000 pstore
+ * allocation; expose that allocation through the native Linux ramoops binding
+ * instead of adding the legacy ramoops.* command-line parameters that are
+ * known to crash the old A31 kernel.
+ */
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	fragment@0 {
+		target-path = "/reserved-memory";
+
+		__overlay__ {
+			sec-log-reserve-memory@46c00000 {
+				reg = <0x0 0x46c00000 0x0 0x00200000>;
+			};
+
+			sec-lastklog@46e00000 {
+				reg = <0x0 0x46e00000 0x0 0x00200000>;
+			};
+
+			sec-logger-reserve-memory@47000000 {
+				reg = <0x0 0x47000000 0x0 0x00400000>;
+			};
+
+			sec-autocomment-reserve-memory@47400000 {
+				reg = <0x0 0x47400000 0x0 0x00010000>;
+			};
+
+			sec-extrainfo-reserve-memory@47410000 {
+				reg = <0x0 0x47410000 0x0 0x001f0000>;
+			};
+
+			sec-initlog-reserve-memory@47600000 {
+				reg = <0x0 0x47600000 0x0 0x00200000>;
+			};
+
+			ramoops@4d010000 {
+				compatible = "ramoops";
+				reg = <0x0 0x4d010000 0x0 0x000e0000>;
+				record-size = <0x00020000>;
+				console-size = <0x00040000>;
+				pmsg-size = <0x00040000>;
+				max-reason = <2>;
+				status = "okay";
+			};
+		};
+	};
+};

@@ -1,0 +1,76 @@
+name: A31 early-clock external owner source closure
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-clock-external-owners.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-early-clock-ownership-bindings-NOT-FLASHABLE
+          run-id: 49471996489
+          github-token: ${{ github.token }}
+          path: prior
+      - name: Resolve remaining ownership candidates in pinned external and stock trees
+        run: |
+          set -euo pipefail
+          (cd prior && sha256sum -c SHA256SUMS)
+          mkdir -p reports
+          checkout_pin() {
+            git init "$1"
+            git -C "$1" remote add origin "$2"
+            git -C "$1" fetch --no-tags --depth 1 origin "$3"
+            git -C "$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          checkout_pin modules https://gitlab.com/mt6768-dev/kernel-modules-6.6.git 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          checkout_pin connectivity https://gitlab.com/mt6768-dev/mt6768-connectivity-6.6.git f3da62423e7995232d9b07e22f3827829ee94615
+          checkout_pin stock https://github.com/Mouhamad10/SM-A315F.git 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          python3 - <<'PY'
+          import hashlib,json,re,subprocess
+          from pathlib import Path
+          prior=json.loads(Path("prior/ownership-bindings.json").read_text())
+          wanted=prior["no_literal_match"]
+          assert len(wanted)==7
+          matches={}
+          for label in ("modules","connectivity","stock"):
+              root=Path(label)
+              findings={}
+              for compatible in wanted:
+                  proc=subprocess.run(["git","-C",label,"grep","-l","-F",'"'+compatible+'"',"--","*.c","*.h","*.dts","*.dtsi"],capture_output=True,text=True)
+                  assert proc.returncode in (0,1),proc.stderr
+                  entries=[]
+                  for name in proc.stdout.splitlines():
+                      p=root/name
+                      if p.is_symlink():continue
+                      data=p.read_bytes()
+                      lines=data.decode(errors="replace").splitlines()
+                      hit=[{"line":i,"text":line.strip()} for i,line in enumerate(lines,1) if '"'+compatible+'"' in line]
+                      resource=[{"line":i,"text":line.strip()} for i,line in enumerate(lines,1) if re.search(r'\b(?:devm_platform_ioremap_resource|devm_ioremap_resource|of_iomap|ioremap|syscon_node_to_regmap|syscon_regmap_lookup_by_phandle|regmap_update_bits|request_mem_region|platform_driver_register|CLK_OF_DECLARE)\s*\(',line)]
+                      rules=[]
+                      for mf in (p.parent/"Makefile",p.parent/"Kbuild"):
+                          if mf.is_file():
+                              rules.extend(l.strip() for l in mf.read_text(errors="replace").splitlines() if p.stem+".o" in l)
+                      entries.append({"path":name,"sha256":hashlib.sha256(data).hexdigest(),"literal_matches":hit,"resource_api_sites":resource,"local_build_rules":rules})
+                  findings[compatible]=entries
+              matches[label]=findings
+          summary={k:{c:len(v) for c,v in entries.items()} for k,entries in matches.items()}
+          unresolved=[c for c in wanted if not any(any(e["path"].endswith(".c") for e in matches[k][c]) for k in matches)]
+          report={"dtb_sha256":prior["dtb_sha256"],"source_inventory":matches,"summary":summary,"no_c_literal_match":unresolved,"registration_allowed":False,"hardware_verified":False,"flashable":False,"note":"Source matches are candidate owners, not proof of runtime binding or safe register sharing. No MMIO writes or DT changes."}
+          Path("reports/external-owners.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps({"summary":summary,"no_c_literal_match":unresolved},indent=2))
+          PY
+          (cd reports && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-early-clock-external-owners-NOT-FLASHABLE
+          path: reports/

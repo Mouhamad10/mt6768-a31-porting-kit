@@ -1,0 +1,84 @@
+name: A31 RTC gauge NVMEM candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_rtc_nvmem.py
+      - .github/workflows/a31-6.6-rtc-nvmem.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-rtc-alarm-NOT-FLASHABLE
+          run-id: 49300118158
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-rtc-contract-NOT-FLASHABLE
+          run-id: 49298252931
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Reproduce pinned source and exercise NVMEM callback boundaries
+        run: |
+          set -euo pipefail
+          mkdir -p reports/test
+          for artifact in source baseline; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          grep -Fx 'PASS: 1024 RTC alarm enable preservation cases' source/test/after.log
+          python3 tools/a31_66_rtc_nvmem.py source reports/rtc-mt6397.c reports/test
+          grep -Fx 'PASS: 25650 RTC NVMEM range, mask and error cases' reports/test/nvmem-test.log
+          printf '%s  %s\n' ff04391f6a0182e279a8acc90835a26cfc7818960856f728e6bdb1096eb8a843 reports/rtc-mt6397.c | sha256sum -c -
+      - name: Compile board-gated gauge NVMEM on ARM64
+        run: |
+          set -euo pipefail
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel apply --check "$PWD/source/rtc-alarm.patch"
+          git -C kernel apply "$PWD/source/rtc-alarm.patch"
+          cmp kernel/drivers/rtc/rtc-mt6397.c source/rtc-mt6397.c
+          cmp kernel/include/linux/mfd/mt6397/rtc.h source/native/rtc.h
+          git -C kernel add drivers/rtc/rtc-mt6397.c
+          cp reports/rtc-mt6397.c kernel/drivers/rtc/rtc-mt6397.c
+          git -C kernel diff -- drivers/rtc/rtc-mt6397.c > reports/rtc-nvmem.patch
+          test -s reports/rtc-nvmem.patch
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves
+          cp baseline/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          for sym in RTC_DRV_MT6397 RTC_NVMEM NVMEM MFD_MT6397; do
+            grep -Fx "CONFIG_${sym}=y" kernel/.config
+          done
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C kernel ARCH=arm64 LLVM=1 -j2 drivers/rtc/rtc-mt6397.o 2>&1 | tee reports/build.log
+          cp kernel/drivers/rtc/rtc-mt6397.o reports/
+          llvm-readelf -h reports/rtc-mt6397.o > reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm reports/rtc-mt6397.o > reports/symbols.txt
+          for symbol in a31_rtc_nvram_read a31_rtc_nvram_write devm_rtc_nvmem_register; do
+            grep -Eq "[[:space:]]${symbol}$" reports/symbols.txt
+          done
+          cp kernel/drivers/rtc/class.c reports/rtc-class.c
+          cp kernel/drivers/nvmem/core.c reports/nvmem-core.c
+          printf '%s\n' 'Host callback tests and ARM64 object compile only. DT registration and PWRAP hardware not tested. SPAR0 remains read-only; no physical boot or flash claim.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-rtc-nvmem-NOT-FLASHABLE
+          path: reports/

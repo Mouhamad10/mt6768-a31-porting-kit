@@ -1,0 +1,91 @@
+name: A31 guarded PMIC warm probe compile
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-warm-probe.yml
+      - tools/a31_66_pwrap_warm_probe.py
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-guarded-match-NOT-FLASHABLE
+          run-id: 49536711281
+          github-token: ${{ github.token }}
+          path: wrapper
+      - name: Reconstruct exact guarded source and integrate warm probe
+        run: |
+          set -euo pipefail
+          for d in baseline wrapper; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p kernel-src evidence
+          tar -xzf baseline/source/a31-linux-6.6-legacy-hint-source.tar.gz -C kernel-src
+          cp baseline/kernel/kernel.config kernel-src/.config
+          for f in mt6768-pwrap-compile-candidate.patch mt6768-pwrap-descriptor-candidate.patch mt6768-pwrap-guarded-match.patch; do
+            (cd kernel-src && patch -p1 --batch < "../wrapper/$f")
+          done
+          python3 tools/a31_66_pwrap_warm_probe.py kernel-src/drivers/soc/mediatek/mtk-pmic-wrap.c evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt
+          import re,json
+          f=Fdt(Path("baseline/board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb"))
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          assert "samsung,a31-pwrap-handoff-reviewed" not in f.nodes["/pwrap@1000d000"]
+          source=Path("kernel-src/drivers/soc/mediatek/mtk-pmic-wrap.c").read_text()
+          table=re.search(r"mt6768_regs_candidate\[\]\s*=\s*\{(.*?)\};",source,re.S).group(1)
+          values={k:int(v,16) for k,v in re.findall(r"\[(PWRAP_\w+)\]\s*=\s*(0x[0-9a-fA-F]+)",table)}
+          expected={"PWRAP_MUX_SEL":0,"PWRAP_WRAP_EN":4,"PWRAP_WACS2_EN":0x90,"PWRAP_INIT_DONE2":0x94,"PWRAP_WACS2_RDATA":0xc24}
+          assert all(values.get(k)==v for k,v in expected.items()),(values,expected)
+          p=Path("evidence/manifest.json")
+          m=json.loads(p.read_text())
+          m["five_snapshot_offsets_verified"]=True
+          m["board_review_markers_absent"]=True
+          p.write_text(json.dumps(m,indent=2)+"\n")
+          PY
+      - name: Build and check guarded ARM64 object
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc
+          make -C kernel-src ARCH=arm64 LLVM=1 olddefconfig
+          cmp baseline/kernel/kernel.config kernel-src/.config
+          make -C kernel-src ARCH=arm64 LLVM=1 -j"$(nproc)" drivers/soc/mediatek/mtk-pmic-wrap.o 2>&1 | tee evidence/compile.log
+          cp kernel-src/drivers/soc/mediatek/mtk-pmic-wrap.o evidence/
+          llvm-readelf -h evidence/mtk-pmic-wrap.o > evidence/elf-header.txt
+          grep -E 'Machine:.*AArch64' evidence/elf-header.txt
+          python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          p=Path("evidence/manifest.json")
+          m=json.loads(p.read_text())
+          obj=Path("evidence/mtk-pmic-wrap.o").read_bytes()
+          assert b"A31 PWRAP handoff not ready:" in obj
+          m.update(arm64_compiled=True,object_sha256=hashlib.sha256(obj).hexdigest())
+          p.write_text(json.dumps(m,indent=2)+"\n")
+          print(json.dumps(m,indent=2))
+          PY
+      - name: Hash evidence
+        if: always()
+        run: |
+          mkdir -p evidence
+          (cd evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-pwrap-warm-probe-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

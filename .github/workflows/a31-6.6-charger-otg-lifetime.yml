@@ -1,0 +1,116 @@
+name: A31 charger OTG supply reference and error propagation
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-charger-otg-lifetime.yml
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify pinned charger and test isolated callback lifetime
+        run: |
+          set -euo pipefail
+          mkdir -p reports/charger-otg-lifetime
+          git init stock
+          git -C stock remote add origin https://github.com/Mouhamad10/SM-A315F.git
+          git -C stock sparse-checkout init --cone
+          git -C stock sparse-checkout set drivers/battery/charger/s2mu106_charger
+          git -C stock fetch --no-tags --depth 1 --filter=blob:none origin 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          git -C stock checkout --detach FETCH_HEAD
+          test "$(git -C stock rev-parse HEAD)" = 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          test "$(git -C stock hash-object drivers/battery/charger/s2mu106_charger/s2mu106_charger.c)" = 292bf40cf17ec63b1226af98dc561445f2e17c3d
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          out=Path("reports/charger-otg-lifetime")
+          p=Path("stock/drivers/battery/charger/s2mu106_charger/s2mu106_charger.c")
+          src=p.read_text()
+          start=src.index("static int s2mu106_otg_set_property(")
+          end=src.index("\n}\n",start)+3
+          before=src[start:end]
+          old='''\t\t\tret = power_supply_set_property(psy, POWER_SUPPLY_PROP_CHARGE_OTG_CONTROL, &value);
+          \t\t\tif (ret < 0)
+          \t\t\t\tpr_err("%s: Fail to execute property\\n", __func__);
+
+          \t\t\tpower_supply_changed(charger->psy_otg);'''
+          new='''\t\t\tret = power_supply_set_property(psy, POWER_SUPPLY_PROP_CHARGE_OTG_CONTROL, &value);
+          \t\t\tpower_supply_put(psy);
+          \t\t\tif (ret < 0) {
+          \t\t\t\tpr_err("%s: Fail to execute property\\n", __func__);
+          \t\t\t\treturn ret;
+          \t\t\t}
+
+          \t\t\tpower_supply_changed(charger->psy_otg);'''
+          assert before.count(old)==1
+          after=before.replace(old,new)
+          assert after.count("power_supply_get_by_name(")==after.count("power_supply_put(")==1
+          transformed=src[:start]+after+src[end:]
+          # No register programming, charging limits or policy change.
+          def reg_ops(s):
+              return [l for l in s.splitlines() if re.search(r"s2mu106_(?:read|write|update)_reg\(",l)]
+          assert reg_ops(src)==reg_ops(transformed)
+          (out/"before.c").write_text(src)
+          (out/"after.c").write_text(transformed)
+          harness=r'''
+          #include <assert.h>
+          #include <errno.h>
+          #include <stdio.h>
+          #include <string.h>
+          enum power_supply_property { POWER_SUPPLY_PROP_ONLINE, POWER_SUPPLY_PROP_CHARGE_OTG_CONTROL, OTHER };
+          union power_supply_propval { int intval; };
+          struct power_supply { int id; };
+          struct pdata { const char *charger_name; };
+          struct s2mu106_charger_data { struct pdata *pdata; struct power_supply *psy_otg; };
+          static struct power_supply otg={1}, target={2};
+          static struct pdata pdata={"charger"};
+          static struct s2mu106_charger_data charger={&pdata,&otg};
+          static int mfc_fw_update, available, injected, gets, put_count, calls, changed, requested;
+          #define pr_info(...) ((void)0)
+          #define pr_err(...) ((void)0)
+          static struct s2mu106_charger_data *power_supply_get_drvdata(struct power_supply *p) {assert(p==&otg);return &charger;}
+          static struct power_supply *power_supply_get_by_name(const char *n) {assert(!strcmp(n,"charger"));gets++;return available?&target:NULL;}
+          static int power_supply_set_property(struct power_supply *p,enum power_supply_property prop,const union power_supply_propval *v) {assert(p==&target&&prop==POWER_SUPPLY_PROP_CHARGE_OTG_CONTROL);calls++;requested=v->intval;return injected;}
+          static void power_supply_put(struct power_supply *p) {assert(p==&target);put_count++;}
+          static void power_supply_changed(struct power_supply *p) {assert(p==&otg);assert(put_count==1);changed++;}
+          '''
+          checks=r'''
+          int main(void) {
+              int cases=0;
+              for(int fw=0;fw<2;fw++)
+              for(int found=0;found<2;found++)
+              for(int err=0;err<2;err++)
+              for(int on=0;on<2;on++)
+              for(int valid=0;valid<2;valid++) {
+                  mfc_fw_update=fw;available=found;injected=err?-EIO:0;
+                  gets=put_count=calls=changed=0;requested=-1;
+                  union power_supply_propval v={.intval=on};
+                  int ret=s2mu106_otg_set_property(&otg,valid?POWER_SUPPLY_PROP_ONLINE:OTHER,&v);
+                  int active=valid&&!fw, call=active&&found;
+                  assert(gets==active&&calls==call&&put_count==call);
+                  assert(changed==(call&&!err));
+                  assert(requested==(call?on:-1));
+                  assert(ret==(!valid?-EINVAL:!active?0:!found?-EINVAL:injected));
+                  cases++;
+              }
+              printf("PASS: %d isolated callback reference and error cases\n",cases);
+          }
+          '''
+          (out/"test.c").write_text(harness+after+checks)
+          PY
+          cd reports/charger-otg-lifetime
+          diff -u --label a/s2mu106_charger.c --label b/s2mu106_charger.c before.c after.c > charger-otg-lifetime.patch || test "$?" -eq 1
+          cc -std=c11 -Wall -Wextra -Werror test.c -o /tmp/a31-otg-test
+          /tmp/a31-otg-test | tee test.log
+          printf '%s\n' 'Host callback test only. No charger ABI mapping, register access, ARM64 module, physical validation or flash permission.' > status.txt
+          sha256sum before.c after.c charger-otg-lifetime.patch test.c test.log status.txt > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-charger-otg-lifetime-NOT-FLASHABLE
+          path: reports/charger-otg-lifetime/

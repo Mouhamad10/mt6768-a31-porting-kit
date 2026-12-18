@@ -1,0 +1,62 @@
+name: A31 stock charger property ABI source inventory
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-charger-property-abi.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Locate original declarations and preserve exact source evidence
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          git init stock
+          git -C stock remote add origin https://github.com/Mouhamad10/SM-A315F.git
+          git -C stock fetch --no-tags --depth 1 origin 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          git -C stock checkout --detach FETCH_HEAD
+          test "$(git -C stock rev-parse HEAD)" = 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          git -C stock grep -n -E 'enum power_supply_lsi_property[[:space:]]*\{|POWER_SUPPLY_LSI_PROP_MIN[[:space:]]*=|POWER_SUPPLY_LSI_PROP_PM_FACTORY[[:space:]]*[,=]|POWER_SUPPLY_LSI_PROP_PM_VCHGIN[[:space:]]*[,=]|POWER_SUPPLY_PROP_CHARGE_OTG_CONTROL[[:space:]]*[,=]' -- '*.h' > reports/stock-declarations.txt || test "$?" -eq 1
+          cat reports/stock-declarations.txt
+          git init donor
+          git -C donor remote add origin https://gitlab.com/mt6768-dev/kernel-modules-6.6.git
+          git -C donor fetch --no-tags --depth 1 origin 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          git -C donor grep -n -E 'enum power_supply_lsi_property[[:space:]]*\{|POWER_SUPPLY_LSI_PROP_MIN[[:space:]]*=|POWER_SUPPLY_LSI_PROP_PM_FACTORY[[:space:]]*[,=]|POWER_SUPPLY_LSI_PROP_PM_VCHGIN[[:space:]]*[,=]|POWER_SUPPLY_PROP_CHARGE_OTG_CONTROL[[:space:]]*[,=]' -- '*.h' > reports/donor-declarations.txt || test "$?" -eq 1
+          cat reports/donor-declarations.txt
+          python3 - <<'PY'
+          import json,re,hashlib
+          from pathlib import Path
+          stock=Path("stock")
+          charger=stock/"drivers/battery/charger/s2mu106_charger"
+          identifiers=sorted(set(re.findall(r"\bPOWER_SUPPLY_(?:LSI_PROP|EXT_PROP|PROP)_[A-Z0-9_]+\b","\n".join(p.read_text() for p in charger.glob("*.c")))))
+          evidence={}
+          for label in ("stock","donor"):
+              root=Path(label)
+              lines=Path("reports/"+label+"-declarations.txt").read_text().splitlines()
+              paths=sorted({line.split(":",1)[0] for line in lines})
+              evidence[label]=[]
+              for p in paths:
+                  data=(root/p).read_bytes()
+                  target=Path("reports/source")/label/p
+                  target.parent.mkdir(parents=True,exist_ok=True)
+                  target.write_bytes(data)
+                  evidence[label].append({"path":p,"sha256":hashlib.sha256(data).hexdigest()})
+          report={"used_property_identifiers":identifiers,"declaration_sources":evidence,"stock_lsi_enum_found":any("enum power_supply_lsi_property" in l for l in Path("reports/stock-declarations.txt").read_text().splitlines()),"abi_mapping_validated":False,"runtime_verified":False,"flashable":False}
+          Path("reports/property-inventory.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-charger-property-abi-evidence-NOT-FLASHABLE
+          path: reports/

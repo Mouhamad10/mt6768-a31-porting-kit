@@ -1,0 +1,91 @@
+name: A31 matched delivery persistent boot diagnostics
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-matched-ramoops-contract.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-matched-kernel-source-modules-NOT-FLASHABLE
+          run-id: 49502940546
+          github-token: ${{ github.token }}
+          path: kernel
+      - name: Validate persistent crash log geometry and compiled pstore components
+        run: |
+          set -euo pipefail
+          mkdir -p reports/matched-ramoops
+          (cd kernel && sha256sum -c SHA256SUMS)
+          sudo apt-get update
+          sudo apt-get install -y device-tree-compiler
+          PYTHONPATH=tools python3 - <<'PY'
+          from pathlib import Path
+          import hashlib,json,struct
+          from a31_66_dtb_boot_deps import Fdt
+          from a31_66_reserved_memory import audit
+          from a31_66_boot_config import parse_config
+          root=Path("kernel")
+          dtb=root/"board/a31-bootdevice-name-candidate.dtb"
+          blob=dtb.read_bytes()
+          contract=json.loads((root/"board/contract.json").read_text())
+          assert hashlib.sha256(blob).hexdigest()==contract["dtb_sha256"]
+          f=Fdt(dtb)
+          assert f.strings("/","compatible")[0]=="samsung,a31"
+          mem=audit(dtb)
+          Path("reports/matched-ramoops/reserved-memory.json").write_text(json.dumps(mem,indent=2)+"\n")
+          nodes=[n for n,p in f.nodes.items() if b"ramoops" in p.get("compatible",b"").split(b"\0")]
+          assert len(nodes)==1,nodes
+          node=nodes[0]
+          p=f.nodes[node]
+          assert node=="/reserved-memory/ramoops@4d010000",node
+          assert p.get("status",b"okay\0") in (b"okay\0",b"ok\0")
+          regs=f.cells(node,"reg")
+          assert len(regs)==4
+          base=(regs[0]<<32)|regs[1]
+          size=(regs[2]<<32)|regs[3]
+          assert base==0x4d010000 and size>0
+          fields={}
+          for key in ("record-size","console-size","ftrace-size","pmsg-size","ecc-size","mem-type","max-reason"):
+              if key in p:
+                  cells=f.cells(node,key)
+                  assert len(cells)==1,(key,cells)
+                  fields[key]=cells[0]
+          for key in ("record-size","console-size","pmsg-size","ftrace-size"):
+              n=fields.get(key,0)
+              assert n<=size and (n==0 or n&(n-1)==0),(key,n)
+          reserved=sum(fields.get(k,0) for k in ("console-size","ftrace-size","pmsg-size"))
+          assert reserved<=size
+          record=fields.get("record-size",0)
+          records=(size-reserved)//record if record else 0
+          config=parse_config((root/"kernel/kernel.config").read_text())
+          requirements=("CONFIG_PSTORE","CONFIG_PSTORE_RAM","CONFIG_PSTORE_CONSOLE","CONFIG_PSTORE_PMSG")
+          configs={k:config.get(k,"absent") for k in requirements}
+          missing=[k for k,v in configs.items() if v!="y"]
+          symbols={l.split()[-1] for l in (root/"kernel/System.map").read_text().splitlines() if len(l.split())>=3}
+          expected=("ramoops_probe","persistent_ram_new","pstore_register")
+          linked={s:s in symbols or any(x.startswith(s+".") for x in symbols) for s in expected}
+          ready=not missing and all(linked.values()) and mem["ready"] and fields.get("console-size",0)>0 and fields.get("pmsg-size",0)>0 and records>0
+          report={"kernel_run":49502940546,"dtb_sha256":contract["dtb_sha256"],"node":node,"base":hex(base),"bytes":size,"properties":fields,"estimated_dmesg_records":records,"built_in_config":configs,"missing_builtin":missing,"linked_symbols":linked,"fixed_reservations_pass":mem["ready"],"static_diagnostics_ready":ready,"physical_persistence_verified":False,"flashable":False}
+          Path("reports/matched-ramoops/ramoops-contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert ready, "Persistent diagnostics are not yet statically complete"
+          PY
+      - name: Hash diagnostic results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports/matched-ramoops && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-matched-ramoops-contract-NOT-FLASHABLE
+          path: reports/matched-ramoops/

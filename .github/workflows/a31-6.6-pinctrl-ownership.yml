@@ -1,0 +1,80 @@
+name: A31 pinctrl MMIO consumer source evidence
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pinctrl-ownership.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-rtc-btf-NOT-FLASHABLE
+          run-id: 49304056593
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Obtain exact source trees without donor binary payloads
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          (cd baseline && sha256sum -c SHA256SUMS)
+          fetch_tree() {
+            git init "$1"
+            git -C "$1" remote add origin "$2"
+            git -C "$1" fetch --depth=1 --filter=blob:none origin "$3"
+            test "$(git -C "$1" rev-parse FETCH_HEAD)" = "$3"
+          }
+          fetch_tree native https://gitlab.com/mt6768-dev/kernel-6.6.git 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          fetch_tree donor https://gitlab.com/mt6768-dev/kernel-modules-6.6.git 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          fetch_tree stock https://github.com/Mouhamad10/SM-A315F.git 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          for tree in native donor stock; do
+            git -C "$tree" rev-parse FETCH_HEAD > "reports/$tree.commit"
+            git -C "$tree" ls-tree -r --name-only FETCH_HEAD | grep -Ei '(^|/)([^/]*(scp.?dvfs|pinctrl.*6768|gpio.*6768|iocfg)[^/]*\.(c|h|dts|dtsi)|gpiolib-devres\.c|syscon\.c)$' > "reports/$tree.paths" || test "$?" = 1
+          done
+      - name: Find direct resource consumers and preserve exact source for review
+        run: |
+          set -euo pipefail
+          pattern='"mediatek,(iocfg_(lt|lm|lb|bl|rm|rb|rt|tl|[0-5])|gpio|scp_dvfs|mt6768-pinctrl|mt6983-eint)"'
+          for tree in native donor stock; do
+            git -C "$tree" grep -n -E "$pattern" FETCH_HEAD -- '*.c' '*.h' > "reports/$tree.compatible-hits.txt" || test "$?" = 1
+            git -C "$tree" grep -n -E 'syscon_regmap_lookup_by_phandle[^;]*"gpio"|of_parse_phandle[^;]*"gpio"' FETCH_HEAD -- '*.c' '*.h' > "reports/$tree.gpio-phandle-hits.txt" || test "$?" = 1
+            mkdir -p "reports/$tree"
+            while IFS= read -r p; do
+              case "$p" in
+                *scp*dvfs*.c|*scp*dvfs*.h|*pinctrl*6768*.c|*pinctrl*6768*.h|*/syscon.c)
+                  mkdir -p "reports/$tree/$(dirname "$p")"
+                  git -C "$tree" show "FETCH_HEAD:$p" > "reports/$tree/$p"
+                  ;;
+              esac
+            done < "reports/$tree.paths"
+          done
+          grep -E '^CONFIG_(PINCTRL|GPIO|MFD_SYSCON|MTK.*SCP|MTK.*DVFS|MTK.*EINT)' baseline/kernel.config > reports/native-config.txt || test "$?" = 1
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          result={}
+          for tree in ("native","donor","stock"):
+              result[tree]={k:len(Path(f"reports/{tree}.{k}.txt").read_text().splitlines()) for k in ("compatible-hits","gpio-phandle-hits")}
+          result["interpretation"]="Textual matches are candidate consumers, not proof of runtime binding or absence of indirect register access."
+          result["hardware_verified"]=False
+          result["registration_allowed"]=False
+          Path("reports/contract.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(result)
+          PY
+      - name: Hash evidence
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-pinctrl-ownership-evidence-NOT-FLASHABLE
+          path: reports/

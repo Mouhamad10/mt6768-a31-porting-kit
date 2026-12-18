@@ -1,0 +1,130 @@
+name: A31 unified root identity and provider contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-unified-board-identity.yml
+      - kernel/a31-6.6/dts/a31-root-identity.dts
+permissions:
+  contents: read
+  actions: read
+jobs:
+  board:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-gpio-NOT-FLASHABLE
+          run-id: 49366325055
+          github-token: ${{ github.token }}
+          path: image
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-board-NOT-FLASHABLE
+          run-id: 49370296481
+          github-token: ${{ github.token }}
+          path: board
+      - name: Verify source and configuration identity across successful runs
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          for artifact in image board; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          cmp image/kernel.config board/kernel.config
+          cmp image/unified-gpio.patch board/unified-gpio.patch
+          gzip -dc image/Image.gz | cmp - image/Image
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y device-tree-compiler
+      - name: Correct only composed root compatible and validate driver guard inputs
+        run: |
+          set -euo pipefail
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,subprocess,copy
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,optional_strings,optional_cells,audit
+          src=Path("board/dt/mt6768-a31-boot-composed.dtb")
+          dst=Path("reports/mt6768-a31-identity-candidate.dtb")
+          before=Fdt(src)
+          old=before.strings("/","compatible")
+          assert "mediatek,mt6768" in [x.lower() for x in old], old
+          assert before.strings("/","model")==["Samsung Galaxy A31"]
+          assert len(old)==len(set(old))
+          new=["samsung,a31"]+[x for x in old if x!="samsung,a31"]
+          # Generate an independent overlay; do not change any consumer, MMIO,
+          # power or driver-registration property.
+          assert all(all(c.isalnum() or c in ",._+-" for c in x) for x in new)
+          dts=Path("reports/root-identity.dts")
+          dtbo=Path("reports/root-identity.dtbo")
+          # Compile the tracked source instead of an ephemeral generated overlay.
+          dts.write_bytes(Path("kernel/a31-6.6/dts/a31-root-identity.dts").read_bytes())
+          subprocess.run(["dtc","-@","-I","dts","-O","dtb","-o",str(dtbo),str(dts)],check=True)
+          subprocess.run(["fdtoverlay","-i",str(src),"-o",str(dst),str(dtbo)],check=True)
+          after=Fdt(dst)
+          expected=copy.deepcopy(before.nodes)
+          expected["/"]["compatible"]=b"".join(x.encode("ascii")+b"\x00" for x in new)
+          assert after.nodes==expected, "unexpected DT mutation"
+          assert audit(before)==audit(after)
+          assert audit(after)["summary"]["pass"]
+          assert after.strings("/","compatible")[0]=="samsung,a31"
+          providers={"mediatek,topckgen":0x10000000,"mediatek,infracfg_ao":0x10001000,"mediatek,apmixed":0x1000c000,"mediatek,pericfg":0x10003000}
+          records=[]
+          for compat,base in providers.items():
+              matches=[n for n in after.nodes if compat in optional_strings(after,n,"compatible")]
+              rec={"compatible":compat,"paths":matches,"expected_base":hex(base)}
+              if len(matches)==1:
+                  node=matches[0]
+                  parent=node.rsplit("/",1)[0] or "/"
+                  ac=optional_cells(after,parent,"#address-cells") or [2]
+                  sc=optional_cells(after,parent,"#size-cells") or [1]
+                  reg=optional_cells(after,node,"reg")
+                  def number(v):
+                      out=0
+                      for x in v: out=(out<<32)|x
+                      return out
+                  if len(ac)==len(sc)==1 and ac[0] in (1,2) and sc[0] in (1,2) and len(reg)>=ac[0]+sc[0]:
+                      rec["base"]=hex(number(reg[:ac[0]]))
+                      rec["size"]=hex(number(reg[ac[0]:ac[0]+sc[0]]))
+                  rec["syscon"]="syscon" in optional_strings(after,node,"compatible")
+                  rec["clock_cells"]=optional_cells(after,node,"#clock-cells")
+                  rec["status"]=optional_strings(after,node,"status")
+              rec["static_guard_inputs_match"]=(len(matches)==1 and rec.get("base")==hex(base) and rec.get("size")=="0x1000" and rec.get("syscon") is True and rec.get("clock_cells")==[1] and rec.get("status") in ([],["okay"],["ok"]))
+              records.append(rec)
+          sha=lambda p:hashlib.sha256(Path(p).read_bytes()).hexdigest()
+          report={"old_compatible":old,"new_compatible":new,"root_only_change":True,"identity_changed":old!=new,"source_patch_sha256":sha("image/unified-gpio.patch"),"config_sha256":sha("image/kernel.config"),"image_sha256":sha("image/Image"),"input_dtb_sha256":sha(src),"output_dtb_sha256":sha(dst),"providers":records,"provider_registration_verified":False,"hardware_verified":False,"flashable":False}
+          Path("reports/contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          cp image/unified-gpio.patch image/kernel.config image/source-lock.txt reports/
+          printf '%s\n' 'Root identity correction on candidate DT only. No provider enabled or registered; not a physical boot result. NOT FLASHABLE.' > reports/status.txt
+      - name: Check candidate size budget against exact stock A315F header metadata
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          stock=json.loads(Path("sources/a31-stock-boot-a315fxxu5dxj1.json").read_text())
+          assert stock["device"]=="SM-A315F" and stock["header_version"]==2 and stock["page_size"]==2048
+          assert stock["dt_entry_count"]==1 and stock["partition_size"]==33554432
+          page=stock["page_size"]
+          align=lambda size:((size+page-1)//page)*page
+          image=Path("image/Image.gz")
+          dtb=Path("reports/mt6768-a31-identity-candidate.dtb")
+          size=page+align(image.stat().st_size)+align(stock["ramdisk_size"])+align(64+dtb.stat().st_size)
+          report={"device":stock["device"],"kernel_gzip_bytes":image.stat().st_size,"stock_ramdisk_bytes":stock["ramdisk_size"],"dtb_bytes":dtb.stat().st_size,"boot_components_aligned_bytes":size,"partition_bytes":stock["partition_size"],"remaining_before_trailer_signature_padding_bytes":stock["partition_size"]-size,"physical_boot_verified":False,"signed_container_verified":False,"flashable":False}
+          assert size<stock["partition_size"],report
+          Path("reports/boot-size-budget.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+      - name: Hash output
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-root-identity-NOT-FLASHABLE
+          path: reports/

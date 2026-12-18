@@ -1,0 +1,123 @@
+name: A31 native display dependency closure
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-display-symbol-closure.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-native-storage-image-NOT-FLASHABLE
+          run-id: 49565450105
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-native-dsi-compile-NOT-FLASHABLE
+          run-id: 49584073396
+          github-token: ${{ github.token }}
+          path: dsi
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-ea8076-combined-NOT-FLASHABLE
+          run-id: 49576513441
+          github-token: ${{ github.token }}
+          path: panel
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-native-drm-core-NOT-FLASHABLE
+          run-id: 49587148861
+          github-token: ${{ github.token }}
+          path: core
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-display-symbol-closure-NOT-FLASHABLE
+          run-id: 49584803424
+          github-token: ${{ github.token }}
+          path: previous
+      - name: Map actual display object references to linked baseline and native providers
+        run: |
+          set -euo pipefail
+          for d in baseline dsi panel core previous; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          sudo apt-get update
+          sudo apt-get install -y llvm
+          mkdir evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import collections,json,re,subprocess
+          from pathlib import Path
+          from a31_66_sources import load_manifest,materialize
+          paths=[Path("dsi/mtk_dsi.o"),Path("dsi/mtk_mipi_tx.o"),Path("panel/a31-ea8076-components.o")]
+          core=sorted(Path("core").glob("*.o"))
+          assert {p.name for p in core}=={"mtk_drm_drv.o","mtk_drm_crtc.o","mtk_drm_ddp_comp.o","mtk_drm_helper.o","mtk_panel_ext.o","mtk_disp_notify.o","mtk_debug.o"}
+          paths+=core
+          for p in paths: assert p.is_file(),p
+          base={}
+          for line in Path("baseline/System.map").read_text().splitlines():
+              fields=line.split()
+              if len(fields)==3:
+                  _,kind,name=fields
+                  if kind.isupper(): base[name]=kind
+          provided=collections.defaultdict(list)
+          required={}
+          for p in paths:
+              defined=subprocess.check_output(["llvm-nm","--defined-only","--extern-only",str(p)],text=True)
+              for l in defined.splitlines():
+                  f=l.split()
+                  if len(f)>=3: provided[f[-1]].append(p.name)
+              undefined=subprocess.check_output(["llvm-nm","--undefined-only",str(p)],text=True)
+              required[p.name]=sorted({l.split()[-1] for l in undefined.splitlines() if l.split() and l.split()[0]=="U"})
+          missing=sorted({s for needs in required.values() for s in needs if s not in provided and s not in base})
+          assert "mtk_smi_dbg_hang_detect" in required["mtk_dsi.o"]
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"]=="kernel-modules-6.6"]
+          assert len(selected)==1
+          materialize(selected,Path("source-bundle"))
+          donor=Path("source-bundle/kernel-modules-6.6")
+          # Use source exports to find native provider files in one grep pass.
+          exports=subprocess.run(["git","-C",str(donor),"grep","-n","-E",r"EXPORT_SYMBOL(_GPL|_NS|_NS_GPL)?\s*\(","--","*.c","*.h"],capture_output=True,text=True,check=True)
+          owners=collections.defaultdict(list)
+          missing_set=set(missing)
+          old=set(json.loads(Path("previous/display-symbol-closure.json").read_text())["missing"])
+          assert len(old)==142
+          closed=sorted(old-missing_set)
+          newly_exposed=sorted(missing_set-old)
+          for row in exports.stdout.splitlines():
+              path,line,code=row.split(":",2)
+              m=re.search(r"EXPORT_SYMBOL(?:_GPL|_NS|_NS_GPL)?\s*\(\s*(\w+)",code)
+              if m and m.group(1) in missing_set:
+                  owners[m.group(1)].append({"path":path,"line":int(line)})
+          # A matching source export is a candidate, not proof of linkability.
+          report={"objects":{p:{"required":needs,"companion":[s for s in needs if s in provided],"baseline_global":[s for s in needs if s not in provided and s in base],"unresolved":[s for s in needs if s in missing_set]} for p,needs in required.items()},"missing":missing,"native_export_candidates":dict(owners),"no_export_candidate":[s for s in missing if s not in owners],"overlapping_global_definitions":{s:v for s,v in provided.items() if s in base},"baseline_run":49565450105,"dsi_run":49584073396,"panel_run":49576513441,"full_link_verified":False,"flashable":False}
+          report.update({"core_run":49587148861,"previous_run":49584803424,"previous_missing_count":len(old),"previous_missing_now_resolved":closed,"newly_exposed":newly_exposed})
+          # Identify non-exported native companion functions and data too;
+          # only source candidates, never treat textual mentions as closure.
+          candidates=collections.defaultdict(list)
+          drm=donor/"drivers/gpu/drm/mediatek/mediatek_v2"
+          pattern=re.compile(r"\b("+"|".join(re.escape(s) for s in missing)+r")\b")
+          if missing:
+              for p in sorted(drm.rglob("*.c")):
+                  for i,l in enumerate(p.read_text(errors="replace").splitlines(),1):
+                      for m in pattern.finditer(l):
+                          sym=m.group(1)
+                          if re.match(r"\s*(?:\([^;]*\)\s*\{|=)",l[m.end():]) and not re.match(r"\s*(?:if|while|for|return|#|\.)",l):
+                              candidates[sym].append({"path":str(p.relative_to(donor)),"line":i,"text":l.strip()})
+          report["native_companion_source_candidates"]=dict(candidates)
+          print(json.dumps({"previous_missing":len(old),"previous_resolved":len(closed),"newly_exposed":len(newly_exposed),"current_missing":len(missing),"duplicate_object_definitions":{s:v for s,v in provided.items() if len(v)>1}},indent=2))
+          Path("evidence/display-symbol-closure.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps({"missing_count":len(missing),"native_export_candidate_count":len(owners),"no_export_candidate":report["no_export_candidate"],"provider_counts":collections.Counter(x["path"] for rows in owners.values() for x in rows)},indent=2))
+          PY
+          (cd evidence && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-display-symbol-closure-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

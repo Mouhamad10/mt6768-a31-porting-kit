@@ -1,0 +1,108 @@
+name: A31 matched Image ARM64 boot envelope and memory fit
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-matched-boot-envelope.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-matched-kernel-source-modules-NOT-FLASHABLE
+          run-id: 49502940546
+          github-token: ${{ github.token }}
+          path: delivery
+      - name: Check linked BTF, compression and candidate ARM64 load geometry
+        run: |
+          set -euo pipefail
+          (cd delivery && sha256sum -c SHA256SUMS)
+          mkdir -p reports/matched-envelope
+          PYTHONPATH=tools python3 - <<'PY'
+          import gzip,hashlib,json,struct
+          from pathlib import Path
+          from a31_66_boot_memory_gate import arm64_header,aligned,memory
+          from a31_66_dtb_boot_deps import Fdt
+          from a31_66_reserved_memory import header_reservations
+          root=Path("delivery")
+          image=(root/"kernel/Image").read_bytes()
+          compressed=(root/"kernel/Image.gz").read_bytes()
+          btf=(root/"kernel/vmlinux.btf").read_bytes()
+          dtb=root/"board/a31-bootdevice-name-candidate.dtb"
+          f=Fdt(dtb)
+          assert gzip.decompress(compressed)==image
+          offset,effective,flags=arm64_header(image)
+          assert effective>=len(image) and len(btf)>24
+          magic,version,_,head,to,tl,so,sl=struct.unpack_from("<HBBIIIII",btf)
+          assert magic==0xeb9f and version==1 and head>=24 and tl>0 and sl>0
+          assert head+to+tl<=len(btf) and head+so+sl<=len(btf)
+          btf_index=image.find(btf)
+          assert btf_index>=0 and image.find(btf,btf_index+1)<0
+          regions,fixed,dynamic=memory(f.nodes)
+          header=header_reservations(dtb.read_bytes())
+          # Match the hashes and actual header fields of both supplied A315F
+          # images. The final bootloader relocation is still not observed.
+          evidence=json.loads(Path("sources/a31-6.6-load-address-evidence.json").read_text())
+          recovery=json.loads(Path("sources/a31-6.6-boot-contract.json").read_text())["expected"]
+          stock=json.loads(Path("sources/a31-stock-boot-a315fxxu5dxj1.json").read_text())
+          working=json.loads(Path("sources/a31-working-boot-atrocious-v6-public0.json").read_text())
+          assert evidence["stock"]["boot_sha256"]==stock["stock_boot_sha256"]
+          assert evidence["working_legacy"]["boot_sha256"]==working["image_sha256"]
+          base=int(recovery["BOARD_KERNEL_BASE"],0)
+          page=stock["page_size"]
+          partition=stock["partition_size"]
+          assert page==recovery["BOARD_KERNEL_PAGESIZE"]==2048
+          assert partition==recovery["BOARD_BOOTIMAGE_PARTITION_SIZE"]==33554432
+          def align(n):return ((n+page-1)//page)*page
+          sizes={"stock":stock["ramdisk_size"],"working":working["ramdisk"]["compressed_size"]}
+          profiles={}
+          for name,ramdisk in sizes.items():
+              packed=page+align(len(compressed))+align(ramdisk)+align(dtb.stat().st_size+64)
+              observed=evidence["stock" if name=="stock" else "working_legacy"]
+              assert int(observed["kernel_addr"],0)==base+int(recovery["BOARD_KERNEL_OFFSET"],0)
+              assert int(observed["ramdisk_addr"],0)==base+int(recovery["BOARD_RAMDISK_OFFSET"],0)
+              assert int(observed["dtb_addr"],0)==base+int(recovery["BOARD_DTB_OFFSET"],0)
+              assert aligned(int(observed["kernel_addr"],0),int(observed["text_offset"],0))
+              load=[("kernel",int(observed["kernel_addr"],0),effective),
+                    ("compressed_ramdisk",int(observed["ramdisk_addr"],0),ramdisk),
+                    ("dt_table",int(observed["dtb_addr"],0),dtb.stat().st_size+64)]
+              issues=[]
+              for label,a,n in load:
+                  if not any(a>=b and a+n<=b+s for b,s in regions):issues.append({"range":label,"reason":"outside DT RAM"})
+                  for node,b,s in fixed:
+                      if a<b+s and b<a+n:issues.append({"range":label,"reason":"fixed reservation overlap","node":node})
+                  for h in header:
+                      if a<h["end"] and h["start"]<a+n:issues.append({"range":label,"reason":"header reservation overlap","node":h["node"]})
+              for i,(label,a,n) in enumerate(load):
+                  for other,b,s in load[i+1:]:
+                      if a<b+s and b<a+n:issues.append({"range":label,"reason":"load overlap","other":other})
+              profiles[name]={"payload_estimate":packed,"partition_margin_before_metadata":partition-packed,
+                              "fits_partition_before_metadata":packed+64+16<=partition,
+                              "actual_boot_header_load_ranges":[{"component":l,"address":hex(a),"size":s} for l,a,s in load],
+                              "native_kernel_alignment_at_stock_header":aligned(load[0][1],offset),"header_range_issues":issues}
+          assert all(p["fits_partition_before_metadata"] for p in profiles.values())
+          report={"delivery_run":49502940546,"image_sha256":hashlib.sha256(image).hexdigest(),
+                  "raw_bytes":len(image),"gzip_bytes":len(compressed),"arm64_text_offset":hex(offset),
+                  "effective_image_bytes":effective,"arm64_flags":hex(flags),"embedded_btf_bytes":len(btf),
+                  "embedded_btf_offset":btf_index,"candidate_dtb_sha256":hashlib.sha256(dtb.read_bytes()).hexdigest(),
+                  "profiles":profiles,"dynamic_reservations":dynamic,
+                  "stock_header_binary_present_in_ci":False,"actual_stock_and_working_header_evidence_verified_locally":True,
+                  "recorded_recovery_reference_addresses_match_both_actual_headers":True,
+                  "bootloader_relocation_verified":False,"physical_boot_verified":False,"boot_image_emitted":False,
+                  "flashable":False}
+          Path("reports/matched-envelope/report.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          (cd reports/matched-envelope && sha256sum report.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-matched-boot-envelope-NOT-FLASHABLE
+          path: reports/matched-envelope/

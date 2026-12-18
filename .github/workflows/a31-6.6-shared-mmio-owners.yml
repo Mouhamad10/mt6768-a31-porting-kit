@@ -1,0 +1,93 @@
+name: A31 shared MMIO native driver ownership inventory
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-shared-mmio-owners.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: delivery
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-stock-pwrap-clock-ownership-NOT-FLASHABLE
+          run-id: 49537112877
+          github-token: ${{ github.token }}
+          path: clock
+      - name: Distinguish actual compiled ownership candidates from DT address overlaps
+        run: |
+          set -euo pipefail
+          for d in delivery clock; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p evidence
+          python3 - <<'PY'
+          import json,re,tarfile,subprocess
+          from pathlib import Path
+          base=Path("delivery")
+          report=json.loads(Path("clock/manifest.json").read_text())
+          nodes={r["node"]:r for rows in report["overlapping_root_mmio_nodes"].values() for r in rows}
+          compat={c for r in nodes.values() for c in r["compatible"] if c!="syscon"}
+          found={c:[] for c in sorted(compat)}
+          clock_file="drivers/clk/mediatek/clk-a31-mt6768-candidate.c"
+          register_lines=[]
+          with tarfile.open(base/"source/a31-linux-6.6-legacy-hint-source.tar.gz","r|gz") as t:
+              for member in t:
+                  name=member.name.removeprefix("./")
+                  if not member.isfile() or not name.endswith((".c",".h")) or not name.startswith(("drivers/","arch/arm64/")):continue
+                  raw=t.extractfile(member).read()
+                  hits=[c for c in compat if ('"'+c+'"').encode() in raw]
+                  if not hits and name!=clock_file:continue
+                  lines=raw.decode(errors="replace").splitlines()
+                  for c in hits:
+                      for i,line in enumerate(lines):
+                          if '"'+c+'"' not in line:continue
+                          found[c].append({"source":name,"line":i+1,"text":line.strip(),"context":lines[max(0,i-3):i+4]})
+                  if name==clock_file:
+                      for i,line in enumerate(lines):
+                          if re.search(r'of_clk_add|of_iomap|syscon|of_find_compatible_node|a31_early_clock_init|ownership_reviewed|clk_register|register_.*gate',line):
+                              register_lines.append({"line":i+1,"text":line.strip()})
+          assert register_lines
+          images=[base/"kernel/vmlinux"]
+          images+=sorted((base/"modules").rglob("*.ko"))
+          assert len(images)==105,len(images)
+          compiled={c:[] for c in compat}
+          for image in images:
+              raw=image.read_bytes()
+              for c in compat:
+                  if c.encode()+b"\0" in raw:compiled[c].append(str(image.relative_to(base)))
+          rows=[]
+          for node,r in sorted(nodes.items()):
+              candidates=[]
+              for c in r["compatible"]:
+                  if c=="syscon":continue
+                  candidates.append({"compatible":c,"source_occurrences":found[c],"compiled_string_occurrences":compiled[c]})
+              rows.append({"node":node,"compatible":r["compatible"],"candidates":candidates,"exclusive_mmio_owner_verified":False})
+          out=Path("evidence")
+          (out/"owner-candidates.json").write_text(json.dumps(rows,indent=2)+"\n")
+          (out/"clock-registration-excerpts.json").write_text(json.dumps(register_lines,indent=2)+"\n")
+          summary={"distinct_overlapping_nodes":len(nodes),"specific_compatibles":len(compat),"source_occurrences":{c:len(v) for c,v in found.items()},"compiled_string_occurrences":{c:len(v) for c,v in compiled.items()},"images_scanned":len(images),"runtime_registration_verified":False,"exclusive_ownership_verified":False,"flashable":False}
+          (out/"manifest.json").write_text(json.dumps(summary,indent=2)+"\n")
+          print(json.dumps(summary,indent=2))
+          for row in rows:
+              for c in row["candidates"]:
+                  for hit in c["source_occurrences"][:8]:
+                      print(row["node"],hit["source"],hit["line"],hit["text"])
+          for row in register_lines:print("CLOCK",row["line"],row["text"])
+          PY
+          (cd evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-shared-mmio-owners-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

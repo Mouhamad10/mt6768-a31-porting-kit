@@ -1,0 +1,112 @@
+name: A31 touchscreen combined object and dependency audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-touch-link-audit.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-stock-ist4050-objects-NOT-FLASHABLE
+          run-id: 49529906060
+          github-token: ${{ github.token }}
+          path: touch
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-stock-touch-provider-objects-NOT-FLASHABLE
+          run-id: 49528282973
+          github-token: ${{ github.token }}
+          path: providers
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-power-NOT-FLASHABLE
+          run-id: 49518184885
+          github-token: ${{ github.token }}
+          path: power
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-pdic-link-NOT-FLASHABLE
+          run-id: 49519372805
+          github-token: ${{ github.token }}
+          path: pdic
+      - name: Verify artifacts and combine ARM64 objects without activation
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          for d in touch providers power pdic; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          sudo apt-get update
+          sudo apt-get install -y llvm lld
+          set -- touch/ist40xx.o touch/ist40xx_misc.o touch/ist40xx_sys.o touch/ist40xx_update.o touch/ist40xx_sec.o touch/ist40xx_cmcs.o providers/sec_cmd.o providers/sec_tclm_v2.o providers/sec_tsp_log.o
+          for p in "$@"; do
+            test -s "$p"
+            llvm-readelf -h "$p" | grep -E 'Machine:.*AArch64'
+          done
+          ld.lld -r -o reports/ist4050-combined-probe.o "$@"
+          llvm-readelf -h -S reports/ist4050-combined-probe.o > reports/combined-elf.txt
+          llvm-nm --defined-only reports/ist4050-combined-probe.o > reports/combined-defined.txt
+          llvm-nm --undefined-only reports/ist4050-combined-probe.o > reports/combined-undefined.txt
+          sha256sum "$@" > reports/input-objects.sha256
+          cp power/kernel.release reports/
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          groups={
+              "native": [Path("power/Module.symvers")],
+              "samsung_power": sorted(Path("power").glob("samsung-*.symvers")),
+              "samsung_class": [Path("pdic/class.symvers")],
+              "pdic": [Path("pdic/pdic.symvers")],
+          }
+          assert groups["samsung_power"]
+          exports={}
+          for group,paths in groups.items():
+              for path in paths:
+                  assert path.is_file(),path
+                  for line in path.read_text().splitlines():
+                      fields=line.split()
+                      if len(fields)<4: continue
+                      crc,symbol,module,kind=fields[:4]
+                      exports.setdefault(symbol,[]).append(dict(group=group,crc=crc,module=module,kind=kind))
+          undefined=[]
+          for line in Path("reports/combined-undefined.txt").read_text().splitlines():
+              fields=line.split()
+              if len(fields)==2:
+                  undefined.append((fields[0],fields[1]))
+          assert undefined
+          known={}
+          missing={}
+          for kind,symbol in undefined:
+              if symbol in exports: known[symbol]=exports[symbol]
+              else: missing[symbol]=kind
+          report=dict(touch_objects=6,provider_objects=3,relocatable_link=True,
+              undefined_symbols=len(undefined),known_export_symbols=len(known),
+              missing_symbols=len(missing),known_exports=known,unresolved=missing,
+              source_runs=dict(touch=49529906060,providers=49528282973,power=49518184885,pdic=49519372805),
+              note="Touch and provider objects now use the same pinned legacy-aligned source and stock shipping guard for IST4050. This remains a relocatable link, not a modpost or module build.",
+              module_link_verified=False,hardware_verified=False,flashable=False)
+          Path("reports/dependency-contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps({k:v for k,v in report.items() if k not in ("known_exports","unresolved")},indent=2))
+          print("Unresolved:",json.dumps(missing,indent=2))
+          assert not ({"ist40xx_create_vendor_sysfs","ist40xx_remove_vendor_sysfs"} & missing.keys()),missing
+          assert set(missing) <= {"__this_module"},missing
+          PY
+      - name: Preserve diagnostics
+        if: always()
+        run: |
+          mkdir -p reports
+          printf '%s\n' 'Offline relocatable object combination only. Native exports are inventory matches, not validated module imports. Built-in initialization, source matching, full modpost, device tree, runtime lifecycle, external CMCS and firmware validation remain open. Not a flashable or loadable deliverable.' > reports/README.txt
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-touch-combined-dependency-audit-NOT-FLASHABLE
+          path: reports/
+          if-no-files-found: error

@@ -1,0 +1,27 @@
+{
+  "stock_dtb_sha256": "2a88fdfa13115db811595b52a35669f072f9944cbfabd1450a6835edc6285df8",
+  "input_sha256": "b8acbdb858546660f07cfc7fae8b93b4f3e6327faeed15a7eb49c9d0a92f940a",
+  "output_sha256": "f185d3647bbc8dd7b686516ec30dcbf4d22ae3b3d3f41353a9e0efa249bb0453",
+  "changes": [
+    {
+      "host": "/mmc@11230000",
+      "standalone_node": "/msdc0_top@11cd0000",
+      "register_base": "0x11cd0000",
+      "size": 4096,
+      "owner": "native host resource 1",
+      "status": "disabled"
+    },
+    {
+      "host": "/mmc@11240000",
+      "standalone_node": "/msdc1_top@11c90000",
+      "register_base": "0x11c90000",
+      "size": 4096,
+      "owner": "native host resource 1",
+      "status": "disabled"
+    }
+  ],
+  "properties_changed": 2,
+  "byte_growth": 48,
+  "hardware_verified": false,
+  "flashable": false
+}

@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "workflow_run": 49094529326,
+  "workflow_run_url": "https://github.com/Mouhamad10/mt6768-a31-porting-kit/actions/runs/49094529326",
+  "head_commit": "d02c64ee6f297af927a37fdcb771f75726be0c0c",
+  "integration_artifact": {
+    "id": 16668134742,
+    "name": "a31-6.6-integration-bundle-d02c64ee6f297af927a37fdcb771f75726be0c0c",
+    "archive_sha256": "37cc57dd0b33c8f79e03486be1dcf6ecd4cb12f36752ed5a8de20f62d3b15d93"
+  },
+  "inputs": {
+    "donor_boot_sha256": "015e1261036d62db53c3544541b795d30e0ecc20cb80e9998ca5dfd5bc15c7be",
+    "donor_ramdisk_sha256": "f2d17949c50e45e94237a95ddef9af71020da40d35f729f9d22098fd9d95f024",
+    "image_sha256": "73656c4624d316a623a34d5a3e04801324dc70c61ef0a7567e3feba354685c85",
+    "dtb_sha256": "e8e788fd1e3f1cfc1713db6de9e354d262db3ae5bb0a6c7b434dcb12ca21cb4e"
+  },
+  "candidate": {
+    "file_name": "A315F-linux-6.6-run108-unsigned-test.img",
+    "sha256": "3108a8398a27e6c195cdf1681bb723d0887ca2af2beffd7e28ab3d9fa8557708",
+    "size": 16556032,
+    "partition_size": 33554432,
+    "compressed_kernel_size": 14946809,
+    "compressed_kernel_sha256": "0f96a33b89710f5a5e850388aa476d21e5ed47d9e2ba773dc89b14af5aa2cee5",
+    "dt_table_size": 152082,
+    "dt_table_sha256": "cd14488c0bf76c655fdece13295a6619331b81d63c984591e0b85b53a1d24466",
+    "board": "SRPSL24A005",
+    "header_version": 2,
+    "page_size": 2048,
+    "layout_profile": "working-unpadded",
+    "signed": false,
+    "avb_footer_present": false,
+    "flashable_release": false,
+    "physical_boot_verified": false
+  },
+  "offline_roundtrip_checks": {
+    "arm64_image_exact": true,
+    "ramdisk_exact": true,
+    "dtb_exact": true,
+    "single_entry_dt_table": true,
+    "payload_below_partition_size": true,
+    "a31_board_identity": true,
+    "all_pass": true
+  },
+  "boundary": "This proves deterministic A315F boot-v2 packaging only. The composed board DT and essential hardware integration are incomplete, so the image is not published as flashable and no boot or hardware success is claimed."
+}

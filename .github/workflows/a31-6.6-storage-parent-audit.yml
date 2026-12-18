@@ -1,0 +1,97 @@
+name: A31 early storage parent and interrupt evidence
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-storage-parent-audit.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: delivery
+      - name: Inspect early interrupt declarations and PMIC child registration evidence
+        run: |
+          set -euo pipefail
+          (cd delivery && sha256sum -c SHA256SUMS)
+          mkdir -p evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,re,subprocess,tarfile
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,audit,optional_strings
+          from a31_66_boot_config import parse_config
+          base=Path("delivery")
+          m=json.loads((base/"delivery-manifest.json").read_text())
+          dtb=base/"board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb"
+          assert hashlib.sha256(dtb.read_bytes()).hexdigest()==m["candidate_dtb_sha256"]
+          f=Fdt(dtb)
+          cfg=parse_config((base/"kernel/kernel.config").read_text())
+          report=audit(f)
+          assert report["summary"]["pass"]
+          paths={report["node"]}
+          for group in report["dependencies"].values():
+              for row in group:
+                  paths.update(p for p in (row["path"],row["compatible_owner"]) if p)
+          for p in tuple(paths):
+              while p!="/":
+                  p=p.rsplit("/",1)[0] or "/"
+                  paths.add(p)
+          rows=[]
+          for p in sorted(paths):
+              props=f.nodes[p]
+              rows.append({"path":p,"compatible":optional_strings(f,p,"compatible"),"status":optional_strings(f,p,"status"),"properties":sorted(props)})
+          required=("CONFIG_MMC_MTK","CONFIG_MMC_BLOCK","CONFIG_ARM_GIC","CONFIG_MFD_MT6397","CONFIG_MTK_PMIC_WRAP","CONFIG_REGULATOR_MT6358","CONFIG_PINCTRL_MT6768","CONFIG_COMMON_CLK")
+          config={k:cfg.get(k,"absent") for k in required}
+          targets=("drivers/irqchip/irq-gic.c","drivers/irqchip/irq-gic-v3.c","drivers/mfd/mt6397-core.c","drivers/regulator/mt6358-regulator.c","drivers/soc/mediatek/mtk-pmic-wrap.c","drivers/mmc/host/mtk-sd.c","drivers/pinctrl/mediatek/pinctrl-mt6768.c","drivers/clk/mediatek/clk-a31-mt6768-candidate.c")
+          expressions=re.compile(r'IRQCHIP_DECLARE|OF_DECLARE|CLK_OF_DECLARE|of_compatible|\.compatible\s*=|\.name\s*=\s*"[^"]*(?:regulator|pmic)|mfd_add_devices|devm_mfd_add_devices|module_platform_driver|builtin_platform_driver|platform_driver_register|of_match_table|regulator_register|a31_early_clock_init')
+          excerpts={}
+          with tarfile.open(base/"source/a31-linux-6.6-legacy-hint-source.tar.gz","r|gz") as t:
+              for member in t:
+                  path=member.name.removeprefix("./")
+                  if path not in targets or not member.isfile():continue
+                  data=t.extractfile(member).read().decode("utf-8",errors="replace").splitlines()
+                  lines=set()
+                  for idx,line in enumerate(data):
+                      if expressions.search(line):
+                          lines.update(range(max(0,idx-1),min(len(data),idx+4)))
+                  excerpts[path]=[{"line":i+1,"text":data[i]} for i in sorted(lines)]
+          assert "drivers/mmc/host/mtk-sd.c" in excerpts
+          assert "drivers/clk/mediatek/clk-a31-mt6768-candidate.c" in excerpts
+          nm=subprocess.Popen(["nm","--defined-only",str(base/"kernel/vmlinux")],stdout=subprocess.PIPE,text=True)
+          pat=re.compile(r'(^|_)(?:gic(?:_v3)?_of_init|mt6397|mt6358|pwrap|mtk_pwrap|mtk_msdc|msdc|mt6768_pinctrl|a31_early_clock_init)(?:_|$)')
+          symbols=[]
+          with nm.stdout as out:
+              for line in out:
+                  fields=line.split()
+                  if len(fields)==3 and pat.search(fields[2]):
+                      symbols.append({"type":fields[1],"name":fields[2]})
+          assert nm.wait()==0
+          assert any(s["name"]=="a31_early_clock_init" for s in symbols)
+          result={"target":"SM-A315F","kernel_release":m["kernel_release"],"storage_provider_resolution":report["summary"],"config":config,"source_files_found":sorted(excerpts),"source_files_not_found":sorted(set(targets)-set(excerpts)),"linked_symbol_count":len(symbols),"clock_ownership_verified":False,"driver_registration_verified":False,"physical_boot_verified":False,"flashable":False}
+          for name,data in (("storage-provider-ancestry",rows),("driver-registration-source-excerpts",excerpts),("linked-symbols",symbols),("audit-manifest",result)):
+              Path("evidence",name+".json").write_text(json.dumps(data,indent=2)+"\n")
+          print(json.dumps(result,indent=2))
+          for row in rows:
+              print(row["path"],row["compatible"])
+          for path,lines in excerpts.items():
+              print(path)
+              for line in lines:
+                  if expressions.search(line["text"]):print(line["line"],line["text"])
+          PY
+          printf '%s\n' 'Offline source and symbol evidence; names alone do not establish correct register ownership, actual driver probe, or eMMC access. No boot or vendor image changed.' > evidence/README.txt
+          (cd evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-storage-parent-audit-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

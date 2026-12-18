@@ -1,0 +1,107 @@
+name: A31 hardened kernel shared clock owner ELF alias closure
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-clock-built-owner-closure.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-hardened-core-NOT-FLASHABLE
+          run-id: 49473085987
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-early-clock-external-owners-NOT-FLASHABLE
+          run-id: 49472248179
+          github-token: ${{ github.token }}
+          path: external
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-early-clock-ownership-bindings-NOT-FLASHABLE
+          run-id: 49471996489
+          github-token: ${{ github.token }}
+          path: bindings
+      - name: Match overlapping DT nodes against the exact built module aliases
+        run: |
+          set -euo pipefail
+          for d in baseline external bindings; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          sudo apt-get update
+          sudo apt-get install -y kmod
+          mkdir -p reports/clock-built-owner
+          PYTHONPATH=tools python3 - <<'PY'
+          import fnmatch, hashlib, json, subprocess
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt, optional_strings
+          from a31_66_clock_ownership import audit
+          base=Path("baseline")
+          reportdir=Path("reports/clock-built-owner")
+          dtb=base/"board/mt6768-a31-native-eint-candidate.dtb"
+          blob=dtb.read_bytes()
+          pin=hashlib.sha256(blob).hexdigest()
+          evidence=json.loads(Path("bindings/ownership-bindings.json").read_text())
+          donor=json.loads(Path("external/external-owners.json").read_text())
+          assert pin==evidence["dtb_sha256"]==donor["dtb_sha256"]
+          f=Fdt(dtb)
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          own=audit(blob,pin)
+          early={"mediatek,topckgen","mediatek,infracfg_ao","mediatek,apmixed"}
+          candidates={}
+          for p,v in own["providers"].items():
+              if v["compatible"] in early:
+                  for other in v["shared_root_windows"]+v["shared_soc_windows"]:
+                      candidates.setdefault(other["node"],set()).update(other["compatible"])
+          assert {k:sorted(v) for k,v in candidates.items()}==evidence["candidate_shared_nodes"]
+          release=(base/"kernel.release").read_text().strip()
+          modules=sorted(list((base/"in-tree-modules").rglob("*.ko"))+list((base/"samsung-modules").glob("*.ko")))
+          assert modules
+          aliases=[]
+          for p in modules:
+              def info(field):
+                  return subprocess.check_output(["modinfo","-F",field,str(p)],text=True).splitlines()
+              assert info("vermagic")[0].split()[0]==release,p
+              aliases.extend((str(p.relative_to(base)),a,"module") for a in info("alias") if a.startswith("of:"))
+          metadata=base/"in-tree-module-metadata/modules.builtin.modinfo"
+          for line in metadata.read_bytes().split(b"\0"):
+              name,sep,value=line.decode(errors="strict").partition(".alias=")
+              if sep and value.startswith("of:"):
+                  aliases.append((name,value,"builtin"))
+          assert aliases
+          rows=[]
+          for node,compat in sorted(candidates.items()):
+              actual=optional_strings(f,node,"compatible")
+              assert set(actual)==compat
+              name=node.rsplit("/",1)[-1].split("@")[0]
+              types=optional_strings(f,node,"device_type")
+              devtype=types[0] if types else "(null)"
+              modalias="of:N"+name+"T"+devtype+"".join("C"+c for c in actual)
+              matches=[{"owner":owner,"alias":alias,"kind":kind} for owner,alias,kind in aliases
+                       if fnmatch.fnmatchcase(modalias,alias)]
+              external_sources={c:sorted({item["path"] for tree in donor["source_inventory"].values() for item in tree.get(c,[]) if item["path"].endswith(".c")}) for c in actual}
+              rows.append({"node":node,"compatible":actual,"modeled_modalias":modalias,
+                           "built_alias_candidates":matches,"external_c_source_candidates":external_sources,
+                           "register_ownership_verified":False})
+          result={"kernel_release":release,"dtb_sha256":pin,"built_modules_checked":len(modules),
+                  "of_aliases_checked":len(aliases),"shared_nodes":rows,
+                  "nodes_with_built_alias_match":sum(bool(r["built_alias_candidates"]) for r in rows),
+                  "registration_allowed":False,"physical_boot_verified":False,"flashable":False,
+                  "limitations":"Modeled OF alias matching is evidence only; no match does not exclude non-OF binding, direct syscon access or out-of-tree drivers. No register access."}
+          (reportdir/"built-owner-closure.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps(result,indent=2))
+          PY
+          (cd reports/clock-built-owner && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-clock-built-owner-closure-NOT-FLASHABLE
+          path: reports/clock-built-owner/

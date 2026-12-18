@@ -1,0 +1,75 @@
+name: A31 native PMIC wrapper unwind and layout audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_pwrap_unwind.py
+      - .github/workflows/a31-6.6-pwrap-unwind.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-composite-unwind-NOT-FLASHABLE
+          run-id: 49171224871
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-core-NOT-FLASHABLE
+          run-id: 49169525093
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Verify and test PMIC wrapper error path and layout
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          mkdir -p reports/test
+          for artifact in source baseline; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          curl --fail --location --retry 3 https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/misc/mediatek/pmic_wrap/mt6768/pwrap_hal.h -o reports/stock-pwrap-hal.h
+          python3 tools/a31_66_pwrap_unwind.py source/storage-source/mtk-pmic-wrap.c reports/stock-pwrap-hal.h reports/mtk-pmic-wrap.c reports/test
+          cat reports/test/before.log reports/test/after.log reports/test/register-audit.json
+          grep -F 'PASS: six PMIC clock unwind cases' reports/test/after.log
+      - name: Compile corrected native PWRAP on ARM64
+        run: |
+          set -euo pipefail
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          cmp kernel/drivers/soc/mediatek/mtk-pmic-wrap.c source/storage-source/mtk-pmic-wrap.c
+          cp reports/mtk-pmic-wrap.c kernel/drivers/soc/mediatek/mtk-pmic-wrap.c
+          git -C kernel diff -- drivers/soc/mediatek/mtk-pmic-wrap.c > reports/pwrap-unwind.patch
+          test -s reports/pwrap-unwind.patch
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev
+          cp baseline/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx CONFIG_MTK_PMIC_WRAP=y kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C kernel ARCH=arm64 LLVM=1 -j2 drivers/soc/mediatek/mtk-pmic-wrap.o 2>&1 | tee reports/build.log
+          cp kernel/drivers/soc/mediatek/mtk-pmic-wrap.o reports/
+          llvm-readelf -h reports/mtk-pmic-wrap.o > reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm --defined-only reports/mtk-pmic-wrap.o > reports/defined.txt
+          grep -Eq '[[:space:]]pwrap_probe$' reports/defined.txt
+          printf '%s\n' 'Native PWRAP cleanup repair, tested without hardware. MT6768 binding and PMIC programming remain disabled; no boot or flash claim.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-pwrap-unwind-NOT-FLASHABLE
+          path: reports/

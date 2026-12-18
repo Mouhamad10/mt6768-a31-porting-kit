@@ -1,0 +1,62 @@
+name: A31 restore current board MSDC SYSIRQ polarity
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-current-msdc-irq.yml
+      - tools/a31_66_current_msdc_irq.py
+      - sources/a31-6.6-current-msdc-irq-evidence.json
+permissions:
+  contents: read
+  actions: read
+jobs:
+  board:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-provider-board-NOT-FLASHABLE
+          run-id: 49511269772
+          github-token: ${{ github.token }}
+          path: board
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-native-integration-NOT-FLASHABLE
+          run-id: 49537384456
+          github-token: ${{ github.token }}
+          path: native
+      - name: Verify native IRQ support and apply only two explicit MSDC parent changes
+        run: |
+          set -euo pipefail
+          for d in board native; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p evidence
+          for name in mtk_sysirq_domain_alloc mtk_sysirq_domain_translate mtk_sysirq_of_init mtk_sysirq_set_type; do
+            grep -E "[[:space:]]${name}$" native/System.map
+          done
+          python3 tools/a31_66_current_msdc_irq.py board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb sources/a31-6.6-current-msdc-irq-evidence.json evidence/a31-msdc-sysirq-NOT-FLASHABLE.dtb evidence/manifest.json
+          PYTHONPATH=tools python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,audit
+          p=Path("evidence/manifest.json")
+          m=json.loads(p.read_text())
+          assert m["properties_changed"]==4 and m["root_irq_parent_unchanged"]
+          old=Fdt(Path("board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb"))
+          new=Fdt(Path("evidence/a31-msdc-sysirq-NOT-FLASHABLE.dtb"))
+          before=audit(old)
+          after=audit(new)
+          assert before["summary"]["pass"] and after["summary"]["pass"]
+          m["storage_dependency_audit_pass"]=True
+          m["native_sysirq_symbols_present"]=True
+          p.write_text(json.dumps(m,indent=2)+"\n")
+          print(json.dumps(m,indent=2))
+          PY
+          (cd evidence && sha256sum *.dtb *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-current-msdc-sysirq-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

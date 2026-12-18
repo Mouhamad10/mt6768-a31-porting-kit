@@ -1,0 +1,26 @@
+{
+  "input_sha256": "b8acbdb858546660f07cfc7fae8b93b4f3e6327faeed15a7eb49c9d0a92f940a",
+  "output_sha256": "c452eaf9e1c20b58beb5469ab0838046f0cbad80eede20db752f06ffdeccbaff",
+  "changed_property": "/pwrap@1000d000/mt6358-pmic/mt6358_rtc/status",
+  "before": "absent (available)",
+  "after": "disabled",
+  "retained_rtc": "/pwrap@1000d000/mt6358-pmic/mt6358rtc",
+  "retained_nvmem_phandles": [
+    53,
+    54,
+    202
+  ],
+  "changed_properties": 1,
+  "delta_bytes": 24,
+  "deterministic_reproduction": true,
+  "wrong_input_rejection_cases": 3,
+  "generator_git_blob": "2c45985783e85bb31d3aade8a325bcb4caddfd34",
+  "native_rtc_nvmem_binding_verified": false,
+  "mfd_selection_verified": false,
+  "hardware_verified": false,
+  "flashable": false,
+  "scope": "Pinned storage v2 only; do not apply to later DT candidates without repeating topology and reference audit.",
+  "rtc_config_observation": "CONFIG_RTC_DRV_MT6397 not set in unified run 49277456120",
+  "rtc_probe_run": 49298252931,
+  "unified_handoff_run": 49295724598
+}

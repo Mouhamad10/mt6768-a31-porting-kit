@@ -1,0 +1,3 @@
+# First-stage Samsung S2MU106 MFD core for Galaxy A31 MT6768.
+# Charger, fuel-gauge, MUIC and USB-PD remain disabled until individually ported.
+CONFIG_MFD_S2MU106=m

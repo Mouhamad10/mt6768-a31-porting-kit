@@ -1,0 +1,292 @@
+name: A31 unified source and resolved board DT
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-unified-board.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-rtc-btf-NOT-FLASHABLE
+          run-id: 49304056593
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-paris-lifetime-NOT-FLASHABLE
+          run-id: 49332486230
+          github-token: ${{ github.token }}
+          path: paris
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-gpio-output-NOT-FLASHABLE
+          run-id: 49364160932
+          github-token: ${{ github.token }}
+          path: gpio
+      - name: Replay independently verified source changes into unified kernel
+        run: |
+          set -euo pipefail
+          mkdir -p output/test
+          for artifact in baseline paris gpio; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          grep -Fx 'PASS: 3230 GPIO direction, latch, virtual pin and bounds cases' gpio/test/after.log
+          python3 tools/a31_66_gpio_output.py paris/pinctrl-paris.c output/pinctrl-paris.c output/test
+          cmp gpio/pinctrl-paris.c output/pinctrl-paris.c
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          for patch in baseline/unified-rtc-btf.patch paris/paris-lifetime.patch gpio/gpio-output.patch; do
+            git -C kernel apply --check "$PWD/$patch"
+            git -C kernel apply "$PWD/$patch"
+          done
+          cmp kernel/drivers/pinctrl/mediatek/pinctrl-paris.c output/pinctrl-paris.c
+          paths=(drivers/clk/mediatek drivers/mmc/host/mtk-sd.c drivers/pinctrl/mediatek drivers/rtc/rtc-mt6397.c drivers/soc/mediatek/mtk-pmic-wrap.c include/dt-bindings/clock/mt6768-clk.h)
+          git -C kernel ls-files --others --exclude-standard -z -- "${paths[@]}" | xargs -0 -r git -C kernel add -N --
+          git -C kernel diff --binary -- "${paths[@]}" > output/unified-gpio.patch
+          git apply --numstat output/unified-gpio.patch > output/patch-paths.txt
+          cut -f3 baseline/patch-paths.txt | LC_ALL=C sort > output/expected-paths.txt
+          cut -f3 output/patch-paths.txt | LC_ALL=C sort > output/actual-paths.txt
+          diff -u output/expected-paths.txt output/actual-paths.txt
+          test "$(wc -l < output/patch-paths.txt)" -eq 13
+          cp baseline/board-fragments.patch output/board-fragments.patch
+          cp baseline/source-lock.txt output/source-lock.txt
+          printf '%s\n' 'unified RTC/BTF run 49304056593' 'Paris lifetime run 49332486230' 'GPIO output run 49364160932' >> output/source-lock.txt
+      - name: Prepare exact unified kernel configuration and pinned DT source
+        run: |
+          set -euo pipefail
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison device-tree-compiler libelf-dev libssl-dev dwarves
+          mkdir -p source-bundle reports
+          mv kernel source-bundle/kernel-6.6
+          k=source-bundle/kernel-6.6
+          mods=source-bundle/kernel-modules-6.6
+          git init "$mods"
+          git -C "$mods" remote add origin https://gitlab.com/mt6768-dev/kernel-modules-6.6.git
+          git -C "$mods" sparse-checkout init --cone
+          git -C "$mods" sparse-checkout set arch/arm64/boot/dts include
+          git -C "$mods" fetch --no-tags --depth 1 --filter=blob:none origin 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          git -C "$mods" checkout --detach FETCH_HEAD
+          test "$(git -C "$mods" rev-parse HEAD)" = 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          cp baseline/kernel.config "$k/.config"
+          make -C "$k" ARCH=arm64 LLVM=1 olddefconfig
+          cmp baseline/kernel.config "$k/.config"
+          cp "$k/.config" output/kernel.config
+          for sym in ARCH_MEDIATEK ARM_GIC_V3 COMMON_CLK_MEDIATEK PINCTRL_MTK_PARIS EINT_MTK MMC_MTK MTK_PMIC_WRAP MFD_MT6397 REGULATOR_MT6358 RTC_DRV_MT6397; do
+            grep -Fx "CONFIG_${sym}=y" "$k/.config"
+          done
+          printf '%s\n' 'MT6768 DT source 7628b5e9c3356a3cc780ff097bb2cddd5db91307' >> output/source-lock.txt
+      - name: Apply A31 minimal Kbuild DTBO seed
+        run: |
+          modules="$GITHUB_WORKSPACE/source-bundle/kernel-modules-6.6"
+          for patch in \
+            "$GITHUB_WORKSPACE/patches/a31-6.6/0003-register-a31-minimal-kbuild-dtbo-source.patch" \
+            "$GITHUB_WORKSPACE/patches/a31-6.6/0004-mt6768-dts-kconfig-compat.patch"; do
+            git -C "$modules" apply --check "$patch"
+            git -C "$modules" apply "$patch"
+          done
+          grep -Fqx 'dtbo-$(CONFIG_ARCH_MEDIATEK) += a31-minimal.dtbo' \
+            "$modules/arch/arm64/boot/dts/mediatek/Makefile"
+
+      - name: Build and compose pinned MT6768 DTB with A31 identity DTBO through Kbuild
+        run: |
+          kernel="$GITHUB_WORKSPACE/source-bundle/kernel-6.6"
+          modules="$GITHUB_WORKSPACE/source-bundle/kernel-modules-6.6"
+          make -C "$kernel" ARCH=arm64 LLVM=1 \
+            dtstree="$modules/arch/arm64/boot/dts" \
+            DTC_INCLUDE="$modules/include $modules/arch/arm64/boot/dts $kernel/include" \
+            mediatek/mt6768.dtb mediatek/a31-minimal.dtbo
+          base="$modules/arch/arm64/boot/dts/mediatek/mt6768.dtb"
+          overlay="$modules/arch/arm64/boot/dts/mediatek/a31-minimal.dtbo"
+          test -s "$base"
+          test -s "$overlay"
+          test "$(od -An -tx1 -N 4 "$base" | tr -d ' \n')" = d00dfeed
+          test "$(od -An -tx1 -N 4 "$overlay" | tr -d ' \n')" = d00dfeed
+          fdtget -t s "$base" / compatible | tr '[:upper:] ' '[:lower:]\n' | grep -Fxq mediatek,mt6768
+          fdtget -t s "$overlay" / compatible | tr ' ' '\n' | grep -Fxq samsung,a31
+          fdtoverlay -i "$base" -o reports/mt6768-a31-identity-composed.dtb "$overlay"
+          test "$(fdtget -t s reports/mt6768-a31-identity-composed.dtb / model)" = 'Samsung Galaxy A31'
+          cp "$base" reports/mt6768-generic.dtb
+          cp "$overlay" reports/a31-minimal-identity.dtbo
+          sha256sum reports/mt6768-generic.dtb reports/a31-minimal-identity.dtbo \
+            reports/mt6768-a31-identity-composed.dtb \
+            | tee reports/a31-kbuild-dt-artifacts.sha256
+
+      - name: Compile A31 S2MU106 MFD DTBO
+        run: |
+          cpp -P -nostdinc -undef -x assembler-with-cpp \
+            -I source-bundle/kernel-modules-6.6/include \
+            source-bundle/kernel-6.6/a31-6.6/dts/a31-s2mu106-mfd.dts \
+            > reports/a31-s2mu106-mfd.preprocessed.dts
+          dtc -@ -I dts -O dtb \
+            -o reports/a31-s2mu106-mfd.dtbo \
+            reports/a31-s2mu106-mfd.preprocessed.dts
+
+      - name: Verify compiled A31 PMIC wiring
+        run: |
+          image=reports/a31-s2mu106-mfd.dtbo
+          node="$(fdtget -t s "$image" /__symbols__ s2mu106)"
+          test "$(fdtget -t s "$image" "$node" compatible)" = samsung,s2mu106mfd
+          test "$(fdtget -t x "$image" "$node" reg)" = 3d
+          test "$(fdtget -t x "$image" "$node" s2mu106,irq-gpio)" = 'ffffffff 7 1'
+          test "$(fdtget -t s "$image" "$node" status)" = okay
+          fuel_gauge="$(fdtget -t s "$image" /__symbols__ s2mu106_fuelgauge)"
+          test "$(fdtget -t s "$image" "$fuel_gauge" compatible)" = samsung,s2mu106-fuelgauge
+          test "$(fdtget -t x "$image" "$fuel_gauge" reg)" = 3b
+          test "$(fdtget -t x "$image" "$fuel_gauge" fuelgauge,fuel_int)" = 'ffffffff 1a 0'
+          test "$(fdtget -t s "$image" "$fuel_gauge" status)" = disabled
+
+      - name: Compose A31 identity and S2MU106 overlays on pinned MT6768 DTB
+        run: |
+          base=reports/mt6768-a31-identity-composed.dtb
+          overlay=reports/a31-s2mu106-mfd.dtbo
+          output=reports/mt6768-a31-pmic-composed.dtb
+          test -s "$base"
+          test -s "$overlay"
+          fdtoverlay -v -i "$base" -o "$output" "$overlay" \
+            | tee reports/a31-s2mu106-overlay-compose.txt
+          test -s "$output"
+          test "$(od -An -tx1 -N 4 "$output" | tr -d ' \n')" = d00dfeed
+          test "$(fdtget -t s "$output" / model)" = 'Samsung Galaxy A31'
+          node="$(fdtget -t s "$output" /__symbols__ s2mu106)"
+          test "$(fdtget -t s "$output" "$node" compatible)" = samsung,s2mu106mfd
+          test "$(fdtget -t x "$output" "$node" reg)" = 3d
+          test "$(fdtget -t s "$output" "$node" status)" = okay
+          fuel_gauge="$(fdtget -t s "$output" /__symbols__ s2mu106_fuelgauge)"
+          test "$(fdtget -t s "$output" "$fuel_gauge" compatible)" = samsung,s2mu106-fuelgauge
+          test "$(fdtget -t x "$output" "$fuel_gauge" reg)" = 3b
+          test "$(fdtget -t s "$output" "$fuel_gauge" status)" = disabled
+          sha256sum "$base" "$overlay" "$output" \
+            | tee reports/a31-pmic-composition.sha256
+
+      - name: Compile and apply A31 storage wiring overlay
+        run: |
+          cpp -P -nostdinc -undef -x assembler-with-cpp \
+            -I source-bundle/kernel-6.6/include \
+            -I source-bundle/kernel-modules-6.6/include \
+            source-bundle/kernel-6.6/a31-6.6/dts/a31-storage.dts \
+            > reports/a31-storage.preprocessed.dts
+          dtc -@ -I dts -O dtb \
+            -o reports/a31-storage.dtbo \
+            reports/a31-storage.preprocessed.dts
+          base=reports/mt6768-a31-pmic-composed.dtb
+          output=reports/mt6768-a31-storage-composed.dtb
+          emmc=/mmc@11230000
+          sd=/mmc@11240000
+          test "$(fdtget -t s "$base" "$emmc" compatible)" = mediatek,mt6768-mmc
+          test "$(fdtget -t s "$base" "$emmc" status)" = okay
+          test "$(fdtget -t u "$base" "$emmc" bus-width)" = 8
+          fdtget "$base" "$emmc" non-removable >/dev/null
+          fdtget "$base" "$emmc" mmc-hs200-1_8v >/dev/null
+          fdtget "$base" "$emmc" mmc-hs400-1_8v >/dev/null
+          fdtget "$base" "$emmc" cap-mmc-hw-reset >/dev/null
+          before_emmc="$(sha256sum "$base" | cut -d' ' -f1)"
+          fdtoverlay -v -i "$base" -o "$output" reports/a31-storage.dtbo \
+            | tee reports/a31-storage-overlay-compose.txt
+          test -s "$output"
+          test "$(fdtget -t s "$output" "$emmc" compatible)" = mediatek,mt6768-mmc
+          test "$(fdtget -t u "$output" "$emmc" bus-width)" = 8
+          fdtget "$output" "$emmc" non-removable >/dev/null
+          test "$(fdtget -t s "$output" "$sd" compatible)" = mediatek,mt6768-mmc
+          test "$(fdtget -t s "$output" "$sd" status)" = okay
+          test "$(fdtget -t u "$output" "$sd" bus-width)" = 4
+          fdtget "$output" "$sd" no-mmc >/dev/null
+          read -r controller gpio flags <<EOF
+          $(fdtget -t u "$output" "$sd" cd-gpios)
+          EOF
+          test -n "$controller"
+          test "$gpio" = 9
+          test "$flags" = 0
+          sha256sum reports/a31-storage.dtbo "$base" "$output" \
+            | tee reports/a31-storage-composition.sha256
+          python3 tools/a31_66_dtb_boot_deps.py \
+            --dtb "$output" \
+            --out reports/a31-emmc-boot-dependencies.json
+
+      - name: Compile and apply A31 early-log memory overlay
+        run: |
+          cpp -P -nostdinc -undef -x assembler-with-cpp \
+            source-bundle/kernel-6.6/a31-6.6/dts/a31-early-log-memory.dts \
+            > reports/a31-early-log-memory.preprocessed.dts
+          dtc -@ -I dts -O dtb \
+            -o reports/a31-early-log-memory.dtbo \
+            reports/a31-early-log-memory.preprocessed.dts
+          base=reports/mt6768-a31-storage-composed.dtb
+          output=reports/mt6768-a31-boot-composed.dtb
+          fdtoverlay -v -i "$base" -o "$output" reports/a31-early-log-memory.dtbo \
+            | tee reports/a31-early-log-memory-compose.txt
+          test -s "$output"
+
+          expect_reg() {
+            node="$1"
+            expected="$2"
+            actual="$(fdtget -t x "$output" "$node" reg | tr 'A-F' 'a-f')"
+            test "$actual" = "$expected"
+          }
+          expect_reg /reserved-memory/sec-log-reserve-memory@46c00000 "0 46c00000 0 200000"
+          expect_reg /reserved-memory/sec-lastklog@46e00000 "0 46e00000 0 200000"
+          expect_reg /reserved-memory/sec-logger-reserve-memory@47000000 "0 47000000 0 400000"
+          expect_reg /reserved-memory/sec-autocomment-reserve-memory@47400000 "0 47400000 0 10000"
+          expect_reg /reserved-memory/sec-extrainfo-reserve-memory@47410000 "0 47410000 0 1f0000"
+          expect_reg /reserved-memory/sec-initlog-reserve-memory@47600000 "0 47600000 0 200000"
+          ramoops=/reserved-memory/ramoops@4d010000
+          expect_reg "$ramoops" "0 4d010000 0 e0000"
+          test "$(fdtget -t s "$output" "$ramoops" compatible)" = ramoops
+          test "$(fdtget -t x "$output" "$ramoops" record-size)" = 20000
+          test "$(fdtget -t x "$output" "$ramoops" console-size)" = 40000
+          test "$(fdtget -t x "$output" "$ramoops" pmsg-size)" = 40000
+          test "$(fdtget -t u "$output" "$ramoops" max-reason)" = 2
+          test "$(fdtget -t s "$output" "$ramoops" status)" = okay
+          sha256sum reports/a31-early-log-memory.dtbo "$base" "$output" \
+            | tee reports/a31-early-log-memory-composition.sha256
+          python3 tools/a31_66_reserved_memory.py \
+            --dtb "$output" \
+            --out reports/a31-early-log-memory-overlaps.json
+
+      - name: Verify final board artifacts and preserve exact configuration
+        run: |
+          set -euo pipefail
+          cmp source-bundle/kernel-6.6/.config output/kernel.config
+          mkdir -p output/dt
+          cp reports/*.dtb reports/*.dtbo reports/*.preprocessed.dts reports/*.json reports/*.sha256 output/dt/
+          dtc -I dtb -O dts -o output/dt/mt6768-a31-boot-composed.dts output/dt/mt6768-a31-boot-composed.dtb
+          python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          p=Path("output/dt")
+          r=json.loads((p/"a31-emmc-boot-dependencies.json").read_text())
+          assert r["summary"]["pass"] and not r["summary"]["physical_storage_verified"]
+          assert r["summary"]["provider_count"]==7
+          d=p/"mt6768-a31-boot-composed.dtb"
+          Path("output/board-contract.json").write_text(json.dumps({
+              "dtb_sha256":hashlib.sha256(d.read_bytes()).hexdigest(),
+              "kernel_config_sha256":hashlib.sha256(Path("output/kernel.config").read_bytes()).hexdigest(),
+              "kernel_patch_sha256":hashlib.sha256(Path("output/unified-gpio.patch").read_bytes()).hexdigest(),
+              "emmc_provider_references":7,
+              "dt_composition_verified":True,
+              "provider_registration_verified":False,
+              "physical_boot_verified":False,
+              "flashable":False
+          },indent=2)+"\n")
+          PY
+          printf '%s\n' 'DT compile and composition with the exact unified source/config; candidate driver registration, hardware and boot not established. NOT FLASHABLE.' > output/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p output
+          (cd output && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-unified-board-NOT-FLASHABLE
+          path: output/

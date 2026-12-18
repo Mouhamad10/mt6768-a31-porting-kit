@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-2.0
+/* A31 S2MU106 MFD DTBO; charger, fuel-gauge, MUIC and USB-PD stay disabled. */
+
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/pinctrl/mt6768-pinfunc.h>
+
+&pio {
+	a31_s2mu106_irq: a31-s2mu106-irq {
+		pins {
+			pinmux = <PINMUX_GPIO7__FUNC_GPIO7>;
+			input-enable;
+			bias-disable;
+		};
+	};
+
+	a31_s2mu106_fg_alert: a31-s2mu106-fg-alert {
+		pins {
+			pinmux = <PINMUX_GPIO26__FUNC_GPIO26>;
+			input-enable;
+			bias-disable;
+		};
+	};
+};
+
+&i2c3 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <400000>;
+	mediatek,use-open-drain;
+
+	s2mu106: s2mu106@3d {
+		compatible = "samsung,s2mu106mfd";
+		reg = <0x3d>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&a31_s2mu106_irq>;
+		s2mu106,irq-gpio = <&pio 7 1>;
+		s2mu106,wakeup;
+		status = "okay";
+	};
+	s2mu106_fuelgauge: s2mu106-fuelgauge@3b {
+		compatible = "samsung,s2mu106-fuelgauge";
+		reg = <0x3b>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&a31_s2mu106_fg_alert>;
+		fuelgauge,fuel_int = <&pio 26 0>;
+		fuelgauge,fuel_alert_soc = <1>;
+		fuelgauge,fuel_alert_vol = <3300>;
+		fuelgauge,low_temp_limit = <100>;
+		fuelgauge,capacity_max = <1000>;
+		fuelgauge,capacity_max_margin = <200>;
+		fuelgauge,capacity_min = <0>;
+		fuelgauge,capacity_calculation_type = <28>;
+		fuelgauge,capacity_full = <4370>;
+		fuelgauge,type_str = "SDI";
+		fuelgauge,ttf_capacity = <4370>;
+		status = "disabled";
+	};
+
+};

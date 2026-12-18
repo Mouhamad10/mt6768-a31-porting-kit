@@ -1,0 +1,118 @@
+name: A31 updated matched engineering delivery
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-clock-provider-delivery.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  delivery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for the exact corrected power build to succeed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 160); do
+            response="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/49509852310")"
+            jq -e '.head_branch=="a31-6.6-bringup" and .name=="A31 validated clock kernel with corrected Samsung power modules"' <<< "$response"
+            if [[ "$(jq -r .status <<< "$response")" == completed ]]; then
+              jq -e '.conclusion=="success"' <<< "$response"
+              exit 0
+            fi
+            sleep 30
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-provider-corrected-power-NOT-FLASHABLE
+          run-id: 49509852310
+          github-token: ${{ github.token }}
+          path: power
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-clock-provider-source-NOT-FLASHABLE
+          run-id: 49509411992
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-provider-board-NOT-FLASHABLE
+          run-id: 49511269772
+          github-token: ${{ github.token }}
+          path: board
+      - name: Assemble identical ABI, source, and verified A31 board
+        run: |
+          set -euo pipefail
+          for d in power source board; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          for f in kernel.config kernel.release complete-kernel.patch source-tree.sha1; do cmp "power/$f" "source/$f"; done
+          cmp power/board/a31-bootdevice-name-candidate.dtb source/board/a31-bootdevice-name-candidate.dtb
+          gzip -dc power/Image.gz | cmp - power/Image
+          test "$(find power/in-tree-modules -type f -name '*.ko' | wc -l)" -eq 98
+          test "$(find power/samsung-modules -type f -name '*.ko' | wc -l)" -eq 6
+          test ! -s power/depmod-symbols.txt
+          mkdir -p delivery/kernel delivery/source delivery/modules delivery/board delivery/evidence
+          cp power/{Image,Image.gz,vmlinux,System.map,Module.symvers,kernel.config,kernel.release} delivery/kernel/
+          cp -a power/in-tree-modules power/samsung-modules power/in-tree-module-metadata delivery/modules/
+          cp power/in-tree-module-paths.txt power/samsung-*.symvers delivery/modules/
+          cp -a source/patches delivery/source/
+          cp source/{complete-kernel.patch,source-tree.sha1,source-lock.txt,a31-linux-6.6-clock-provider-source.tar.gz} delivery/source/
+          cp source/source-manifest.json delivery/source/kernel-source-manifest.json
+          cp power/staged-source/power-stack-sources.tar.gz delivery/source/
+          cp power/staged-source/source-manifest.json delivery/source/corrected-power-source-manifest.json
+          cp -a source/board/. delivery/board/
+          cp board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb delivery/board/
+          cp board/contract.json delivery/board/updated-board-contract.json
+          cp power/{native-integration.json,complete-build-manifest.json,depmod-symbols.txt} delivery/evidence/
+          cp power/load-*.txt delivery/evidence/
+          cp .github/workflows/a31-6.6-clock-provider-{full-build,power,source,board,delivery}.yml delivery/source/
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,audit
+          p=Path("delivery")
+          def digest(file):
+              h=hashlib.sha256()
+              with file.open("rb") as f:
+                  for chunk in iter(lambda:f.read(1048576),b""): h.update(chunk)
+              return h.hexdigest()
+          src=json.loads((p/"source/kernel-source-manifest.json").read_text())
+          power=json.loads((p/"source/corrected-power-source-manifest.json").read_text())
+          native=json.loads((p/"evidence/native-integration.json").read_text())
+          modules=json.loads((p/"evidence/complete-build-manifest.json").read_text())
+          board=json.loads((p/"board/updated-board-contract.json").read_text())
+          assert src["patched_tree"]==board["source_tree"]==(p/"source/source-tree.sha1").read_text().strip()
+          assert src["archive_sha256"]==digest(p/"source/a31-linux-6.6-clock-provider-source.tar.gz")
+          assert power["archive_sha256"]==digest(p/"source/power-stack-sources.tar.gz")
+          assert native["native_modules"]==98 and modules["modules"]==104
+          assert native["provider_build"]==49507624424
+          assert not native["removed_exports"] and not native["changed_export_crcs"]
+          assert modules["fuelgauge_lifetime_and_calibration_gate_integrated"]
+          assert modules["clock_provider_identity_validated"]
+          assert native["kernel_release"]==modules["kernel_release"]==(p/"kernel/kernel.release").read_text().strip()
+          assert modules["checked_symbol_crcs"]>0
+          dtb=p/"board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb"
+          assert digest(dtb)==board["candidate_dtb_sha256"]
+          f=Fdt(dtb)
+          assert f.strings("/","compatible")[0]=="samsung,a31"
+          assert audit(f)["summary"]["pass"]
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          assert all(not x["flashable"] for x in (src,native,modules,board))
+          report={"source_run":49509411992,"native_run":49508339834,"power_run":49509852310,"board_run":49511269772,"kernel_release":modules["kernel_release"],"module_count":104,"checked_symbol_crcs":modules["checked_symbol_crcs"],"kernel_image_sha256":digest(p/"kernel/Image"),"kernel_source_sha256":src["archive_sha256"],"candidate_dtb_sha256":digest(dtb),"stock_backed_ccci_reservation":True,"clock_ownership_verified":False,"charger_pd_integrated":False,"full_vendor_sources_included":False,"vendor_image_verified":False,"physical_boot_verified":False,"flashable":False}
+          (p/"delivery-manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          printf '%s\n' 'Matched offline A31 engineering bundle. The corrected board DTB is a candidate, not a hardware-verified image. No boot.img, full vendor tree, clock ownership authorization or physical boot claim.' > delivery/README.txt
+          (cd delivery && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-clock-provider-matched-delivery-NOT-FLASHABLE
+          path: delivery/
+          compression-level: 0
+          if-no-files-found: error

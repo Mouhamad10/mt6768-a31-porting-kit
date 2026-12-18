@@ -1,0 +1,88 @@
+name: A31 PWRAP cold clock ownership boundaries
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-cold-clock-boundary.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Resolve cold-init masks to clock-provider owners without activating them
+        run: |
+          set -euo pipefail
+          (cd baseline && sha256sum -c SHA256SUMS)
+          mkdir -p stock evidence kernel-src
+          base=https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          for f in drivers/clk/mediatek/clk-mt6768.c drivers/misc/mediatek/pmic_wrap/mt6768/pwrap_hal.c drivers/misc/mediatek/pmic_wrap/mt6768/pwrap_hal.h; do
+            curl -fsSL --retry 3 "$base/$f" -o "stock/$(basename "$f")"
+          done
+          echo '1d1b759ae789fd3ba08a1ac44f4f8de619cc9c65981c295f69bc5a120762fdde  stock/clk-mt6768.c' | sha256sum -c -
+          echo '6f8466dce3436ea146ba03d46e7f1de2b25a88ca1acc88e517bf718b129b1876  stock/pwrap_hal.c' | sha256sum -c -
+          echo 'f588a8479c572d2774e961562635730a088adc71dae3de415f8898ecd1283768  stock/pwrap_hal.h' | sha256sum -c -
+          tar -xzf baseline/source/a31-linux-6.6-legacy-hint-source.tar.gz -C kernel-src drivers/clk/mediatek/clk-a31-mt6768-candidate.c
+          python3 - <<'PY'
+          import hashlib,json,re
+          from pathlib import Path
+          legacy=Path("stock/clk-mt6768.c").read_text()
+          hal=Path("stock/pwrap_hal.c").read_text()
+          header=Path("stock/pwrap_hal.h").read_text()
+          native=Path("kernel-src/drivers/clk/mediatek/clk-a31-mt6768-candidate.c").read_text()
+          cold=re.search(r"(?ms)^static void __pwrap_spi_clk_set\(void\)\s*\{(.*?)^\}",hal).group(1)
+          assert "__pwrap_soft_reset();" in cold
+          def mask(reg):
+              return int(re.search(r"WRAP_WR32\("+reg+r",\s*(0x[0-9a-fA-F]+)\)",cold).group(1),16)
+          def offset(reg):
+              return int(re.search(r"(?m)^#define\s+"+reg+r"\s+\([^+]+\+(0x[0-9a-fA-F]+)\)",header).group(1),16)
+          assert mask("MODULE_SW_CG_0_SET")==mask("MODULE_SW_CG_0_CLR")==15
+          assert mask("MODULE_SW_CG_2_SET")==mask("MODULE_SW_CG_2_CLR")==256
+          assert offset("CLK_CFG_5_SET")==0x94 and offset("CLK_CFG_5_CLR")==0x98
+          assert mask("CLK_CFG_5_CLR")==0x93
+          assert re.search(r"(?m)^#define\s+CLK_SPI_CK_26M\s+0x1\s*$",header)
+          gates=[]
+          for bank,legacy_bank,maskval in [(0,2,15),(2,4,256)]:
+              for bit in range(32):
+                  if not maskval&(1<<bit):continue
+                  pattern=r'GATE_IFR'+str(legacy_bank)+r'\(\s*(CLK_IFR_\w+),\s*"([^"]+)",\s*"([^"]+)",\s*'+str(bit)+r'\)'
+                  rows=re.findall(pattern,legacy)
+                  assert len(rows)==1,(bank,bit,rows)
+                  ident,name,parent=rows[0]
+                  pattern=r'GATE_MTK(?:_FLAGS)?\(\s*'+ident+r',\s*"'+name+r'",\s*"'+parent+r'",\s*&ifr'+str(legacy_bank)+r'_cg_regs,\s*'+str(bit)+r','
+                  assert re.search(pattern,native),ident
+                  offsets={}
+                  for src in (legacy,native):
+                      body=re.search(r'ifr'+str(legacy_bank)+r'_cg_regs\s*=\s*\{(.*?)\};',src,re.S).group(1)
+                      parsed={k:int(v,16) for k,v in re.findall(r'\.(set_ofs|clr_ofs|sta_ofs)\s*=\s*(0x[0-9a-fA-F]+)',body)}
+                      if offsets:assert offsets==parsed
+                      offsets=parsed
+                  assert offsets["set_ofs"]==offset("MODULE_SW_CG_"+str(bank)+"_SET")
+                  assert offsets["clr_ofs"]==offset("MODULE_SW_CG_"+str(bank)+"_CLR")
+                  gates.append(dict(id=ident,name=name,parent=parent,bit=bit,offsets=offsets))
+          assert len(gates)==5 and gates[-1]["id"]=="CLK_IFR_MODEM_TEMP_SHARE"
+          # CLK_CFG_5 first byte is the stock SSPM mux, not the CLK_CFG_7
+          # PWRAP ULPOSC mux. Preserve the stock sequence as evidence only.
+          assert re.search(r'MUX_CLR_SET_UPD\(CLK_TOP_SSPM_SEL,\s*"sspm_sel",\s*sspm_parents,\s*CLK_CFG_5,',legacy)
+          assert re.search(r'MUX_CLR_SET_UPD\(CLK_TOP_PWRAP_ULPOSC_SEL,\s*"ulposc_sel",\s*ulposc_parents,\s*CLK_CFG_7,',legacy)
+          assert "CLK_TOP_SSPM_SEL" in native and "CLK_TOP_PWRAP_ULPOSC_SEL" in native
+          report={"cold_init_gate_count":len(gates),"stock_native_gate_owners":gates,"cold_init_touches_modem_temp_share":True,"cold_init_top_register":"CLK_CFG_5","stock_first_mux_owner":"sspm_sel","pwrap_ulposc_mux_register":"CLK_CFG_7","fixed_clock_consumer_references_do_not_establish_gate_ownership":True,"cold_init_sequence_reuse_allowed":False,"clock_ownership_verified":False,"physical_boot_verified":False,"flashable":False}
+          Path("evidence/manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          (cd evidence && sha256sum manifest.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-pwrap-cold-clock-boundary-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

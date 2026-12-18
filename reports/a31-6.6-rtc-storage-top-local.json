@@ -1,0 +1,33 @@
+{
+  "input_sha256": "9f6ad918da30ef3885bd02225f7d0852618c238b64e7bed35d0851040b9dcd6d",
+  "stock_sha256": "2a88fdfa13115db811595b52a35669f072f9944cbfabd1450a6835edc6285df8",
+  "output_sha256": "c903decf3a0c018639d395fc028c91b88792347cf24bc38879e7885ea5ba2b77",
+  "generator_git_blob": "c048b032d4e040116863303e0ed3e271ad2b0b6f",
+  "changed_properties": 2,
+  "delta_bytes": 48,
+  "changes": [
+    {
+      "host": "/mmc@11230000",
+      "alias": "/msdc0_top@11cd0000",
+      "base": "0x11cd0000",
+      "size": 4096,
+      "status": "disabled"
+    },
+    {
+      "host": "/mmc@11240000",
+      "alias": "/msdc1_top@11c90000",
+      "base": "0x11c90000",
+      "size": 4096,
+      "status": "disabled"
+    }
+  ],
+  "scope": "enabled root and direct identity-mapped /soc resource windows only",
+  "rtc_nvmem_preserved": true,
+  "gpio18_vmch_preserved": true,
+  "irq_routing_preserved": true,
+  "deterministic_reproduction": true,
+  "corrupted_input_rejections": 2,
+  "probe_blocked": true,
+  "hardware_verified": false,
+  "flashable": false
+}

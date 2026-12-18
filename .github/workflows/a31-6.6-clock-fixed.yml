@@ -1,0 +1,266 @@
+name: A31 native MT6768 fixed clock port
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_native_clock_fixed.py
+      - tools/a31_66_native_clock_gates.py
+      - tools/a31_66_native_clock_mux.py
+      - tools/a31_66_native_clock_pll.py
+      - tools/a31_66_native_clock_audio.py
+      - tools/a31_66_native_clock_peripheral.py
+      - tools/a31_66_native_clock_peripheral_provider.inc.c
+      - tools/a31_66_native_clock_infra.inc.c
+      - tools/a31_66_native_clock_top_apmixed.inc.c
+      - .github/workflows/a31-6.6-clock-fixed.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-storage-pinctrl
+          run-id: 49155996989
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Fetch and verify pinned clock sources
+        run: |
+          set -euo pipefail
+          mkdir -p reports probe
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          git init donor
+          git -C donor remote add origin https://gitlab.com/mt6768-dev/kernel-modules-6.6.git
+          git -C donor sparse-checkout init --cone
+          git -C donor sparse-checkout set drivers/clk/mediatek include/dt-bindings/clock
+          git -C donor fetch --depth=1 --filter=blob:none origin 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          test "$(git -C donor rev-parse HEAD)" = 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          (cd baseline && sha256sum -c SHA256SUMS)
+          cp donor/drivers/clk/mediatek/*6768* reports/
+          cp donor/include/dt-bindings/clock/*6768* reports/
+          for name in clk-mtk.h clk-gate.h clk-mux.h clk-pll.h; do
+            cp "kernel/drivers/clk/mediatek/$name" "reports/native-$name"
+            if test -f "donor/drivers/clk/mediatek/$name"; then
+              cp "donor/drivers/clk/mediatek/$name" "reports/donor-$name"
+            else
+              printf '%s\n' "$name absent from pinned donor" >> reports/donor-missing-headers.txt
+            fi
+          done
+      - name: Generate real MT6768 native clock candidate
+        run: |
+          set -euo pipefail
+          python3 tools/a31_66_native_clock_fixed.py donor/drivers/clk/mediatek probe/candidate.c reports/fixed-clock-contract.json
+          cp probe/candidate.c reports/
+          cat reports/fixed-clock-contract.json
+      - name: Compile candidate against native clock API
+        run: |
+          set -euo pipefail
+          # Only Ubuntu archive packages are required; do not query unrelated
+          # third-party runner repositories (one returned HTTP 403).
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev
+          cp baseline/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx CONFIG_COMMON_CLK_MEDIATEK=y kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          printf 'obj-m := candidate.o\n' > probe/Makefile
+          make -C kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel/drivers/clk/mediatek -I$PWD/donor/include" candidate.o 2>&1 | tee reports/build.log
+          cp probe/candidate.o reports/
+          llvm-readelf -h reports/candidate.o > reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm --undefined-only reports/candidate.o > reports/undefined.txt
+          grep -Eq '[[:space:]]mtk_clk_register_factors$' reports/undefined.txt
+          ! grep -Eq '[[:space:]](of_clk_add_provider|of_clk_add_hw_provider|__platform_driver_register)$' reports/undefined.txt
+          printf '%s\n' 'Native fixed/factor registration calls compiled; mux/gate/PLL and live provider registration remain unverified.' > reports/status.txt
+      - name: Generate and compile native top and infra gate clocks
+        run: |
+          set -euo pipefail
+          python3 tools/a31_66_native_clock_gates.py reports/clk-mt6768.c reports/mt6768-clk.h probe/gates.c reports/gate-clock-contract.json
+          cp probe/gates.c reports/
+          cat reports/gate-clock-contract.json
+          printf 'obj-m := gates.o\n' > probe/Makefile
+          make -C kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel/drivers/clk/mediatek -I$PWD/donor/include" gates.o 2>&1 | tee reports/gate-build.log
+          cp probe/gates.o reports/
+          llvm-readelf -h reports/gates.o > reports/gate-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/gate-elf.txt
+          llvm-nm --undefined-only reports/gates.o > reports/gate-undefined.txt
+          grep -Eq '[[:space:]]mtk_clk_register_gates$' reports/gate-undefined.txt
+          ! grep -Eq '[[:space:]](of_clk_add_provider|of_clk_add_hw_provider|__platform_driver_register)$' reports/gate-undefined.txt
+          printf '%s\n' '100 gate descriptors compiled against native ACK; no live provider registration.' > reports/gate-status.txt
+      - name: Generate and compile native MT6768 mux subset
+        run: |
+          set -euo pipefail
+          python3 tools/a31_66_native_clock_mux.py reports/clk-mt6768.c probe/mux.c reports/mux-clock-contract.json
+          cp probe/mux.c reports/
+          cat reports/mux-clock-contract.json
+          printf 'obj-m := mux.o\n' > probe/Makefile
+          make -C kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel/drivers/clk/mediatek -I$PWD/donor/include" mux.o 2>&1 | tee reports/mux-build.log
+          cp probe/mux.o reports/
+          llvm-readelf -h reports/mux.o > reports/mux-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/mux-elf.txt
+          llvm-nm --undefined-only reports/mux.o > reports/mux-undefined.txt
+          grep -Eq '[[:space:]]mtk_clk_register_muxes$' reports/mux-undefined.txt
+          ! grep -Eq '[[:space:]](of_clk_add_provider|of_clk_add_hw_provider|__platform_driver_register)$' reports/mux-undefined.txt
+      - name: Generate and compile native PLL and APMIXED gate subset
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/clk/mediatek/clk-mt6768.c -o reports/stock-clk-mt6768.c
+          test "$(git hash-object reports/stock-clk-mt6768.c)" = a6a64b0f444b72c0d93de1f2931b3cfeae89629d
+          python3 tools/a31_66_native_clock_pll.py reports/clk-mt6768.c reports/stock-clk-mt6768.c reports/mt6768-clk.h probe/pll.c reports/pll-clock-contract.json
+          cp probe/pll.c reports/
+          cat reports/pll-clock-contract.json
+          printf 'obj-m := pll.o\n' > probe/Makefile
+          make -C kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel/drivers/clk/mediatek -I$PWD/donor/include" pll.o 2>&1 | tee reports/pll-build.log
+          cp probe/pll.o reports/
+          llvm-readelf -h reports/pll.o > reports/pll-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/pll-elf.txt
+          llvm-nm --undefined-only reports/pll.o > reports/pll-undefined.txt
+          grep -Eq '[[:space:]]mtk_clk_register_plls$' reports/pll-undefined.txt
+          grep -Eq '[[:space:]]mtk_clk_register_gates$' reports/pll-undefined.txt
+          ! grep -Eq '[[:space:]](of_clk_add_provider|of_clk_add_hw_provider|__platform_driver_register)$' reports/pll-undefined.txt
+      - name: Link all clock candidates with native ACK implementations
+        run: |
+          set -euo pipefail
+          mkdir -p reports/link
+          # One translation unit catches descriptor and helper naming collisions.
+          python3 tools/a31_66_native_clock_audio.py reports/clk-mt6768.c probe/candidate.c reports/mt6768-clk.h probe/fixed-resolved.c probe/audio.c reports/audio-clock-contract.json
+          cp probe/fixed-resolved.c probe/audio.c reports/link/
+          cat reports/audio-clock-contract.json
+          cat probe/fixed-resolved.c probe/gates.c probe/mux.c probe/pll.c probe/audio.c > probe/a31-clock-candidate.c
+          printf 'obj-m := a31-clock-candidate.o\n' > probe/Makefile
+          make -C kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel/drivers/clk/mediatek -I$PWD/donor/include" a31-clock-candidate.o 2>&1 | tee reports/link/candidate-build.log
+          dir=drivers/clk/mediatek
+          make -C kernel ARCH=arm64 LLVM=1 -j2 "$dir/clk-mtk.o" "$dir/clk-gate.o" "$dir/clk-mux.o" "$dir/clk-pll.o" 2>&1 | tee reports/link/native-build.log
+          cp probe/a31-clock-candidate.{c,o} reports/link/
+          for obj in clk-mtk clk-gate clk-mux clk-pll; do
+            cp "kernel/$dir/$obj.o" reports/link/
+          done
+          ld.lld -r -o reports/link/a31-clock-linked.o reports/link/a31-clock-candidate.o \
+            reports/link/clk-mtk.o reports/link/clk-gate.o reports/link/clk-mux.o reports/link/clk-pll.o
+          llvm-readelf -h reports/link/a31-clock-linked.o > reports/link/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/link/elf.txt
+          llvm-nm --defined-only reports/link/a31-clock-linked.o > reports/link/defined.txt
+          llvm-nm --undefined-only reports/link/a31-clock-linked.o > reports/link/undefined.txt
+          for symbol in mtk_clk_register_fixed_clks mtk_clk_register_factors mtk_clk_register_gates mtk_clk_register_muxes mtk_clk_register_plls mtk_clk_register_composites; do
+            grep -Eq "[[:space:]]${symbol}$" reports/link/defined.txt
+            ! grep -Eq "[[:space:]]${symbol}$" reports/link/undefined.txt
+          done
+          ! grep -Eq '[[:space:]](init_module|cleanup_module)$' reports/link/defined.txt
+          cp kernel/.config reports/link/kernel.config
+          printf '%s\n' 'Combined relocatable link of 235 candidate definitions with native ACK; no live registration or runtime proof. MSDCPLL and multimedia quick-switch remain excluded.' > reports/link/status.txt
+      - name: Compile native infrastructure provider probe and removal binding
+        run: |
+          set -euo pipefail
+          mkdir -p reports/provider
+          cat probe/a31-clock-candidate.c tools/a31_66_native_clock_infra.inc.c > probe/a31-infra-candidate.c
+          printf 'obj-m := a31-infra-candidate.o\n' > probe/Makefile
+          make -C kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel/drivers/clk/mediatek -I$PWD/donor/include" a31-infra-candidate.o 2>&1 | tee reports/provider/build.log
+          cp probe/a31-infra-candidate.{c,o} reports/provider/
+          llvm-readelf -h reports/provider/a31-infra-candidate.o > reports/provider/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/provider/elf.txt
+          llvm-nm --defined-only reports/provider/a31-infra-candidate.o > reports/provider/defined.txt
+          llvm-nm --undefined-only reports/provider/a31-infra-candidate.o > reports/provider/undefined.txt
+          for symbol in a31_infra_driver a31_infra_probe a31_infra_desc; do
+            grep -Eq "[[:space:]]${symbol}$" reports/provider/defined.txt
+          done
+          for symbol in mtk_clk_simple_probe mtk_clk_simple_remove; do
+            grep -Eq "[[:space:]]${symbol}$" reports/provider/undefined.txt
+            grep -Eq "[[:space:]]${symbol}$" reports/link/defined.txt
+          done
+          ! grep -Eq '[[:space:]](init_module|cleanup_module)$' reports/provider/defined.txt
+          ! grep -Eq '[[:space:]](__platform_driver_register|platform_driver_unregister)$' reports/provider/undefined.txt
+          printf '%s\n' 'Infrastructure provider candidate compiled; requires explicit Samsung A31 root compatible, reviewed TOP/APMIXED parents and DT. No initcall or runtime claim.' > reports/provider/status.txt
+      - name: Compile sparse-ID TOP and APMIXED provider lifecycle
+        run: |
+          set -euo pipefail
+          mkdir -p reports/top-apmixed
+          cat probe/a31-clock-candidate.c tools/a31_66_native_clock_top_apmixed.inc.c > probe/a31-top-apmixed.c
+          printf 'obj-m := a31-top-apmixed.o\n' > probe/Makefile
+          make -C kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel/drivers/clk/mediatek -I$PWD/donor/include" a31-top-apmixed.o 2>&1 | tee reports/top-apmixed/build.log
+          cp probe/a31-top-apmixed.{c,o} reports/top-apmixed/
+          llvm-readelf -h reports/top-apmixed/a31-top-apmixed.o > reports/top-apmixed/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/top-apmixed/elf.txt
+          llvm-nm --defined-only reports/top-apmixed/a31-top-apmixed.o > reports/top-apmixed/defined.txt
+          llvm-nm --undefined-only reports/top-apmixed/a31-top-apmixed.o > reports/top-apmixed/undefined.txt
+          for symbol in a31_top_driver a31_apmixed_driver a31_top_probe a31_apmixed_probe a31_top_remove a31_apmixed_remove; do
+            grep -Eq "[[:space:]]${symbol}$" reports/top-apmixed/defined.txt
+          done
+          for symbol in mtk_alloc_clk_data mtk_free_clk_data mtk_clk_unregister_fixed_clks mtk_clk_unregister_factors mtk_clk_unregister_muxes mtk_clk_unregister_gates mtk_clk_unregister_composites mtk_clk_unregister_plls; do
+            grep -Eq "[[:space:]]${symbol}$" reports/top-apmixed/undefined.txt
+            grep -Eq "[[:space:]]${symbol}$" reports/link/defined.txt
+          done
+          for symbol in of_clk_add_hw_provider of_clk_del_provider; do
+            grep -Eq "[[:space:]]${symbol}$" reports/top-apmixed/undefined.txt
+          done
+          ! grep -Eq '[[:space:]](init_module|cleanup_module)$' reports/top-apmixed/defined.txt
+          ! grep -Eq '[[:space:]](__platform_driver_register|platform_driver_unregister)$' reports/top-apmixed/undefined.txt
+          printf '%s\n' 'Sparse ID allocation and provider unwind compiled only; MM workaround, PLL semantics and hardware identification remain activation gates.' > reports/top-apmixed/status.txt
+      - name: Compile remaining 74 stock-matched peripheral gates
+        run: |
+          set -euo pipefail
+          mkdir -p reports/peripheral
+          python3 tools/a31_66_native_clock_peripheral.py reports/clk-mt6768.c reports/stock-clk-mt6768.c reports/mt6768-clk.h probe/peripheral.c reports/peripheral/contract.json
+          cat reports/peripheral/contract.json
+          printf 'obj-m := peripheral.o\n' > probe/Makefile
+          make -C kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel/drivers/clk/mediatek -I$PWD/donor/include" peripheral.o 2>&1 | tee reports/peripheral/build.log
+          cp probe/peripheral.{c,o} reports/peripheral/
+          llvm-readelf -h reports/peripheral/peripheral.o > reports/peripheral/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/peripheral/elf.txt
+          llvm-nm --defined-only reports/peripheral/peripheral.o > reports/peripheral/defined.txt
+          llvm-nm --undefined-only reports/peripheral/peripheral.o > reports/peripheral/undefined.txt
+          for table in mm mfgcfg gce peri audio mipi0a mipi0b mipi1a mipi1b mipi2a mipi2b venc vdec cam img; do
+            grep -Eq "[[:space:]]a31_register_${table}_clks$" reports/peripheral/defined.txt
+          done
+          grep -Eq '[[:space:]]mtk_clk_register_gates$' reports/peripheral/undefined.txt
+          ! grep -Eq '[[:space:]](__platform_driver_register|of_clk_add_hw_provider)$' reports/peripheral/undefined.txt
+      - name: Compile peripheral provider lifecycle for 13 non-overlapping DT nodes
+        run: |
+          set -euo pipefail
+          mkdir -p reports/peripheral-provider
+          cat probe/peripheral.c tools/a31_66_native_clock_peripheral_provider.inc.c > probe/peripheral-provider.c
+          printf 'obj-m := peripheral-provider.o\n' > probe/Makefile
+          make -C kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel/drivers/clk/mediatek -I$PWD/donor/include" peripheral-provider.o 2>&1 | tee reports/peripheral-provider/build.log
+          cp probe/peripheral-provider.{c,o} reports/peripheral-provider/
+          llvm-readelf -h reports/peripheral-provider/peripheral-provider.o > reports/peripheral-provider/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/peripheral-provider/elf.txt
+          llvm-nm --defined-only reports/peripheral-provider/peripheral-provider.o > reports/peripheral-provider/defined.txt
+          llvm-nm --undefined-only reports/peripheral-provider/peripheral-provider.o > reports/peripheral-provider/undefined.txt
+          for symbol in a31_peripheral_driver a31_peripheral_probe a31_peripheral_match; do
+            grep -Eq "[[:space:]]${symbol}$" reports/peripheral-provider/defined.txt
+          done
+          for symbol in mtk_clk_simple_probe mtk_clk_simple_remove; do
+            grep -Eq "[[:space:]]${symbol}$" reports/peripheral-provider/undefined.txt
+          done
+          ! grep -Eq '[[:space:]](__platform_driver_register|platform_driver_unregister|init_module|cleanup_module)$' reports/peripheral-provider/undefined.txt
+          printf '%s\n' '13 provider lifecycle candidates, 64 gates. CAM and GCE intentionally excluded from provider binding due to overlapping DT nodes. No activation or hardware validation.' > reports/peripheral-provider/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-clock-fixed-NOT-FLASHABLE
+          path: reports/

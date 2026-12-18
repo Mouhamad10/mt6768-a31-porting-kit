@@ -1,0 +1,156 @@
+name: A31 stock EA8076 AMOLED panel object bring-up
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-ea8076-panel-objects.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-legacy-hint-source-NOT-FLASHABLE
+          run-id: 49518806900
+          github-token: ${{ github.token }}
+          path: source
+      - name: Restore exact current kernel and pinned A31 display source
+        run: |
+          set -euo pipefail
+          (cd source && sha256sum -c SHA256SUMS)
+          mkdir -p reports
+          test ! -e upstream-kernel
+          git init upstream-kernel
+          git -C upstream-kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C upstream-kernel fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel checkout --detach FETCH_HEAD
+          test "$(git -C upstream-kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel apply --check --index "$PWD/source/complete-kernel.patch"
+          git -C upstream-kernel apply --index "$PWD/source/complete-kernel.patch"
+          test "$(git -C upstream-kernel write-tree)" = "$(cat source/source-tree.sha1)"
+          git init donor
+          git -C donor remote add origin https://github.com/Mouhamad10/SM-A315F.git
+          git -C donor sparse-checkout init --cone
+          git -C donor sparse-checkout set drivers/misc/mediatek/lcm drivers/misc/mediatek/video/mt6768/videox arch/arm64/configs
+          git -C donor fetch --no-tags --depth 1 --filter=blob:none origin 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          donor="$PWD/donor"
+          panel="$donor/drivers/misc/mediatek/lcm/smcdsd_panel/panels"
+          stock="$donor/arch/arm64/configs/a31_defconfig"
+          for feature in MTK_LCM SMCDSD_PANEL SMCDSD_PANEL_A31 SMCDSD_DPUI SMCDSD_MDNIE SMCDSD_DOZE SAMSUNG_PRODUCT_SHIP; do
+            grep -Fx "CONFIG_$feature=y" "$stock"
+          done
+          grep -E '^obj-\$\(CONFIG_SMCDSD_PANEL_A31\).*ea8076_a31.o timenval.o' "$panel/Makefile"
+          mkdir -p reports/source/panels reports/source/lcm-inc
+          cp "$panel/"{ea8076_a31.c,ea8076_a31_param.h,ea8076_a31_mdnie.h,timenval.c,timenval.h,Makefile} reports/source/panels/
+          cp "$donor/drivers/misc/mediatek/lcm/inc/"*.h reports/source/lcm-inc/
+          cp "$stock" reports/source/a31_defconfig
+          grep -E '^(CONFIG_SMCDSD|CONFIG_MTK_LCM|CONFIG_SAMSUNG_PRODUCT_SHIP)' "$stock" > reports/display-stock-features.txt
+          # Preserve exact panel command and brightness tables. Initial
+          # compiler probe only; no DSI registration or electrical changes.
+          # Stage the actual MT6768 AOD host declaration, not a stub.
+          test "$(git -C donor rev-parse HEAD:drivers/misc/mediatek/video/mt6768/videox/disp_helper.h)" = 5ebf854a6469d8ae48c88730dcbbbfce9eeb47e6
+          mkdir -p compat/include reports/patches
+          cp "$donor/drivers/misc/mediatek/video/mt6768/videox/disp_helper.h" compat/include/
+          cp compat/include/disp_helper.h reports/source/lcm-inc/
+          # Use time64 while preserving the original monotonic clock and
+          # exact duration arithmetic. Do not alter panel command tables.
+          python3 - <<'PY'
+          import difflib,re
+          from pathlib import Path
+          root=Path("donor/drivers/misc/mediatek/lcm/smcdsd_panel/panels")
+          for name,counts in (("timenval.h",(4,0,0,0)),("timenval.c",(5,2,2,0)),("ea8076_a31.c",(2,0,0,2))):
+              p=root/name
+              before=p.read_text()
+              after=before
+              for old,new,count in zip(("struct timespec","timespec_sub","timespec_to_ns","ktime_get_ts"),("struct timespec64","timespec64_sub","timespec64_to_ns","ktime_get_ts64"),counts):
+                  after,n=re.subn(r"\b"+old+r"\b",new,after)
+                  assert n==count,(name,old,n,count)
+              if name=="ea8076_a31.c":
+                  for field in ("date","manufacture_info","code"):
+                      old="ARRAY_SIZE(lcd->"+field+"), lcd->"+field
+                      assert after.count(old)==1,field
+                      after=after.replace(old,"(int)"+old)
+                  assert after.count("case FB_EARLY_EVENT_BLANK:")==1
+                  after=after.replace("case FB_EARLY_EVENT_BLANK:","case SMCDSD_EARLY_EVENT_BLANK:")
+                  # This factory-only path depends on obsolete global FB
+                  # ownership. Return a real error pending DRM bridge review.
+                  start=after.index("static ssize_t alpm_fac_store(")
+                  end=after.index("\nstatic ssize_t alpm_store(",start)
+                  old=after[start:end]
+                  assert old.count("registered_fb[0]")==1
+                  assert old.count("if (!lock_fb_info(fbinfo))")==1
+                  assert old.count("unlock_fb_info(fbinfo);")==3
+                  header=old[:old.index("\n{")]
+                  after=after[:start]+header+"\n{\n\treturn -EOPNOTSUPP;\n}\n"+after[end:]
+              if name=="timenval.h":
+                  after=after.replace("#include <linux/time.h>\n#include <linux/ktime.h>","#include <linux/ktime.h>\n#include <linux/timekeeping.h>")
+              p.write_text(after)
+              Path("reports/source/panels",name+".after").write_text(after)
+              Path("reports/patches",name+".patch").write_text("".join(difflib.unified_diff(before.splitlines(True),after.splitlines(True),fromfile="a/"+name,tofile="b/"+name)))
+          PY
+          python3 - <<'PY'
+          import difflib
+          from pathlib import Path
+          p=Path("donor/drivers/misc/mediatek/lcm/smcdsd_panel/smcdsd_panel.h")
+          before=p.read_text()
+          old="__section(__lcd_driver)"
+          assert before.count(old)==1
+          after=before.replace(old,'__section("__lcd_driver")')
+          p.write_text(after)
+          Path("reports/source/smcdsd_panel.h").write_text(before)
+          Path("reports/source/smcdsd_panel.h.after").write_text(after)
+          Path("reports/patches/smcdsd_panel.h.patch").write_text("".join(difflib.unified_diff(before.splitlines(True),after.splitlines(True),fromfile="a/smcdsd_panel.h",tofile="b/smcdsd_panel.h")))
+          PY
+          cp source/kernel.config upstream-kernel/.config
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc
+          make -C upstream-kernel ARCH=arm64 LLVM=1 olddefconfig
+          cmp source/kernel.config upstream-kernel/.config
+          make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          test "$(make -s -C upstream-kernel ARCH=arm64 LLVM=1 kernelrelease)" = "$(cat source/kernel.release)"
+      - name: Compile exact EA8076 and time accounting independently
+        run: |
+          set -euo pipefail
+          donor="$PWD/donor"
+          panel="$donor/drivers/misc/mediatek/lcm/smcdsd_panel/panels"
+          flags="-I$PWD/compat/include -I$donor/drivers/misc/mediatek/lcm/inc -DCONFIG_MTK_LCM=1 -DCONFIG_SMCDSD_PANEL=1 -DCONFIG_SMCDSD_PANEL_A31=1 -DCONFIG_SMCDSD_DPUI=1 -DCONFIG_SMCDSD_MDNIE=1 -DCONFIG_SMCDSD_DOZE=1 -DCONFIG_SAMSUNG_PRODUCT_SHIP=1 -ferror-limit=0"
+          printf '%s\n' "$flags" > reports/compile-flags.txt
+          failed=0
+          for name in ea8076_a31 timenval; do
+            if make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 M="$panel" KCFLAGS="$flags" "$name.o" > "reports/$name.log" 2>&1; then
+              cp "$panel/$name.o" reports/
+              llvm-readelf -h "reports/$name.o" > "reports/$name.elf.txt"
+              grep -E 'Machine:.*AArch64' "reports/$name.elf.txt"
+              llvm-nm --undefined-only "reports/$name.o" > "reports/$name.undefined.txt"
+              printf '%s: ARM64 object compiled\n' "$name" | tee -a reports/results.txt
+            else
+              tail -n 120 "reports/$name.log"
+              printf '%s: compile blocked\n' "$name" | tee -a reports/results.txt
+              failed=1
+            fi
+            cmp "$panel/$name.c" "reports/source/panels/$name.c.after"
+          done
+          for name in ea8076_a31_param.h ea8076_a31_mdnie.h; do
+            cmp "$panel/$name" "reports/source/panels/$name"
+          done
+          exit "$failed"
+      - name: Preserve exact sources and diagnostics
+        if: always()
+        run: |
+          mkdir -p reports
+          printf '%s\n' 'A315F stock EA8076 AMOLED compile-only probe against the exact legacy-aligned Linux 6.6 source. Timekeeping uses native time64; exact MT6768 display helper header staged. Original panel command and brightness tables are unchanged. Factory ALPM sysfs callback explicitly returns EOPNOTSUPP until framebuffer/DRM ownership is resolved; ordinary ALPM path is retained. Samsung notifier and section registration require host linkage. Samsung LCM host and native DRM bridge, DT wiring, regulators, DSI timing and hardware validation remain unresolved. No activation or flash claim.' > reports/README.txt
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-stock-ea8076-panel-objects-NOT-FLASHABLE
+          path: reports/
+          if-no-files-found: error

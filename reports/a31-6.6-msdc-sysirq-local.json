@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "stock_dtb_sha256": "2a88fdfa13115db811595b52a35669f072f9944cbfabd1450a6835edc6285df8",
+  "input_sha256": "f185d3647bbc8dd7b686516ec30dcbf4d22ae3b3d3f41353a9e0efa249bb0453",
+  "output_sha256": "16290b4c975f4d2b06dacaa3f8b326863fdbdd74a6d347fa60d16cf1f1bfd85a",
+  "native_sysirq_sha256": "5c58b3c60343e5ca43e65944c43aba41c8ca871e9b155d765d25d05adf6be5b8",
+  "native_gic_sha256": "1f661821172abaee5310141f82157a02f5a4518f8a32af5d88fc5e99a49af8a2",
+  "changes": [
+    {
+      "node": "/mmc@11230000",
+      "spi": 100,
+      "before": [
+        0,
+        100,
+        4,
+        0
+      ],
+      "after": [
+        0,
+        100,
+        8
+      ],
+      "sysirq_phandle": 182,
+      "gic_parent_type": "level-high after polarity inversion"
+    },
+    {
+      "node": "/mmc@11240000",
+      "spi": 101,
+      "before": [
+        0,
+        101,
+        4,
+        0
+      ],
+      "after": [
+        0,
+        101,
+        8
+      ],
+      "sysirq_phandle": 182,
+      "gic_parent_type": "level-high after polarity inversion"
+    }
+  ],
+  "properties_changed": 4,
+  "byte_growth": 24,
+  "local_tests": {
+    "repeat_byte_identical": true,
+    "corrupted_inputs_rejected": 4
+  },
+  "unified_kernel": {
+    "run_id": 49268304639,
+    "artifact_id": 16743010383,
+    "archive_sha256": "fab56269051aa9e3702a09b9eae489bf1c991bd645376e9a93a5555d27e703c2",
+    "manifest_entries_verified": 35,
+    "raw_image_bytes": 32356864,
+    "gzip_image_bytes": 13350250,
+    "verified_symbols": [
+      "a31_pwrap_mt6768_reg_offset",
+      "a31_pwrap_mt6768_warm_ready",
+      "mt6768_compat",
+      "mtk_sysirq_of_init",
+      "mtk_sysirq_set_type"
+    ]
+  },
+  "hardware_verified": false,
+  "flashable": false
+}

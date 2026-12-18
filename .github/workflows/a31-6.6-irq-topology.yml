@@ -1,0 +1,119 @@
+name: A31 interrupt topology regression inventory
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-irq-topology.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  topology:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-msdc-card-detect-NOT-FLASHABLE
+          run-id: 49547333224
+          github-token: ${{ github.token }}
+          path: before
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-sysirq-NOT-FLASHABLE
+          run-id: 49549453677
+          github-token: ${{ github.token }}
+          path: after
+      - name: Compare interrupt topology, preserve hardware gates
+        run: |
+          set -euo pipefail
+          (cd before && sha256sum -c SHA256SUMS)
+          (cd after && sha256sum -c SHA256SUMS)
+          mkdir -p evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,provider_map,audit
+          ref=json.loads(Path("sources/a31-6.6-pwrap-sysirq-evidence.json").read_text())
+          def scan(f):
+              providers=provider_map(f)
+              def width(path):
+                  v=f.cells(path,"#interrupt-cells")
+                  if len(v)!=1 or not 1<=v[0]<=16:
+                      raise ValueError("invalid interrupt specifier width")
+                  return v[0]
+              def parent(path):
+                  seen=set()
+                  while path not in seen:
+                      seen.add(path)
+                      props=f.nodes[path]
+                      if "interrupt-parent" in props:
+                          v=f.cells(path,"interrupt-parent")
+                          if len(v)!=1 or v[0] not in providers:
+                              raise ValueError("unresolved interrupt-parent")
+                          path=providers[v[0]]
+                      elif path!="/":
+                          path=path.rsplit("/",1)[0] or "/"
+                      else:
+                          raise ValueError("no interrupt parent")
+                      if "#interrupt-cells" in f.nodes[path]:
+                          return path
+                  raise ValueError("interrupt-parent cycle")
+              records={}; errors={}
+              for path,props in sorted(f.nodes.items()):
+                  if not ("interrupts" in props or "interrupts-extended" in props):
+                      continue
+                  try:
+                      routes=[]
+                      if "interrupts-extended" in props:
+                          v=f.cells(path,"interrupts-extended")
+                          i=0
+                          while i<len(v):
+                              if v[i] not in providers:
+                                  raise ValueError("unresolved extended provider")
+                              p=providers[v[i]]; w=width(p)
+                              if i+1+w>len(v):
+                                  raise ValueError("truncated extended specifier")
+                              routes.append([p,v[i+1:i+1+w]])
+                              i+=1+w
+                      else:
+                          p=parent(path);w=width(p);v=f.cells(path,"interrupts")
+                          if len(v)%w:
+                              raise ValueError("interrupt specifier width mismatch")
+                          routes=[[p,v[i:i+w]] for i in range(0,len(v),w)]
+                      if not routes:
+                          raise ValueError("empty interrupt specifier")
+                      records[path]=routes
+                  except (KeyError,ValueError) as e:
+                      errors[path]=str(e)
+              return records,errors
+          files=[Path("before/a31-msdc-card-detect-NOT-FLASHABLE.dtb"),Path("after/a31-pwrap-sysirq-NOT-FLASHABLE.dtb")]
+          for p,key in zip(files,("input_sha256","output_sha256")):
+              assert hashlib.sha256(p.read_bytes()).hexdigest()==ref[key]
+          a,b=map(Fdt,files)
+          ar,ae=scan(a);br,be=scan(b)
+          changes={p:{"before":ar.get(p),"after":br.get(p)} for p in sorted(ar.keys()|br.keys()) if ar.get(p)!=br.get(p)}
+          introduced={p:e for p,e in be.items() if ae.get(p)!=e}
+          target=ref["node"]
+          assert br[target]==[[ref["explicit_parent"],ref["after"]]]
+          assert ar[target]==[["/interrupt-controller",ref["before"]]]
+          assert set(changes)=={target},changes
+          assert not introduced,introduced
+          assert audit(b)["summary"]["pass"]
+          assert "samsung,a31-clock-ownership-reviewed" not in b.nodes["/"]
+          assert "samsung,a31-pwrap-handoff-reviewed" not in b.nodes[target]
+          report={"scope":"interrupt specifier structural comparison; no irq-domain runtime validation",
+                  "before_routes":len(ar),"after_routes":len(br),"changed_routes":changes,
+                  "baseline_errors":ae,"candidate_errors":be,"introduced_errors":introduced,
+                  "candidate_routes":br,"hardware_verified":False,"flashable":False}
+          Path("evidence/irq-topology.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps({k:v for k,v in report.items() if k!="candidate_routes"},indent=2))
+          PY
+          (cd evidence && sha256sum irq-topology.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-irq-topology-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

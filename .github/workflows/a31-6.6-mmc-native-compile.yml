@@ -1,0 +1,167 @@
+name: A31 native MT6768 MMC compile
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-mmc-native-compile.yml
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ARM64 LLVM build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang llvm lld flex bison libelf-dev libssl-dev dwarves kmod
+      - name: Materialize locked kernel and platform sources
+        run: |
+          python3 - <<'PY'
+          import sys,json
+          from pathlib import Path
+          sys.path.insert(0,"tools")
+          from a31_66_sources import load_manifest,materialize
+          lock=load_manifest(Path("sources/a31-6.6.lock.json"))
+          sources=[s for s in lock if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(sources)==2
+          Path("evidence").mkdir()
+          Path("evidence/sources.json").write_text(json.dumps(materialize(sources,Path("source-bundle")),indent=2)+"\n")
+          PY
+      - name: Compile exact MT6768 native MMC provider
+        run: |
+          set -euo pipefail
+          kernel="$PWD/source-bundle/kernel-6.6"
+          donor="$PWD/source-bundle/kernel-modules-6.6"
+          host="$donor/drivers/mmc/host"
+          source="$host/mtk-mmc.c"
+          test -s "$source"
+          grep -Fq '"mediatek,mt6768-mmc"' "$source"
+          grep -E 'CONFIG_DEVICE_MODULES_MMC_MTK_PRO.*mtk-mmc[.]o' "$host/Makefile" | tee evidence/donor-kbuild.txt
+          sha256sum "$source" > evidence/mmc-source.sha256
+          grep -nE '^#include|mt6768|devm_clk_get|devm_regulator_get|module_platform_driver|of_match_table' "$source" > evidence/mmc-source-contract.txt
+          make -C "$kernel" ARCH=arm64 LLVM=1 gki_defconfig
+          "$kernel/scripts/kconfig/merge_config.sh" -m -O "$kernel" "$kernel/.config" \
+            "$PWD/configs/a31_6.6_ebpf.fragment" "$PWD/configs/a31_6.6_boot.fragment" "$PWD/configs/a31_6.6_storage.fragment"
+          "$kernel/scripts/config" --file "$kernel/.config" -e PM_SLEEP -e PM_WAKELOCKS
+          # Import the verified donor debug Kconfig stanza, not a synthetic
+          # preprocessor define. Its native object must be compiled as well.
+          python3 - "$host" "$kernel/drivers/mmc/host/Kconfig" <<'PY'
+          import re,sys
+          from pathlib import Path
+          donor,target=map(Path,sys.argv[1:])
+          text=(donor/"Kconfig").read_text()
+          match=re.search(r"(?m)^config DEVICE_MODULES_MMC_DEBUG\s*\n[\s\S]*?(?=^config |\Z)",text)
+          assert match and "depends on MMC != n" in match.group()
+          assert not re.search(r"(?m)^config DEVICE_MODULES_MMC_DEBUG\b",target.read_text())
+          target.write_text(target.read_text()+"\n"+match.group()+"\n")
+          Path("evidence/mmc-debug-import.Kconfig").write_text(match.group())
+          PY
+          "$kernel/scripts/config" --file "$kernel/.config" -e DEVICE_MODULES_MMC_DEBUG
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          grep -qx "CONFIG_DEVICE_MODULES_MMC_DEBUG=y" "$kernel/.config"
+          mapfile -t aee < <(find "$donor" -type f -path '*/mt-plat/aee.h' | sort)
+          test "${#aee[@]}" -eq 1
+          aee_include="$(dirname "$(dirname "${aee[0]}")")"
+          sha256sum "${aee[0]}" > evidence/aee-header.sha256
+          stage="$kernel/drivers/mmc/host/a31-native-probe"
+          mkdir "$stage"
+          cp "$source" "$host/mtk-mmc-dbg.c" "$stage/"
+          # The native debug helper is optional in this GKI configuration.
+          # Mark only the compiler-reported unused static helper, retain Werror.
+          python3 - "$stage/mtk-mmc-dbg.c" <<'PY'
+          import difflib,re,sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          before=p.read_text()
+          after,n=re.subn(r'(?m)^(static\s+)(void\s+cqhci_prep_task_desc_dbg\s*\()',r'\1__maybe_unused \2',before)
+          assert n==1,n
+          p.write_text(after)
+          Path("evidence/mmc-debug-unused.patch").write_text("".join(difflib.unified_diff(before.splitlines(True),after.splitlines(True),fromfile="donor/mtk-mmc-dbg.c",tofile="a31/mtk-mmc-dbg.c")))
+          PY
+          cp "$host/"*.h "$stage/"
+          printf '%s\n' 'obj-y := mtk-mmc.o mtk-mmc-dbg.o' > "$stage/Makefile"
+          # Locate the actual donor RPMB header and error telemetry type.
+          # Never substitute a dummy RPMB implementation or redefine structs.
+          mapfile -t rpmb < <(find "$donor" -type f -name rpmb-mtk.h | sort)
+          printf '%s\n' "${rpmb[@]}" > evidence/rpmb-header-candidates.txt
+          test "${#rpmb[@]}" -eq 1
+          rpmb_include="$(dirname "${rpmb[0]}")"
+          sha256sum "${rpmb[0]}" > evidence/rpmb-header.sha256
+          python3 - "$donor" <<'PY'
+          import json,re,sys,hashlib
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          records=[]
+          for p in root.rglob("*.h"):
+              t=p.read_text(errors="replace")
+              if re.search(r"\bstruct\s+err_info_bag\s*\{",t) or re.search(r"(?m)^\s*#\s*define\s+ERR_INFO_BAG_RING_SIZE\b",t):
+                  records.append({"path":str(p),"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"type":bool(re.search(r"\bstruct\s+err_info_bag\s*\{",t)),"size":bool(re.search(r"(?m)^\s*#\s*define\s+ERR_INFO_BAG_RING_SIZE\b",t)),"defines_mmc_core_types":bool(re.search(r"\bstruct\s+mmc_(host|card|request)\s*\{",t))})
+          Path("evidence/error-bag-source.json").write_text(json.dumps(records,indent=2)+"\n")
+          print(json.dumps(records,indent=2))
+          candidates=[r for r in records if r["type"] and r["size"] and not r["defines_mmc_core_types"]]
+          assert len(candidates)==1,"Need a standalone error telemetry header; do not mix MMC core ABIs"
+          Path("evidence/error-bag-header.txt").write_text(candidates[0]["path"]+"\n")
+          PY
+          err_header="$(cat evidence/error-bag-header.txt)"
+          # Discover the actual preprocessor guards hiding the telemetry API.
+          # Keep source and Kconfig evidence before any compiler failure.
+          nl -ba "$err_header" | tee evidence/mmc-debug-header.txt
+          python3 - "$err_header" "$donor" "$kernel" <<'PY'
+          import json,re,sys
+          from pathlib import Path
+          hdr,donor,kernel=map(Path,sys.argv[1:])
+          stack=[]; guards={}
+          for n,line in enumerate(hdr.read_text().splitlines(),1):
+              m=re.match(r"\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)",line)
+              if m:
+                  op,expr=m.groups()
+                  if op in ("if","ifdef","ifndef"): stack.append((n,op,expr.strip()))
+                  elif op in ("elif","else") and stack: stack[-1]=(n,op,expr.strip())
+                  elif op=="endif" and stack: stack.pop()
+              if re.search(r"\b(?:struct\s+err_info_bag\s*\{|ERR_INFO_BAG_RING_SIZE|RA_FOR_PERF|EARLY_RW|ERR_CMD_CRC)\b",line):
+                  guards[str(n)]={"line":line,"guards":list(stack)}
+          syms=sorted(set(re.findall(r"\bCONFIG_([A-Z0-9_]+)\b",json.dumps(guards))))
+          declarations={}
+          for tree in (donor,kernel):
+              for p in tree.rglob("Kconfig*"):
+                  if not p.is_file(): continue
+                  body=p.read_text(errors="replace")
+                  for sym in syms:
+                      m=re.search(r"(?m)^\s*(?:menu)?config\s+"+re.escape(sym)+r"\b",body)
+                      if m:
+                          declarations.setdefault(sym,[]).append({"tree":tree.name,"path":str(p.relative_to(tree)),"declaration":body[m.start():m.start()+1200]})
+          report={"guards":guards,"config_symbols":syms,"declarations":declarations}
+          Path("evidence/mmc-debug-config.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          # No automatic enablement of arbitrary vendor config symbols.
+          PY
+          grep -nE 'CONFIG_|mtk-mmc-dbg' "$host/Makefile" > evidence/mmc-donor-kbuild-full.txt
+          cat evidence/mmc-donor-kbuild-full.txt
+          # Show all diagnostics rather than stopping after 20 errors.
+          printf 'CFLAGS_mtk-mmc.o += -ferror-limit=0\n' >> "$stage/Makefile"
+          printf 'ccflags-y += -include %s -I%s -I%s -I%s -I%s -I%s\n' "$err_header" "$host" "$donor/include" "$aee_include" "$kernel/drivers/mmc/host" "$rpmb_include" >> "$stage/Makefile"
+          printf '\nobj-y += a31-native-probe/\n' >> "$kernel/drivers/mmc/host/Makefile"
+          cp "$kernel/.config" evidence/gki.config
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 drivers/mmc/host/a31-native-probe/ 2>&1 | tee evidence/compile.log
+          test -s "$stage/mtk-mmc.o"
+          test -s "$stage/mtk-mmc-dbg.o"
+          llvm-nm --defined-only "$stage/mtk-mmc-dbg.o" > evidence/debug-defined.txt
+          llvm-nm --undefined-only "$stage/mtk-mmc-dbg.o" > evidence/debug-unresolved.txt
+          test -s "$stage/built-in.a"
+          llvm-readelf -h "$stage/mtk-mmc.o" | tee evidence/elf.txt
+          grep -Eq 'Machine:.*AArch64' evidence/elf.txt
+          llvm-nm --undefined-only "$stage/mtk-mmc.o" | tee evidence/unresolved.txt
+          llvm-nm --defined-only "$stage/mtk-mmc.o" > evidence/defined.txt
+          strings "$stage/mtk-mmc.o" | grep -Fx 'mediatek,mt6768-mmc' > evidence/compatible.txt
+          cp "$stage/mtk-mmc.o" "$stage/mtk-mmc-dbg.o" evidence/
+          printf '%s\n' 'Native MMC built-in object probe only. No full link, hardware storage or physical boot verification.' > evidence/README.txt
+          (cd evidence && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-mmc-native-compile-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

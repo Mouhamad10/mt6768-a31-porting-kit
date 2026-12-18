@@ -1,0 +1,72 @@
+name: A31 native early platform symbol closure
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-native-symbol-closure.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-storage-native-link-NOT-FLASHABLE
+          run-id: 49556405016
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-mmc-native-compile-NOT-FLASHABLE
+          run-id: 49562707702
+          github-token: ${{ github.token }}
+          path: mmc
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-builtin-probe-NOT-FLASHABLE
+          run-id: 49558318516
+          github-token: ${{ github.token }}
+          path: clock
+      - name: Compare real object dependencies to linked baseline and companion objects
+        run: |
+          set -euo pipefail
+          for d in baseline mmc clock; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          sudo apt-get update
+          sudo apt-get install -y llvm
+          mkdir evidence
+          python3 - <<'PY'
+          import collections,json,subprocess
+          from pathlib import Path
+          base={l.split()[-1] for l in Path("baseline/System.map").read_text().splitlines() if len(l.split())==3}
+          objects=sorted(Path("mmc").glob("*.o"))+sorted(Path("clock").glob("*.o"))
+          assert {p.name for p in objects}=={"mtk-mmc.o","mtk-mmc-dbg.o","clk-mt6768.o","clk-mtk.o","clk-gate.o","clk-mux.o","clk-pll.o"}
+          provided=collections.defaultdict(list)
+          required={}
+          weak={}
+          for p in objects:
+              raw=subprocess.check_output(["llvm-nm","--defined-only","--extern-only",str(p)],text=True)
+              for line in raw.splitlines():
+                  if len(line.split())>=3: provided[line.split()[-1]].append(str(p))
+              raw=subprocess.check_output(["llvm-nm","--undefined-only",str(p)],text=True)
+              required[str(p)]=sorted({l.split()[-1] for l in raw.splitlines() if l.split() and l.split()[0]=="U"})
+              weak[str(p)]=sorted({l.split()[-1] for l in raw.splitlines() if l.split() and l.split()[0] in ("w","v")})
+          report={}
+          for p,needs in required.items():
+              report[p]={"total":len(needs),"companion_objects":{s:provided[s] for s in needs if s in provided},"baseline_only":[s for s in needs if s not in provided and s in base],"not_in_baseline_or_companions":[s for s in needs if s not in provided and s not in base],"weak":weak[p]}
+          missing=sorted({s for row in report.values() for s in row["not_in_baseline_or_companions"]})
+          overlap={s:owners for s,owners in provided.items() if s in base}
+          result={"objects":report,"missing_from_baseline_and_companions":missing,"definitions_overlapping_baseline":overlap,"baseline_run":49556405016,"mmc_run":49562707702,"clock_run":49558318516,"final_link_verified":False,"flashable":False,"scope":"Diagnostic comparison only; baseline differs from final native storage build. Local System.map names are not necessarily globally linkable; overlap is not necessarily a collision."}
+          Path("evidence/native-symbol-closure.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps({"missing":missing,"overlap_count":len(overlap),"objects":{p:r["total"] for p,r in report.items()}},indent=2))
+          PY
+          (cd evidence && sha256sum native-symbol-closure.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-native-symbol-closure-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

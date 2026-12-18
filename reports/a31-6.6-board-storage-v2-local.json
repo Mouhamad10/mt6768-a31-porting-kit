@@ -1,0 +1,37 @@
+{
+  "working_boot_sha256": "015e1261036d62db53c3544541b795d30e0ecc20cb80e9998ca5dfd5bc15c7be",
+  "working_dtb_sha256": "2a88fdfa13115db811595b52a35669f072f9944cbfabd1450a6835edc6285df8",
+  "candidate_dtb_sha256": "e3f65dc787464707cf980e2e56663960536c58c7eda742a7664e7922114fc033",
+  "corrected_dtb_sha256": "b8acbdb858546660f07cfc7fae8b93b4f3e6327faeed15a7eb49c9d0a92f940a",
+  "working_node_count": 590,
+  "candidate_node_count": 788,
+  "changed_property": "/mmc@11240000/cd-gpios",
+  "before_gpio": 9,
+  "after_gpio": 18,
+  "byte_offset": 83151,
+  "changed_bytes": 1,
+  "candidate_pinctrl_gpio": 18,
+  "total_changed_bytes": 2,
+  "sd_supply": {
+    "before": "VMCH_EINT_LOW",
+    "after": "ldo_vmch",
+    "original_phandle": "0x66",
+    "corrected_phandle": "0xe6",
+    "regulator_properties_preserved": true
+  },
+  "irq_polarity": {
+    "working_parent": "mediatek,mt6577-sysirq",
+    "candidate_parent": "arm,gic-v3",
+    "same_sysirq_range": true,
+    "flags_changed": false,
+    "reason": "Legacy polarity inverter handles active-low SPI; native GIC rejects low SPI without intermediary. Requires native sysirq binding and hierarchy review."
+  },
+  "remaining_blockers": [
+    "MMC and PWRAP native compatible data absent",
+    "Native sysirq hierarchy and interrupt polarity validation",
+    "MSDC top tuning window validation",
+    "Native MT6358 regulator binding validation",
+    "Physical boot not performed"
+  ],
+  "flashable": false
+}

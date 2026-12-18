@@ -1,0 +1,45 @@
+{
+  "input_sha256": "849406206be89dc700ca92bad0962450963290bf78f6ffb96c00dc2991e43d9a",
+  "output_sha256": "aeb601e6efaffc542a49105e38e3cd1f6800da5b74ee6158ae95c184511d12b7",
+  "reference_boots": [
+    {
+      "boot_sha256": "af9ef4265e3d15bb0cc3ff8c0b968eeb6da0253db305e37908aa649cfba176f1",
+      "dtb_sha256": "2a8663e228412eed4784156da1afb3edbc8408ec190642b459e54b48efd231a7",
+      "irq": [
+        0,
+        194,
+        4
+      ],
+      "parent": "/intpol-controller@0"
+    },
+    {
+      "boot_sha256": "015e1261036d62db53c3544541b795d30e0ecc20cb80e9998ca5dfd5bc15c7be",
+      "dtb_sha256": "2a88fdfa13115db811595b52a35669f072f9944cbfabd1450a6835edc6285df8",
+      "irq": [
+        0,
+        194,
+        4
+      ],
+      "parent": "/intpol-controller@0"
+    }
+  ],
+  "node": "/pwrap@1000d000",
+  "before": [
+    0,
+    194,
+    4,
+    0
+  ],
+  "after": [
+    0,
+    194,
+    4
+  ],
+  "explicit_parent": "/intpol-controller@0",
+  "properties_changed": 2,
+  "byte_growth": 12,
+  "trigger_polarity_unchanged": true,
+  "root_irq_parent_unchanged": true,
+  "hardware_verified": false,
+  "flashable": false
+}

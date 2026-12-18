@@ -1,0 +1,23 @@
+{
+  "working_boot_sha256": "015e1261036d62db53c3544541b795d30e0ecc20cb80e9998ca5dfd5bc15c7be",
+  "working_dtb_sha256": "2a88fdfa13115db811595b52a35669f072f9944cbfabd1450a6835edc6285df8",
+  "candidate_dtb_sha256": "e3f65dc787464707cf980e2e56663960536c58c7eda742a7664e7922114fc033",
+  "corrected_dtb_sha256": "7166f5d618fe4379cf583d6b31ae1f1fb61b042a8668da754da4dc77822acb1f",
+  "working_node_count": 590,
+  "candidate_node_count": 788,
+  "changed_property": "/mmc@11240000/cd-gpios",
+  "before_gpio": 9,
+  "after_gpio": 18,
+  "byte_offset": 83151,
+  "changed_bytes": 1,
+  "candidate_pinctrl_gpio": 18,
+  "remaining_blockers": [
+    "Both native MMC and PWRAP compatible matches absent",
+    "Working SD vmmc uses ldo_vmch; candidate uses VMCH_EINT_LOW",
+    "Working MSDC IRQ flags 8 vs candidate 4; do not copy blindly",
+    "Working MSDC register windows differ from candidate; additional top tuning MMIO requires review",
+    "Native MMC requests crypto but candidate says crypto_clk; no automatic crypto activation",
+    "Physical test not performed"
+  ],
+  "flashable": false
+}

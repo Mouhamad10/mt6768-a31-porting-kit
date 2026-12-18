@@ -1,0 +1,81 @@
+name: A31 MT6768 pinctrl native compile gate
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pinctrl-native-compile.yml
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ARM64 LLVM build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang llvm lld flex bison libelf-dev libssl-dev dwarves kmod
+      - name: Materialize locked kernel and platform sources
+        run: |
+          python3 - <<'PY'
+          import sys,json
+          from pathlib import Path
+          sys.path.insert(0,"tools")
+          from a31_66_sources import load_manifest,materialize
+          lock=load_manifest(Path("sources/a31-6.6.lock.json"))
+          sources=[s for s in lock if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(sources)==2
+          Path("evidence").mkdir()
+          Path("evidence/sources.json").write_text(json.dumps(materialize(sources,Path("source-bundle")),indent=2)+"\n")
+          PY
+      - name: Compile MT6768 pinctrl provider against ARM64 GKI
+        run: |
+          set -euo pipefail
+          kernel="$PWD/source-bundle/kernel-6.6"
+          donor="$PWD/source-bundle/kernel-modules-6.6"
+          pin="$donor/drivers/pinctrl/mediatek"
+          test -s "$pin/pinctrl-mt6768.c"
+          grep -Fq '"mediatek,mt6768-pinctrl"' "$pin/pinctrl-mt6768.c"
+          grep -F 'pinctrl-mt6768.o' "$pin/Makefile" | tee evidence/donor-kbuild.txt
+          sha256sum "$pin/pinctrl-mt6768.c" > evidence/pinctrl-source.sha256
+          make -C "$kernel" ARCH=arm64 LLVM=1 gki_defconfig
+          "$kernel/scripts/kconfig/merge_config.sh" -m -O "$kernel" "$kernel/.config" \
+            "$PWD/configs/a31_6.6_ebpf.fragment" "$PWD/configs/a31_6.6_boot.fragment" "$PWD/configs/a31_6.6_storage.fragment"
+          "$kernel/scripts/config" --file "$kernel/.config" -e PM_SLEEP -e PM_WAKELOCKS
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          # Correct the disabled-EINT void stub, not the live interrupt path.
+          python3 - "$pin/mtk-eint.h" <<'PY'
+          import re,sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          s=p.read_text()
+          pattern=r'(static\s+inline\s+void\s+dump_eint_pin_status\s*\([^)]*\)\s*\{\s*)return\s+-EOPNOTSUPP\s*;'
+          fixed,n=re.subn(pattern,r'\g<1>return;',s)
+          assert n==1,"expected exactly one invalid void stub"
+          p.write_text(fixed)
+          PY
+          git -C "$donor" diff -- drivers/pinctrl/mediatek/mtk-eint.h > evidence/eint-void-stub.patch
+          test -s evidence/eint-void-stub.patch
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 modules_prepare
+          stage="$RUNNER_TEMP/pinctrl-probe"
+          mkdir "$stage"
+          cp "$pin/pinctrl-mt6768.c" "$stage/"
+          printf '%s\n' 'obj-m := pinctrl-mt6768.o' > "$stage/Makefile"
+          cp "$kernel/.config" evidence/gki.config
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$stage" \
+            KCFLAGS="-I$pin -I$donor/include -I$kernel/drivers/pinctrl/mediatek -I$kernel/drivers/pinctrl" pinctrl-mt6768.o 2>&1 | tee evidence/compile.log
+          test -s "$stage/pinctrl-mt6768.o"
+          llvm-readelf -h "$stage/pinctrl-mt6768.o" | tee evidence/elf.txt
+          grep -Eq 'Machine:.*AArch64' evidence/elf.txt
+          llvm-nm --undefined-only "$stage/pinctrl-mt6768.o" | tee evidence/unresolved.txt
+          cp "$stage/pinctrl-mt6768.o" evidence/
+          printf '%s\n' 'Object-only pinctrl probe. No runtime pin ownership or boot validation.' > evidence/README.txt
+          (cd evidence && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-pinctrl-native-compile-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

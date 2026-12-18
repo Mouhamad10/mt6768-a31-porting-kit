@@ -1,0 +1,91 @@
+name: A31 EA8076 DSI host LP11 handoff
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-dsi-host-handoff.yml
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect pinned MT6768 DSI host power and panel callback ordering
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,re,subprocess
+          from pathlib import Path
+          from a31_66_sources import load_manifest,materialize
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"] in {"a31-stock","kernel-6.6","kernel-modules-6.6"}]
+          assert len(selected)==3
+          Path("evidence/sources.json").write_text(json.dumps(materialize(selected,Path("source-bundle")),indent=2)+"\n")
+          base=Path("source-bundle")
+          stock=base/"a31-stock/drivers/misc/mediatek/lcm/smcdsd_panel/smcdsd_panel.c"
+          native=base/"kernel-modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2"
+          ack=base/"kernel-6.6/drivers/gpu/drm/mediatek/mtk_dsi.c"
+          panel=base/"a31-stock/arch/arm64/boot/dts/mediatek/a31/display_lcd_a31_common.dtsi"
+          files=[stock,native/"mtk_dsi.c",native/"mtk_mipi_tx.c",ack,panel]
+          needles=re.compile(r'lp11|lp[_ -]?11|ulps|drm_panel_(?:prepare|unprepare|enable|disable)|drm_bridge_chain_(?:pre_enable|post_disable|enable|disable)|mipi_dsi_host_ops|mipi_dsi_host_register|panel_power_enable|panel_reset_enable|dsi_(?:power_on|power_off|lane0|clk_hs|phy_timconfig)|MIPI_DSI_MODE_LPM|pre_enable_prev_first|mt6768.dsi',re.I)
+          report={}
+          for p in files:
+              raw=p.read_text(errors="replace")
+              lines=raw.splitlines()
+              hits=[]
+              for i,line in enumerate(lines):
+                  if needles.search(line):
+                      hits.append({"line":i+1,"text":line.strip(),"context":"\n".join(lines[max(0,i-4):i+5])})
+              report[str(p.relative_to(base))]={"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"matches":hits}
+          s=stock.read_text()
+          assert "lp11" in s and "panel_power on" in s
+          d=(native/"mtk_dsi.c").read_text()
+          assert '"mediatek,mt6768-dsi"' in d
+          assert "drm_panel_prepare" in d or "drm_bridge_chain_pre_enable" in d
+          # Preserve complete function bodies around lifecycle calls, not just
+          # name matches. Brace scan skips comments and strings without changing offsets.
+          clean=re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',lambda m:re.sub(r'[^\n]',' ',m.group()),d,flags=re.S)
+          funcs=[]
+          sig=re.compile(r'(?m)^[ \t]*(?:static\s+)?(?:inline\s+)?(?:[A-Za-z_]\w*[\s*]+)+([A-Za-z_]\w*)\s*\([^;{}]*?\)\s*\{')
+          for m in sig.finditer(clean):
+              depth=1
+              i=m.end()
+              while i<len(clean) and depth:
+                  depth+=(clean[i]=="{")-(clean[i]=="}")
+                  i+=1
+              if depth: continue
+              body=d[m.start():i]
+              if needles.search(body):
+                  funcs.append({"name":m.group(1),"line":d.count("\n",0,m.start())+1,"source":body})
+          assert funcs
+          Path("evidence/host-callback-functions.json").write_text(json.dumps(funcs,indent=2)+"\n")
+          Path("evidence/host-handoff.json").write_text(json.dumps({"source_matches":report,"stock_order":"panel power -> DSI host power -> LP11 -> panel reset -> commands -> display on","host_lp11_verified":False,"panel_registered":False,"physical_verified":False,"flashable":False},indent=2)+"\n")
+          # Print exact primary host lifecycle functions so the next patch
+          # can anchor to the real cold-start and shutdown paths.
+          required={"mtk_preconfig_dsi_enable","mtk_output_dsi_enable","mtk_output_dsi_disable","mtk_dsi_probe","mtk_dsi_exit_ulps"}
+          by_name={x["name"]:x for x in funcs}
+          assert required <= by_name.keys(),required-by_name.keys()
+          primary={}
+          for name in sorted(required):
+              f=by_name[name]
+              primary[name]=f
+              print("BEGIN PRIMARY",name)
+              for i,line in enumerate(f["source"].splitlines(),f["line"]):
+                  print(f"{i}: {line}")
+              print("END PRIMARY",name)
+          Path("evidence/primary-host-sequences.json").write_text(json.dumps(primary,indent=2)+"\n")
+          for f in funcs:
+              print(f["name"],"line",f["line"])
+              for l in f["source"].splitlines():
+                  if needles.search(l): print(" ",l.strip())
+          PY
+          (cd evidence && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-dsi-host-handoff-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

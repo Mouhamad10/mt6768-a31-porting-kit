@@ -1,0 +1,63 @@
+name: A31 native EINT consumer translation
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_eint_irq.py
+      - tests/test_a31_66_eint_irq.py
+      - .github/workflows/a31-6.6-eint-irq.yml
+permissions:
+  actions: read
+  contents: read
+jobs:
+  translate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test IRQ consumer graph and translation rejection
+        run: python3 -m unittest discover -s tests -p test_a31_66_eint_irq.py -v
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-eint-resource-candidate-NOT-FLASHABLE
+          run-id: 49157171929
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Retrieve immutable stock and native IRQ domain sources
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          git init native
+          git -C native remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C native sparse-checkout init --cone
+          git -C native sparse-checkout set drivers/pinctrl/mediatek kernel/irq
+          git -C native fetch --depth=1 --filter=blob:none origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C native checkout --detach FETCH_HEAD
+          test "$(git -C native rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          base=https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          curl --fail --location --retry 3 "$base/drivers/pinctrl/mediatek/mtk-eint.c" -o reports/stock-eint.c
+          curl --fail --location --retry 3 "$base/kernel/irq/irqdomain.c" -o reports/stock-irqdomain.c
+          test "$(git hash-object reports/stock-eint.c)" = f89558baf99429d6c9963bcd4c6c72fdc3717999
+          test "$(git hash-object reports/stock-irqdomain.c)" = 0d54f8256b9f401145e87ccd03820e676a2c8669
+          cp native/drivers/pinctrl/mediatek/mtk-eint.{c,h} reports/
+          cp native/kernel/irq/irqdomain.c reports/
+      - name: Normalize only reviewed consumer specifiers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y device-tree-compiler
+          python3 tools/a31_66_eint_irq.py baseline/a31-eint-resource-candidate.dtb \
+            reports/a31-eint-irq-candidate.dtb reports/irq-contract.json \
+            reports/mtk-eint.c reports/irqdomain.c reports/stock-eint.c reports/stock-irqdomain.c
+          dtc -I dtb -O dts reports/a31-eint-irq-candidate.dtb > reports/a31-eint-irq-candidate.dts
+          cat reports/irq-contract.json
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-eint-irq-candidate-NOT-FLASHABLE
+          path: reports/

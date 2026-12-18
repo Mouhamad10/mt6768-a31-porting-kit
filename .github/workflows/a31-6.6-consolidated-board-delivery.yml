@@ -1,0 +1,77 @@
+name: A31 consolidated warm kernel and corrected board delivery
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-consolidated-board-delivery.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  delivery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-warm-matched-source-delivery-NOT-FLASHABLE
+          run-id: 49544693020
+          github-token: ${{ github.token }}
+          path: delivery
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-msdc-card-detect-NOT-FLASHABLE
+          run-id: 49547333224
+          github-token: ${{ github.token }}
+          path: corrected
+      - name: Bind verified kernel, source, 104 modules and latest corrected board
+        run: |
+          set -euo pipefail
+          for d in delivery corrected; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p delivery/evidence/board-revisions
+          cp corrected/*.json delivery/evidence/board-revisions/card-detect.json
+          cp sources/a31-6.6-current-msdc-{irq,top}-evidence.json delivery/evidence/board-revisions/
+          cp sources/a31-6.6-msdc-card-detect-evidence.json delivery/evidence/board-revisions/
+          cp corrected/a31-msdc-card-detect-NOT-FLASHABLE.dtb delivery/board/
+          cp delivery/delivery-manifest.json delivery/evidence/original-delivery-manifest.json
+          cp .github/workflows/a31-6.6-{current-msdc-irq,current-msdc-top,msdc-card-detect,consolidated-board-delivery}.yml delivery/source/
+          cp tools/a31_66_{current_msdc_irq,msdc_top_ownership}.py delivery/source/
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,gzip
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,audit
+          from a31_66_boot_memory_gate import arm64_header
+          root=Path("delivery")
+          def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          manifest=json.loads((root/"delivery-manifest.json").read_text())
+          assert manifest["warm_probe_linked"] and manifest["module_count"]==104 and manifest["checked_symbol_crcs"]==5388
+          assert manifest["kernel_image_sha256"]==digest(root/"kernel/Image")
+          assert gzip.decompress((root/"kernel/Image.gz").read_bytes())==(root/"kernel/Image").read_bytes()
+          assert arm64_header((root/"kernel/Image").read_bytes())[0]==0x80000
+          board=root/"board/a31-msdc-card-detect-NOT-FLASHABLE.dtb"
+          expected="849406206be89dc700ca92bad0962450963290bf78f6ffb96c00dc2991e43d9a"
+          assert digest(board)==expected
+          f=Fdt(board)
+          assert audit(f)["summary"]["pass"]
+          for base,irq,top in (("11230000",100,"msdc0_top@11cd0000"),("11240000",101,"msdc1_top@11c90000")):
+              p="/mmc@"+base
+              assert f.cells(p,"interrupts")==[0,irq,8]
+              assert f.cells(p,"interrupt-parent")==f.cells("/intpol-controller@0","phandle")
+              assert f.strings("/"+top,"status")==["disabled"]
+          assert f.cells("/mmc@11240000","cd-gpios")==[49,18,0]
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          assert "samsung,a31-pwrap-handoff-reviewed" not in f.nodes["/pwrap@1000d000"]
+          manifest.update({"base_delivery_run":49544693020,"board_run":49547333224,"selected_board_path":str(board.relative_to(root)),"previous_candidate_dtb_sha256":manifest["candidate_dtb_sha256"],"candidate_dtb_sha256":expected,"msdc_irq_top_card_detect_verified_offline":True,"mmc_probe_runtime_gate_present":True,"clock_ownership_verified":False,"pmic_handoff_verified":False,"physical_boot_verified":False,"flashable":False})
+          (root/"delivery-manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
+          print(json.dumps(manifest,indent=2))
+          PY
+          printf '%s\n' 'Engineering delivery, NOT FLASHABLE. Selected corrected DTB is in delivery-manifest.json. Older DTBs retained as evidence only. MMC probe, clock ownership and PMIC handoff remain unverified. No boot image or physical boot claim.' > delivery/README.txt
+          (cd delivery && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-consolidated-warm-board-delivery-NOT-FLASHABLE
+          path: delivery/
+          compression-level: 0
+          if-no-files-found: error

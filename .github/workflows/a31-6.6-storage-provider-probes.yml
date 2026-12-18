@@ -1,0 +1,312 @@
+name: A31 parallel storage provider probes
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-storage-provider-probes.yml
+      - configs/a31_6.6_storage.fragment
+      - tools/a31_66_native_pinctrl.py
+      - tools/a31_66_native_pwrap.py
+      - tools/a31_66_native_mmc.py
+      - tools/a31_66_native_regulator.py
+permissions:
+  contents: read
+jobs:
+  compile:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - domain: pinctrl
+            source: drivers/pinctrl/mediatek/pinctrl-mt6768.c
+            donor_dir: drivers/pinctrl/mediatek
+            config: PINCTRL_MTK_PARIS
+            binding: mediatek,mt6768-pinctrl
+            native_object: drivers/pinctrl/mediatek/pinctrl-mt6765.o
+          - domain: pwrap
+            source: drivers/soc/mediatek/mtk-pmic-wrap.c
+            donor_dir: drivers/soc/mediatek
+            config: MTK_PMIC_WRAP
+            binding: mediatek,mt6768-pwrap
+            native_object: drivers/soc/mediatek/mtk-pmic-wrap.o
+          - domain: regulator
+            source: drivers/regulator/mt6358-regulator.c
+            donor_dir: drivers/regulator
+            config: REGULATOR_MT6358
+            binding: mediatek,mt6358-regulator
+            native_object: drivers/regulator/mt6358-regulator.o
+          - domain: mmc
+            source: drivers/mmc/host/mtk-mmc.c
+            donor_dir: drivers/mmc/host
+            config: MMC_MTK
+            binding: mediatek,mt6768-mmc
+            native_object: drivers/mmc/host/mtk-sd.o
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DOMAIN: ${{ matrix.domain }}
+      SOURCE: ${{ matrix.source }}
+      DONOR_DIR: ${{ matrix.donor_dir }}
+      CONFIG: ${{ matrix.config }}
+      BINDING: ${{ matrix.binding }}
+      NATIVE_OBJECT: ${{ matrix.native_object }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned sources
+        run: |
+          mkdir -p reports
+          python3 - <<'PY'
+          import json, os, subprocess as s
+          for entry in json.load(open("sources/a31-6.6.lock.json"))["sources"]:
+              n = entry["name"]
+              if n not in ("kernel-6.6", "kernel-modules-6.6"):
+                  continue
+              def git(*args): s.run(["git", "-C", n, *args], check=True)
+              s.run(["git", "init", n], check=True)
+              git("remote", "add", "origin", entry["url"])
+              if n == "kernel-modules-6.6":
+                  git("sparse-checkout", "init", "--cone")
+                  git("sparse-checkout", "set", os.environ["DONOR_DIR"], "include")
+              git("fetch", "--depth=1", "--no-tags", "origin", entry["revision"])
+              git("checkout", "--detach", "FETCH_HEAD")
+              assert s.check_output(["git", "-C", n, "rev-parse", "HEAD"], text=True).strip() == entry["revision"]
+          PY
+      - name: Configure native storage dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev
+          kernel="$PWD/kernel-6.6"
+          make -C "$kernel" ARCH=arm64 LLVM=1 gki_defconfig
+          "$kernel/scripts/kconfig/merge_config.sh" -m -O "$kernel" "$kernel/.config" \
+            "$PWD/configs/a31_6.6_boot.fragment" "$PWD/configs/a31_6.6_storage.fragment"
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx "CONFIG_$CONFIG=y" "$kernel/.config"
+          python3 tools/a31_66_boot_config.py --config "$kernel/.config" \
+            --requirements configs/a31_6.6_storage.fragment --out reports/storage-config.json
+          cp "$kernel/.config" reports/kernel.config
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 modules_prepare
+      - name: Compile native baseline objects
+        run: |
+          set -o pipefail
+          kernel="$PWD/kernel-6.6"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 "$NATIVE_OBJECT" 2>&1 | tee reports/native-build.log
+          test -s "$kernel/$NATIVE_OBJECT"
+          cp "$kernel/$NATIVE_OBJECT" reports/native-baseline.o
+          llvm-readelf -h reports/native-baseline.o | tee reports/native-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/native-elf.txt
+          if [ "$DOMAIN" = regulator ]; then
+            for file in mt6397-core mt6397-irq mt6358-irq; do
+              make -C "$kernel" ARCH=arm64 LLVM=1 -j2 "drivers/mfd/$file.o"
+              cp "$kernel/drivers/mfd/$file.o" reports/
+            done
+          fi
+      - name: Stage MT6768 candidate and compile with native headers
+        run: |
+          set -euo pipefail
+          kernel="$PWD/kernel-6.6"
+          donor="$PWD/kernel-modules-6.6"
+          test -s "$donor/$SOURCE"
+          mkdir -p probe
+          cp "$donor/$SOURCE" probe/candidate.c
+          cp probe/candidate.c reports/
+          # Capture native and donor contracts even if the candidate fails.
+          mkdir -p reports/contracts
+          cp "$kernel/$NATIVE_OBJECT" reports/native-baseline.o
+          cp "$kernel/${NATIVE_OBJECT%.o}.c" reports/contracts/native.c
+          cp "$donor/$SOURCE" reports/contracts/donor.c
+          if [ "$DOMAIN" = pinctrl ]; then
+            for file in pinctrl-mtk-common-v2.h pinctrl-mtk-common-v2.c pinctrl-paris.h pinctrl-paris.c; do
+              cp "$kernel/$DONOR_DIR/$file" "reports/contracts/native-$file"
+              cp "$donor/$DONOR_DIR/$file" "reports/contracts/donor-$file"
+            done
+          elif [ "$DOMAIN" = pwrap ]; then
+            mkdir -p probe/include/linux/soc/mediatek
+            cp "$donor/include/linux/soc/mediatek/pmic_wrap.h" probe/include/linux/soc/mediatek/
+            cp probe/include/linux/soc/mediatek/pmic_wrap.h reports/contracts/
+          elif [ "$DOMAIN" = mmc ]; then
+            for file in mtk-mmc.h mtk-mmc-dbg.h rpmb-mtk.h; do
+              if [ -f "$donor/$DONOR_DIR/$file" ]; then
+                cp "$donor/$DONOR_DIR/$file" probe/
+                cp "$donor/$DONOR_DIR/$file" reports/contracts/
+              fi
+            done
+          elif [ "$DOMAIN" = regulator ]; then
+            for file in include/linux/mfd/mt6358/registers.h include/linux/regulator/mt6358-regulator.h; do
+              cp "$kernel/$file" "reports/contracts/native-$(basename "$file")"
+              cp "$donor/$file" "reports/contracts/donor-$(basename "$file")"
+            done
+            cp "$kernel/drivers/mfd/mt6397-core.c" reports/contracts/native-mfd-core.c
+            # Native regulator already compiled. Preserve the donor failure
+            # as evidence; do not overlay incompatible MFD enums/registers.
+          fi
+          # Only chip data headers are allowed from the donor pinctrl directory.
+          # Framework headers and functions are resolved against native ACK.
+          if [ "$DOMAIN" = pinctrl ]; then
+            for f in "$donor/$DONOR_DIR/"*6768*.h; do
+              test -f "$f"
+              cp "$f" probe/
+            done
+          fi
+          if [ "$DOMAIN" = pinctrl ]; then
+            python3 tools/a31_66_native_pinctrl.py \
+              reports/contracts/donor.c reports/contracts/donor-pinctrl-mtk-common-v2.c \
+              reports/contracts/native-pinctrl-mtk-common-v2.c probe
+            PYTHONPATH=tools python3 - <<'PY'
+          from pathlib import Path
+          from a31_66_native_pinctrl import generate
+          p = Path("reports/contracts")
+          args = [(p / name).read_bytes() for name in
+                  ("donor.c", "donor-pinctrl-mtk-common-v2.c", "native-pinctrl-mtk-common-v2.c")]
+          s, n = generate(*args)
+          assert s == Path("probe/a31-pinctrl-native.c").read_text()
+          assert n == Path("probe/a31-pinctrl-common-native.c").read_text()
+          assert "arch_initcall(" not in s and "platform_driver_register(" not in s
+          assert "FLAG_RACE_FREE_ACCESS" not in s and "FLAG_DRIVE_SET_RAW" not in s
+          for i in range(3):
+              bad = args.copy()
+              bad[i] += b"\n"
+              try:
+                  generate(*bad)
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("source pin rejection failed")
+          PY
+            cp probe/a31-pinctrl-native.c probe/a31-pinctrl-common-native.c reports/
+            cp probe/a31-pinctrl-native.c probe/candidate.c
+            # Compile the real native framework with the scoped change,
+            # not an invented FLAG_* definition in the candidate.
+            cp probe/a31-pinctrl-common-native.c "$kernel/$DONOR_DIR/pinctrl-mtk-common-v2.c"
+            make -C "$kernel" ARCH=arm64 LLVM=1 -j2 "$DONOR_DIR/pinctrl-mtk-common-v2.o" \
+              2>&1 | tee reports/native-common-build.log
+            cp "$kernel/$DONOR_DIR/pinctrl-mtk-common-v2.o" reports/
+            llvm-readelf -h reports/pinctrl-mtk-common-v2.o | tee reports/native-common-elf.txt
+            grep -Eq 'Machine:.*AArch64' reports/native-common-elf.txt
+          fi
+          if [ "$DOMAIN" = pwrap ]; then
+            python3 tools/a31_66_native_pwrap.py reports/contracts/donor.c probe/candidate.c
+            PYTHONPATH=tools python3 - <<'PY'
+          from pathlib import Path
+          from a31_66_native_pwrap import generate, CALL
+          raw = Path("reports/contracts/donor.c").read_bytes()
+          out = generate(raw)
+          assert out == Path("probe/candidate.c").read_text()
+          assert out.count('pr_err("A31 PWRAP: %s: %s\\n",') == 6
+          for a,b in CALL.findall(raw.decode()):
+              assert a + ', ' + b in out
+          try:
+              generate(raw + b"\n")
+          except ValueError:
+              pass
+          else:
+              raise AssertionError("unreviewed PWRAP source accepted")
+          PY
+            cp probe/candidate.c reports/pwrap-native-diagnostics.c
+          fi
+          if [ "$DOMAIN" = mmc ]; then
+            python3 tools/a31_66_native_mmc.py reports/contracts/native.c \
+              reports/contracts/donor.c reports/contracts/mtk-mmc.h probe/candidate.c
+            PYTHONPATH=tools python3 - <<'PY'
+          from pathlib import Path
+          from a31_66_native_mmc import generate
+          p = Path("reports/contracts")
+          args = [(p / x).read_bytes() for x in ("native.c", "donor.c", "mtk-mmc.h")]
+          result = generate(*args)
+          assert result == Path("probe/candidate.c").read_text()
+          assert result.count('.a31_pop_count = 8,') == 1
+          assert result.count('"mediatek,mt6768-mmc"') == 1
+          for i in range(3):
+              changed = args.copy()
+              changed[i] += b"\n"
+              try:
+                  generate(*changed)
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("unreviewed source accepted")
+          PY
+            cp probe/candidate.c reports/a31-mmc-native.c
+            # Compile in the native directory to retain relative MMC core
+            # headers. Do not import the donor's incompatible RPMB or error
+            # reporting interfaces, or enable this candidate in an image.
+            cp probe/candidate.c "$kernel/$DONOR_DIR/mtk-sd.c"
+            make -C "$kernel" ARCH=arm64 LLVM=1 -j2 "$NATIVE_OBJECT" \
+              2>&1 | tee reports/candidate-build.log
+            cp "$kernel/$NATIVE_OBJECT" reports/candidate.o
+            llvm-readelf -h reports/candidate.o | tee reports/candidate-elf.txt
+            grep -Eq 'Machine:.*AArch64' reports/candidate-elf.txt
+            llvm-nm --undefined-only reports/candidate.o > reports/candidate-unresolved.txt
+            printf '%s\n' '{"scope":"native MMC MT6768 timing compile fixture","physical_storage_verified":false,"flashable":false}' > reports/mmc-scope.json
+            exit 0
+          fi
+          if [ "$DOMAIN" = regulator ]; then
+            curl --fail --location --retry 3 \
+              https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/regulator/mt6358-regulator.c \
+              -o reports/contracts/stock-regulator.c
+            test "$(git hash-object reports/contracts/stock-regulator.c)" = e1deacbc7665864110639bba957e75665c8f37f6
+            python3 tools/a31_66_native_regulator.py reports/contracts probe/candidate.c reports/regulator-contract.json
+            PYTHONPATH=tools python3 - <<'PY'
+          from pathlib import Path
+          from a31_66_native_regulator import generate, ranges
+          p = Path("reports/contracts")
+          args = [(p / x).read_bytes() for x in ("native.c", "donor.c", "native-registers.h", "donor-registers.h", "native-mfd-core.c")]
+          source, report = generate(*args)
+          assert source == Path("probe/candidate.c").read_text()
+          assert report["vmc_selector_count"] == 33
+          assert report["vmc_ranges"] == ranges((p / "stock-regulator.c").read_text(), "mt_volt_range5")
+          anchor = "static const struct mt6358_regulator_info mt6366_regulators[] = {"
+          assert source.split(anchor)[1] == args[0].decode().split(anchor)[1]
+          for i in range(5):
+              changed = args.copy()
+              changed[i] += b"\n"
+              try:
+                  generate(*changed)
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("unreviewed source accepted")
+          print("PASS: 33 stock VMC selectors, nine register offsets, five pin rejections, unchanged MT6366")
+          PY
+            cp probe/candidate.c reports/a31-regulator-native.c
+            cp probe/candidate.c "$kernel/drivers/regulator/mt6358-regulator.c"
+            make -C "$kernel" ARCH=arm64 LLVM=1 -j2 "$NATIVE_OBJECT" \
+              2>&1 | tee reports/candidate-build.log
+            cp "$kernel/$NATIVE_OBJECT" reports/candidate.o
+            llvm-readelf -h reports/candidate.o | tee reports/candidate-elf.txt
+            grep -Eq 'Machine:.*AArch64' reports/candidate-elf.txt
+            llvm-nm --undefined-only reports/candidate.o > reports/candidate-unresolved.txt
+            exit 0
+          fi
+          printf 'obj-m := candidate.o\n' > probe/Makefile
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          source = Path("probe/candidate.c").read_text()
+          native = Path("kernel-6.6", os.environ["NATIVE_OBJECT"].replace(".o", ".c")).read_text()
+          binding = os.environ["BINDING"]
+          report = {"domain": os.environ["DOMAIN"],
+                    "binding": binding, "native_literal_match": '"' + binding + '"' in native,
+                    "donor_literal_match": '"' + binding + '"' in source,
+                    "hardware_probe_verified": False, "flashable": False,
+                    "scope": "Compile-only source compatibility, not ABI or hardware certification"}
+          Path("reports/source-contract.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report))
+          PY
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/probe/include -I$kernel/$DONOR_DIR -I$kernel/drivers/pinctrl/mediatek -ferror-limit=0" \
+            candidate.o 2>&1 | tee reports/candidate-build.log
+          llvm-readelf -h probe/candidate.o | tee reports/candidate-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/candidate-elf.txt
+          llvm-nm --undefined-only probe/candidate.o > reports/candidate-unresolved.txt
+          cp probe/candidate.o reports/
+      - name: Record report checksums
+        if: always()
+        run: |
+          cd reports
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-storage-${{ matrix.domain }}
+          path: reports/

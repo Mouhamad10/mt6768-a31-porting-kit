@@ -1,0 +1,175 @@
+name: A31 native MT6768 DSI and PHY compile probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-native-dsi-compile.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-dsi-preconfig-gate-NOT-FLASHABLE
+          run-id: 49578409232
+          github-token: ${{ github.token }}
+          path: patches
+      - name: Install LLVM dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves
+      - name: Compile actual patched donor DSI host and PHY against pinned ACK
+        run: |
+          set -euo pipefail
+          (cd patches && sha256sum -c SHA256SUMS)
+          mkdir evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from a31_66_sources import load_manifest,materialize
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(selected)==2
+          Path("evidence/sources.json").write_text(json.dumps(materialize(selected,Path("source-bundle")),indent=2)+"\n")
+          PY
+          kernel="$PWD/source-bundle/kernel-6.6"
+          donor="$PWD/source-bundle/kernel-modules-6.6"
+          stage="$donor/drivers/gpu/drm/mediatek/mediatek_v2"
+          # Consume only the two exact, reviewed DSI patches. Reject any
+          # unexpected path instead of applying a broad patch glob.
+          git -C "$donor" status --porcelain=v1 > evidence/donor-before.txt
+          target=drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.c
+          for patch in patches/0001-dsi-exit-ulps-result.patch patches/0002-dsi-preconfig-gate.patch; do
+            test -s "$patch"
+            git -C "$donor" apply --numstat "$PWD/$patch" | tee -a evidence/patch-numstat.txt
+            git -C "$donor" apply --check --include="$target" "$PWD/$patch"
+            git -C "$donor" apply --include="$target" "$PWD/$patch"
+          done
+          git -C "$donor" status --porcelain=v1 > evidence/donor-after.txt
+          grep -Fq "$target" evidence/donor-after.txt
+          python3 - "$stage" <<'PY'
+          import hashlib,json,sys
+          from pathlib import Path
+          s=Path(sys.argv[1])
+          p=json.loads(Path("patches/preconfig-gate.json").read_text())
+          assert hashlib.sha256((s/"mtk_dsi.c").read_bytes()).hexdigest()==p["patched_sha256"]
+          assert hashlib.sha256((s/"mtk_mipi_tx.c").read_bytes()).hexdigest()=="d56f071cc47b52f1b5b9d9b1abd439ca739179884090369784a0488a488d230b"
+          for f in ("mtk_dsi.c","mtk_mipi_tx.c"):
+              Path("evidence/"+f+".includes.txt").write_text("\n".join(l for l in (s/f).read_text().splitlines() if l.lstrip().startswith("#include"))+"\n")
+          PY
+          cp "$stage/Makefile" evidence/donor.Makefile
+          if test -f "$stage/Kconfig"; then cp "$stage/Kconfig" evidence/donor.Kconfig; fi
+          git -C "$donor" diff -- drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.c > evidence/dsi-integrated.patch
+          # Locate the real SMI hang-detection provider before configuration.
+          git -C "$donor" grep -n -w mtk_smi_dbg_hang_detect -- '*.h' '*.c' | tee evidence/smi-provider.txt
+          python3 - "$donor" <<'PY'
+          import json,re,sys,subprocess
+          from pathlib import Path
+          d=Path(sys.argv[1])
+          hits=subprocess.check_output(["git","-C",str(d),"grep","-l","-w","mtk_smi_dbg_hang_detect","--","*.h","*.c"],text=True).splitlines()
+          report={}
+          for f in hits:
+              if not re.search(r"smi|mtk_dsi",f,re.I): continue
+              lines=(d/f).read_text(errors="replace").splitlines()
+              report[f]=[{"line":i+1,"context":"\n".join(lines[max(0,i-20):i+8])} for i,l in enumerate(lines) if "mtk_smi_dbg_hang_detect" in l]
+          assert any(f.endswith(".h") for f in report)
+          assert any(f.endswith(".c") and "smi" in f for f in report)
+          Path("evidence/smi-provider-context.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          # Import the actual native Kconfig declarations. The compile probe
+          # must use generated autoconf, not synthetic CONFIG -D switches.
+          python3 - "$kernel" "$donor" <<'PY'
+          import re,sys,json
+          from pathlib import Path
+          k,d=map(Path,sys.argv[1:])
+          wanted=("MTK_CMDQ_MBOX_EXT","MMPROFILE","MTK_MMPROFILE_SUPPORT","DEVICE_MODULES_MTK_SMI")
+          candidates=list((d/"drivers/misc/mediatek/cmdq").rglob("Kconfig*"))+list((d/"drivers/misc/mediatek/mmp").rglob("Kconfig*"))+list((d/"drivers/misc/mediatek/smi").rglob("Kconfig*"))+list((d/"drivers/memory").rglob("Kconfig*"))
+          existing=set()
+          for p in k.rglob("Kconfig*"):
+              if p.is_file():
+                  existing.update(re.findall(r'(?m)^\s*(?:menu)?config\s+(\w+)',p.read_text(errors="replace")))
+          imported=[]
+          for sym in wanted:
+              if sym in existing:
+                  imported.append({"symbol":sym,"source":"ACK existing"})
+                  continue
+              matches=[]
+              for p in candidates:
+                  if not p.is_file(): continue
+                  m=re.search(r'(?m)^(?:menu)?config[ \t]+'+sym+r'[ \t]*\n.*?(?=^(?:menuconfig|config|choice|endchoice|if|endif|menu|endmenu|source|comment)\b|\Z)',p.read_text(),re.S|re.M)
+                  if m: matches.append((p,m.group()))
+              assert len(matches)==1,(sym,[str(p) for p,_ in matches])
+              p,block=matches[0]
+              imported.append({"symbol":sym,"source":str(p.relative_to(d)),"declaration":block})
+          # Preserve upstream declarations verbatim for this isolated probe.
+          fragment="\n".join(x["declaration"] for x in imported if "declaration" in x)
+          # The donor SMI prompt is visible only under COMPILE_TEST.
+          # Select it through a scoped tristate consumer rather than forcing
+          # a hidden symbol or globally enabling COMPILE_TEST.
+          fragment+="\nconfig A31_DSI_SMI_PROBE\n\ttristate \"A31 native DSI SMI compile probe\"\n\tdepends on ARCH_MEDIATEK\n\tselect DEVICE_MODULES_MTK_SMI\n"
+          (k/"Kconfig.a31_dsi_probe").write_text(fragment+"\n")
+          root=k/"Kconfig"
+          root.write_text(root.read_text()+'\nsource "Kconfig.a31_dsi_probe"\n')
+          Path("evidence/native-kconfig.json").write_text(json.dumps(imported,indent=2)+"\n")
+          print(fragment)
+          PY
+          # Native PHY has actual implementations inside this feature guard,
+          # yet its tables reference those functions unconditionally.
+          # Compile the original guarded functions, not replacement stubs.
+          grep -Fq '#ifdef MTK_FILL_MIPI_IMPEDANCE' "$stage/mtk_mipi_tx.c"
+          grep -Fq 'static void backup_mipitx_impedance_mt6983' "$stage/mtk_mipi_tx.c"
+          printf '\nCFLAGS_mtk_mipi_tx.o += -DMTK_FILL_MIPI_IMPEDANCE=\n' >> "$stage/Makefile"
+          # The ACK SMI header does not expose the native debug ABI. Bind
+          # only this DSI compilation unit to the pinned native header.
+          native_smi="$donor/include/soc/mediatek/smi.h"
+          grep -Fq 's32 mtk_smi_dbg_hang_detect(char *user);' "$native_smi"
+          grep -Fq 'EXPORT_SYMBOL_GPL(mtk_smi_dbg_hang_detect)' "$donor/drivers/misc/mediatek/smi/mtk-smi-dbg.c"
+          sha256sum "$native_smi" > evidence/smi-header.sha256
+          if test -f "$kernel/include/soc/mediatek/smi.h"; then
+            diff -u "$kernel/include/soc/mediatek/smi.h" "$native_smi" > evidence/smi-header-abi.diff || test "$?" -eq 1
+          fi
+          printf '\nCFLAGS_mtk_dsi.o += -include %s\n' "$native_smi" >> "$stage/Makefile"
+          git -C "$donor" diff -- drivers/gpu/drm/mediatek/mediatek_v2/Makefile > evidence/phy-kbuild.patch
+          make -C "$kernel" ARCH=arm64 LLVM=1 gki_defconfig
+          "$kernel/scripts/config" --file "$kernel/.config" -e ARCH_MEDIATEK -e DRM -e DRM_MIPI_DSI -e DRM_PANEL -e COMMON_CLK_MEDIATEK -e GENERIC_PHY -m MTK_CMDQ_MBOX_EXT -m MMPROFILE -e MTK_MMPROFILE_SUPPORT -m A31_DSI_SMI_PROBE
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          cp "$kernel/.config" evidence/gki.config
+          for sym in ARCH_MEDIATEK MTK_CMDQ_MBOX_EXT MMPROFILE A31_DSI_SMI_PROBE DEVICE_MODULES_MTK_SMI; do
+            grep -E "^CONFIG_${sym}=[ym]$" "$kernel/.config"
+          done
+          grep -E "^CONFIG_MTK_MMPROFILE_SUPPORT=[ym]$" "$kernel/.config"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 modules_prepare
+          mapfile -t aee < <(find "$donor" -type f -path '*/mt-plat/aee.h' | sort)
+          test "${#aee[@]}" -eq 1
+          aee_include="$(dirname "$(dirname "${aee[0]}")")"
+          # Preserve the native Kbuild and report actual compiler failures.
+          # No artificial declarations, fake config definitions or Werror bypass.
+          failures=0
+          for obj in mtk_dsi mtk_mipi_tx; do
+            if make -C "$kernel" ARCH=arm64 LLVM=1 M="$stage" DEVICE_MODULES_PATH="$donor" KCFLAGS="-I$donor/include -I$aee_include" V=1 "$obj.o" 2>&1 | tee "evidence/$obj.compile.log"; then
+              test -s "$stage/$obj.o"
+              llvm-readelf -h "$stage/$obj.o" | tee "evidence/$obj.elf.txt"
+              grep -Eq 'Machine:.*AArch64' "evidence/$obj.elf.txt"
+              llvm-nm --undefined-only "$stage/$obj.o" > "evidence/$obj.undefined.txt"
+              cp "$stage/$obj.o" evidence/
+              if test "$obj" = mtk_dsi; then
+                grep -Eq '[[:space:]]U[[:space:]]mtk_smi_dbg_hang_detect$' "evidence/$obj.undefined.txt"
+              fi
+            else
+              failures=$((failures+1))
+            fi
+          done
+          (cd evidence && sha256sum * > SHA256SUMS)
+          test "$failures" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-native-dsi-compile-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

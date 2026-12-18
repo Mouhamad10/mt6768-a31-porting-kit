@@ -1,0 +1,127 @@
+name: A31 matched kernel PDIC common object bring-up
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pdic-common.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-clock-provider-source-NOT-FLASHABLE
+          run-id: 49509411992
+          github-token: ${{ github.token }}
+          path: source
+      - name: Restore exact current kernel and pinned Samsung common PDIC source
+        run: |
+          set -euo pipefail
+          (cd source && sha256sum -c SHA256SUMS)
+          mkdir -p reports
+          test ! -e upstream-kernel
+          git init upstream-kernel
+          git -C upstream-kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C upstream-kernel fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel checkout --detach FETCH_HEAD
+          test "$(git -C upstream-kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel apply --check --index "$PWD/source/complete-kernel.patch"
+          git -C upstream-kernel apply --index "$PWD/source/complete-kernel.patch"
+          test "$(git -C upstream-kernel write-tree)" = "$(cat source/source-tree.sha1)"
+          git init donor
+          git -C donor remote add origin https://github.com/physwizz/A145r.git
+          git -C donor sparse-checkout init --cone
+          git -C donor sparse-checkout set kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ssdev_in_mtk/typec/common kernel/kernel_device_modules-6.6/include kernel/kernel_device_modules-6.6/drivers/samsung
+          git -C donor fetch --no-tags --depth 1 --filter=blob:none origin 652449d2c4e9e18ec41a3c4277ab8b2230534878
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 652449d2c4e9e18ec41a3c4277ab8b2230534878
+          donor="$PWD/donor/kernel/kernel_device_modules-6.6"
+          dir="$donor/drivers/misc/mediatek/ssdev_in_mtk/typec/common"
+          grep -F 'config PDIC_NOTIFIER' "$dir/Kconfig"
+          grep -F 'pdic_notifier.o pdic_sysfs.o pdic_core.o pdic_misc.o' "$dir/Makefile"
+          mkdir -p reports/source
+          cp "$dir/"{pdic_notifier.c,pdic_sysfs.c,pdic_core.c,pdic_misc.c,Makefile,Kconfig} reports/source/
+          # Use the donor's actual Samsung class declaration, not its disabled
+          # macro fallback. This is an object-only probe, not runtime enablement.
+          test -f "$donor/include/linux/sec_class.h"
+          test -f "$donor/drivers/samsung/sec_class.c"
+          cp "$donor/include/linux/sec_class.h" "$donor/drivers/samsung/sec_class.c" reports/source/
+          mkdir -p reports/patches
+          python3 - <<'PY'
+          import difflib
+          from pathlib import Path
+          p=Path("donor/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ssdev_in_mtk/typec/common/pdic_core.c")
+          before=p.read_text()
+          old="#include <linux/ssdev_in_mtk/sec_class.h>"
+          new="#include <linux/sec_class.h>"
+          assert before.count(old)==1
+          after=before.replace(old,new)
+          p.write_text(after)
+          patch="".join(difflib.unified_diff(before.splitlines(True),after.splitlines(True),fromfile="a/pdic_core.c",tofile="b/pdic_core.c"))
+          Path("reports/patches/pdic-core-header.patch").write_text(patch)
+          Path("reports/source/pdic_core.after.c").write_text(after)
+          PY
+          cp source/kernel.config upstream-kernel/.config
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc
+          make -C upstream-kernel ARCH=arm64 LLVM=1 olddefconfig
+          cmp source/kernel.config upstream-kernel/.config
+          make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          test "$(make -s -C upstream-kernel ARCH=arm64 LLVM=1 kernelrelease)" = "$(cat source/kernel.release)"
+      - name: Compile each common PDIC unit independently without enabling hardware
+        run: |
+          set -euo pipefail
+          donor="$PWD/donor/kernel/kernel_device_modules-6.6"
+          dir="$donor/drivers/misc/mediatek/ssdev_in_mtk/typec/common"
+          failed=0
+          for name in pdic_notifier pdic_sysfs pdic_core pdic_misc; do
+            if make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 M="$dir" CONFIG_PDIC_NOTIFIER=m KCFLAGS="-I$donor/include -DCONFIG_PDIC_NOTIFIER_MODULE=1 -DCONFIG_DRV_SAMSUNG_MODULE=1 -ferror-limit=0" "$name.o" > "reports/$name.log" 2>&1; then
+              cp "$dir/$name.o" reports/
+              llvm-readelf -h "reports/$name.o" > "reports/$name.elf.txt"
+              grep -E 'Machine:.*AArch64' "reports/$name.elf.txt"
+              llvm-nm --undefined-only "reports/$name.o" > "reports/$name.undefined.txt"
+              printf '%s: ARM64 object compiled\n' "$name" | tee -a reports/results.txt
+            else
+              tail -n 80 "reports/$name.log"
+              printf '%s: compile blocked\n' "$name" | tee -a reports/results.txt
+              failed=1
+            fi
+            if [[ "$name" == pdic_core ]]; then
+              cmp "$dir/$name.c" reports/source/pdic_core.after.c
+            else
+              cmp "$dir/$name.c" "reports/source/$name.c"
+            fi
+          done
+          # Compile the real class provider separately; do not introduce a stub
+          # or claim class initialization and module dependencies are resolved.
+          if make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 M="$donor/drivers/samsung" CONFIG_DRV_SAMSUNG=m KCFLAGS="-I$donor/include -DCONFIG_DRV_SAMSUNG_MODULE=1 -ferror-limit=0" sec_class.o > reports/sec_class.log 2>&1; then
+            cp "$donor/drivers/samsung/sec_class.o" reports/
+            llvm-readelf -h reports/sec_class.o > reports/sec_class.elf.txt
+            grep -E 'Machine:.*AArch64' reports/sec_class.elf.txt
+            llvm-nm --defined-only reports/sec_class.o > reports/sec_class.defined.txt
+            grep -E '[[:space:]]sec_device_create$' reports/sec_class.defined.txt
+            echo 'sec_class: ARM64 object compiled' | tee -a reports/results.txt
+          else
+            tail -n 80 reports/sec_class.log
+            echo 'sec_class: compile blocked' | tee -a reports/results.txt
+            failed=1
+          fi
+          exit "$failed"
+      - name: Preserve exact results and source
+        if: always()
+        run: |
+          mkdir -p reports
+          printf '%s\n' 'A31-targeted compile-only probe of the pinned Samsung common PDIC layer. No policy, charging limits, IRQ wiring or register behavior changed. No S2MU106 PD controller module, runtime or flash claim.' > reports/status.txt
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-pdic-common-objects-NOT-FLASHABLE
+          path: reports/
+          if-no-files-found: error

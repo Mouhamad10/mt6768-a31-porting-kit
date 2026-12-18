@@ -1,0 +1,132 @@
+name: A31 pre-registration eMMC bootdevice name candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_bootdevice_name.py
+      - .github/workflows/a31-6.6-bootdevice-name.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-registered-source-NOT-FLASHABLE
+          run-id: 49470867202
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-bootdevice-path-NOT-FLASHABLE
+          run-id: 49473463426
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Apply reviewed naming mechanism before platform device registration
+        run: |
+          set -euo pipefail
+          for d in source evidence; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p native reports
+          tar -xzf source/a31-linux-6.6-registered-source.tar.gz -C native
+          cp native/drivers/of/platform.c reports/platform.before.c
+          python3 tools/a31_66_bootdevice_name.py native/drivers/of/platform.c
+          cp native/drivers/of/platform.c reports/platform.after.c
+          diff -u --label a/drivers/of/platform.c --label b/drivers/of/platform.c reports/platform.before.c reports/platform.after.c > reports/bootdevice-name.patch || test "$?" -eq 1
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc device-tree-compiler
+          cp source/kernel.config native/.config
+          make -C native ARCH=arm64 LLVM=1 olddefconfig
+          cmp source/kernel.config native/.config
+          make -C native ARCH=arm64 LLVM=1 -j2 drivers/of/platform.o
+          llvm-readelf -h native/drivers/of/platform.o | grep -E 'Machine:.*AArch64'
+          llvm-strings native/drivers/of/platform.o | grep -Fx bootdevice
+          cp native/drivers/of/platform.o reports/
+      - name: Test exact board guard and produce opt-in DT variant
+        run: |
+          set -euo pipefail
+          PYTHONPATH=tools python3 - <<'PY'
+          from pathlib import Path
+          import copy,json,hashlib,subprocess
+          from a31_66_dtb_boot_deps import Fdt,audit
+          from a31_66_bootdevice_name import HELPER
+          root=Path("reports")
+          # Compile actual C guard with controlled host API substitutes.
+          harness=r'''
+          #include <assert.h>
+          #include <stdbool.h>
+          #include <stdint.h>
+          #include <string.h>
+          #include <stdio.h>
+          typedef uint32_t u32;
+          #define IORESOURCE_MEM 1
+          struct device_node { struct device_node *parent; };
+          struct resource { unsigned long start, end; int type; };
+          struct platform_device { unsigned int num_resources; struct resource *resource; };
+          struct device { int unused; };
+          static int board, compat, optin, nonremovable, width_ok;
+          static bool of_machine_is_compatible(const char *s) {assert(!strcmp(s,"samsung,a31"));return board;}
+          static bool of_device_is_compatible(struct device_node *n,const char *s) {(void)n;assert(!strcmp(s,"mediatek,mt6768-mmc"));return compat;}
+          static bool of_property_read_bool(struct device_node *n,const char *s) {(void)n;return !strcmp(s,"non-removable")?nonremovable:optin;}
+          static int of_property_read_u32(struct device_node *n,const char *s,u32 *v) {(void)n;assert(!strcmp(s,"bus-width"));*v=width_ok?8:4;return 0;}
+          static int resource_type(const struct resource *r) {return r->type;}
+          static unsigned long resource_size(const struct resource *r) {return r->end-r->start+1;}
+          '''
+          main=r'''
+          int main(void) {
+              struct device_node root={0}, nested={&root}, np={&root};
+              struct device parent={0};
+              struct resource r;
+              struct platform_device p={0,&r};
+              unsigned count=0, accepted=0;
+              for(unsigned i=0;i<2048;i++) {
+                  board=!!(i&1);compat=!!(i&2);optin=!!(i&4);
+                  nonremovable=!!(i&8);width_ok=!!(i&16);
+                  p.num_resources=!!(i&32);r.type=(i&64)?1:0;
+                  r.start=(i&128)?0x11230000:0x11240000;
+                  r.end=r.start+((i&256)?0xffff:0xfff);
+                  np.parent=(i&512)?&root:&nested;
+                  bool expected=(i==2047);
+                  bool actual=a31_stock_bootdevice_name(&np,&p,(i&1024)?NULL:&parent);
+                  assert(actual==expected);
+                  accepted+=actual;count++;
+              }
+              printf("PASS: %u guard cases, %u accepted\n",count,accepted);
+          }
+          '''
+          (root/"guard-test.c").write_text(harness+HELPER+main)
+          subprocess.run(["cc","-Wall","-Wextra","-Werror",str(root/"guard-test.c"),"-o","/tmp/guard-test"],check=True)
+          subprocess.run(["/tmp/guard-test"],check=True)
+          src=Path("source/board/mt6768-a31-native-eint-candidate.dtb")
+          before=Fdt(src)
+          path="/mmc@11230000"
+          assert before.strings("/","compatible")[0]=="samsung,a31"
+          assert before.strings(path,"compatible")==["mediatek,mt6768-mmc"]
+          assert before.cells(path,"reg")[:4]==[0,0x11230000,0,0x10000]
+          assert before.cells(path,"bus-width")==[8]
+          assert "non-removable" in before.nodes[path]
+          key="samsung,a31-stock-bootdevice-name"
+          assert key not in before.nodes[path]
+          out=root/"a31-bootdevice-name-candidate.dtb"
+          out.write_bytes(src.read_bytes())
+          subprocess.run(["fdtput",str(out),path,key],check=True)
+          after=Fdt(out)
+          expected=copy.deepcopy(before.nodes)
+          expected[path][key]=b""
+          assert after.nodes==expected
+          assert audit(before)==audit(after)
+          assert "samsung,a31-clock-ownership-reviewed" not in after.nodes["/"]
+          report={"dtb_sha256":hashlib.sha256(out.read_bytes()).hexdigest(),"pre_registration_name":"bootdevice","guard_cases":2048,"only_one_guard_case_accepted":True,"single_dt_property_delta":True,"sd_name_changed":False,"clock_gate_present":False,"userspace_symlink_verified":False,"full_kernel_link_verified":False,"physical_boot_verified":False,"flashable":False}
+          (root/"contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-bootdevice-name-NOT-FLASHABLE
+          path: reports/

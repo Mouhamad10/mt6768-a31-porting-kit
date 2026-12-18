@@ -1,0 +1,85 @@
+name: A31 PWRAP clock and PMIC dependency contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-clock-contract.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-sysirq-NOT-FLASHABLE
+          run-id: 49549453677
+          github-token: ${{ github.token }}
+          path: board
+      - name: Resolve PWRAP and storage clock specifiers against actual providers
+        run: |
+          set -euo pipefail
+          (cd board && sha256sum -c SHA256SUMS)
+          mkdir -p evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,provider_map,provider_record,audit
+          p=Path("board/a31-pwrap-sysirq-NOT-FLASHABLE.dtb")
+          ref=json.loads(Path("sources/a31-6.6-pwrap-sysirq-evidence.json").read_text())
+          assert hashlib.sha256(p.read_bytes()).hexdigest()==ref["output_sha256"]
+          f=Fdt(p); providers=provider_map(f)
+          def specs(node,prop,width_prop):
+              raw=f.cells(node,prop); result=[]; i=0
+              while i<len(raw):
+                  h=raw[i]; owner=providers[h]; width=f.cells(owner,width_prop)
+                  if len(width)!=1 or width[0]>16 or i+1+width[0]>len(raw):
+                      raise ValueError(f"{node}:{prop}: invalid provider width")
+                  record=provider_record(f,providers,h)
+                  assert record["valid"],record
+                  result.append({"provider":owner,"specifier":raw[i+1:i+1+width[0]],"compatible":record["compatible"]})
+                  i+=1+width[0]
+              assert result
+              return result
+          consumers={}
+          nodes=[ref["node"],"/mmc@11230000"]
+          for node in nodes:
+              props=f.nodes[node]
+              entry={"compatible":f.strings(node,"compatible"),"status":f.strings(node,"status") if "status" in props else ["okay"]}
+              for prop,width in [("clocks","#clock-cells"),("resets","#reset-cells"),("power-domains","#power-domain-cells")]:
+                  if prop not in props:
+                      continue
+                  records=specs(node,prop,width)
+                  nameprop={"clocks":"clock-names","resets":"reset-names"}.get(prop)
+                  if nameprop and nameprop in props:
+                      names=f.strings(node,nameprop)
+                      assert len(names)==len(records) and len(set(names))==len(names),(node,nameprop,names)
+                      for rec,name in zip(records,names): rec["name"]=name
+                  entry[prop]=records
+              consumers[node]=entry
+          supply=f.cells(nodes[1],"vmmc-supply")
+          assert len(supply)==1
+          regulator=providers[supply[0]]
+          assert regulator.startswith(nodes[0]+"/"),regulator
+          ancestry=[]; n=regulator
+          while n!=nodes[0]:
+              props=f.nodes[n]
+              ancestry.append({"node":n,"compatible":f.strings(n,"compatible") if "compatible" in props else [],"status":f.strings(n,"status") if "status" in props else ["okay"]})
+              n=n.rsplit("/",1)[0]
+          assert audit(f)["summary"]["pass"]
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          assert "samsung,a31-pwrap-handoff-reviewed" not in f.nodes[nodes[0]]
+          report={"dtb_sha256":ref["output_sha256"],"consumers":consumers,"emmc_supply_ancestry":ancestry,"hardware_verified":False,"flashable":False,"scope":"DT specifier and provider ancestry validation only; clock IDs and register ownership still require source comparison"}
+          Path("evidence/clock-contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          (cd evidence && sha256sum clock-contract.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-pwrap-clock-contract-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

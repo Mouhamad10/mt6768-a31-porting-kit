@@ -1,0 +1,98 @@
+name: A31 disabled fuel gauge DT calibration round trip
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-fuel-gauge-dt-calibration.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  calibration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-registered-core-NOT-FLASHABLE
+          run-id: 49467596020
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-stock-battery-calibration-NOT-FLASHABLE
+          run-id: 49475612308
+          github-token: ${{ github.token }}
+          path: stock
+      - name: Compile an isolated calibration overlay and verify every binary cell
+        run: |
+          set -euo pipefail
+          (cd baseline && sha256sum -c SHA256SUMS)
+          (cd stock && sha256sum -c SHA256SUMS)
+          sudo apt-get update
+          sudo apt-get install -y device-tree-compiler
+          mkdir -p reports/calibration-roundtrip
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib, json, re, struct, subprocess
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt, audit, optional_strings
+
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+
+          def cells(raw):
+              raw = re.sub(r'/\*[\s\S]*?\*/|//[^\n]*', ' ', raw)
+              tokens = raw.split()
+              assert all(re.fullmatch(r'(?:0[xX][0-9a-fA-F]+|\d+|\(-\d+\))', t) for t in tokens)
+              return [int(t.strip('()'), 0) & 0xffffffff for t in tokens]
+
+          def pack(values):
+              return struct.pack('>' + 'I' * len(values), *values)
+
+          raw = Path('stock/stock-fuelgauge.dtsi').read_bytes()
+          evidence = json.loads(Path('stock/calibration-provenance.json').read_text())
+          assert digest(raw) == evidence['stock_dtsi_sha256'] == '9638b1306006c7eb31dd6a7148507caf2c70d856befba6f511dd308bedcf253d'
+          source = raw.decode()
+          blocks = re.findall(r'battery,battery_data\s*=\s*<([\s\S]*?)>;', source)
+          assert len(blocks) == 2
+          data = cells(blocks[1])
+          assert len(data) == 805
+          assert [digest(pack(data[i:i+161])) for i in range(0,805,161)] == [p['sha256'] for p in evidence['a31_override_profiles']]
+          base = Path('baseline/board/mt6768-a31-native-eint-candidate.dtb')
+          before = Fdt(base)
+          assert digest(base.read_bytes()) == json.loads(Path('baseline/board/contract.json').read_text())['output_sha256']
+          gauge, = [p for p in before.nodes if 'samsung,s2mu106-fuelgauge' in optional_strings(before,p,'compatible')]
+          assert before.strings(gauge,'status') == ['disabled']
+          assert not any(p.rsplit('/',1)[-1].split('@')[0] == 'battery_params' for p in before.nodes)
+          assert 'samsung,a31-clock-ownership-reviewed' not in before.nodes['/']
+          # Data-only test: do not modify any existing property, including capacity,
+          # status, charging policy or GPIOs. No profile is activated.
+          output = Path('reports/calibration-roundtrip')
+          dts = output/'calibration-only.dts'
+          dts.write_text('/dts-v1/;\n/plugin/;\n/ { fragment@0 { target-path = "/"; __overlay__ { battery_params { battery,battery_data = <' +
+                         ' '.join(hex(v) for v in data) + '>; }; }; }; };\n')
+          overlay = output/'calibration-only.dtbo'
+          candidate = output/'calibration-only-NOT-FLASHABLE.dtb'
+          subprocess.run(['dtc','-@','-I','dts','-O','dtb','-o',str(overlay),str(dts)],check=True)
+          subprocess.run(['fdtoverlay','-i',str(base),'-o',str(candidate),str(overlay)],check=True)
+          after = Fdt(candidate)
+          assert set(after.nodes) == set(before.nodes) | {'/battery_params'}
+          assert all(after.nodes[p] == props for p,props in before.nodes.items())
+          assert after.nodes['/battery_params'] == {'battery,battery_data': pack(data)}
+          assert after.strings(gauge,'status') == ['disabled']
+          assert audit(before) == audit(after)
+          report = {'stock_sha256':digest(raw),'baseline_sha256':digest(base.read_bytes()),
+                    'candidate_sha256':digest(candidate.read_bytes()),'profiles':5,'cells_verified':805,
+                    'existing_properties_unchanged':True,'gauge_disabled':True,
+                    'stock_parent_layout_not_integrated':True,'physical_boot_verified':False,'flashable':False}
+          (output/'calibration-roundtrip.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps(report,indent=2))
+          PY
+          (cd reports/calibration-roundtrip && sha256sum *.dts *.dtbo *.dtb *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-fuel-gauge-dt-calibration-NOT-FLASHABLE
+          path: reports/calibration-roundtrip/

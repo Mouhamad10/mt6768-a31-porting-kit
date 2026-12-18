@@ -1,0 +1,44 @@
+From: A31 Linux 6.6 Bring-up <a31-6.6@example.invalid>
+Subject: [PATCH] arm64: dts: mediatek: add minimal A31 DTBO target
+
+The A31 stock layout uses an MT6768 base DTB together with an A31-specific
+DTBO. Add a deliberately non-functional first-stage DTBO so the 6.6 build
+pipeline can compile and package the correct artifact pair before device
+drivers are ported.
+
+This patch must only be applied to the pinned kernel-modules-6.6 tree after
+the normal 6.6 build's DTBO packaging route has been selected. It does not
+make an image safe to flash.
+
+diff --git a/arch/arm64/boot/dts/mediatek/Makefile b/arch/arm64/boot/dts/mediatek/Makefile
+index 16e29ed597ca..d73ee11af40d 100644
+--- a/arch/arm64/boot/dts/mediatek/Makefile
++++ b/arch/arm64/boot/dts/mediatek/Makefile
+@@ -1,3 +1,4 @@
++dtb-$(CONFIG_ARCH_MEDIATEK) += a31-minimal.dtb
+ # SPDX-License-Identifier: GPL-2.0
+ 
+ # for the include dt-bindings header files in the kernel_device_modules-X.Y
+diff --git a/arch/arm64/boot/dts/mediatek/a31-minimal.dts b/arch/arm64/boot/dts/mediatek/a31-minimal.dts
+new file mode 100644
+index 000000000000..5c568e7dfb43
+--- /dev/null
++++ b/arch/arm64/boot/dts/mediatek/a31-minimal.dts
+@@ -0,0 +1,17 @@
++// SPDX-License-Identifier: GPL-2.0
++/* First-stage A31 DTBO. It is not sufficient for booting an A31. */
++
++/dts-v1/;
++/plugin/;
++
++/ {
++	compatible = "samsung,a31", "mediatek,mt6768";
++
++	fragment@0 {
++		target-path = "/";
++
++		__overlay__ {
++			model = "Samsung Galaxy A31";
++		};
++	};
++};

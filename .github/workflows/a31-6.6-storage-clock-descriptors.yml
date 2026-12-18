@@ -1,0 +1,84 @@
+name: A31 early clock descriptor contract
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-storage-clock-descriptors.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-current-storage-clock-graph-NOT-FLASHABLE
+          run-id: 49465283469
+          github-token: ${{ github.token }}
+          path: graph
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-clock-runtime-contract-NOT-FLASHABLE
+          run-id: 49170495278
+          github-token: ${{ github.token }}
+          path: clocks
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-native-eint-NOT-FLASHABLE
+          run-id: 49377401340
+          github-token: ${{ github.token }}
+          path: board
+      - name: Resolve each consumer clock ID against the stock binding and native descriptors
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          for artifact in graph clocks board; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          git init donor
+          git -C donor remote add origin https://gitlab.com/mt6768-dev/kernel-modules-6.6.git
+          git -C donor sparse-checkout init --cone
+          git -C donor sparse-checkout set include/dt-bindings/clock
+          git -C donor fetch --no-tags --depth 1 --filter=blob:none origin 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          cp donor/include/dt-bindings/clock/mt6768-clk.h reports/
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,re
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt
+          f=Fdt(Path("board/mt6768-a31-native-eint-candidate.dtb"))
+          g=json.loads(Path("graph/storage-clock-graph.json").read_text())
+          assert hashlib.sha256(Path("board/mt6768-a31-native-eint-candidate.dtb").read_bytes()).hexdigest()==g["dtb_sha256"]
+          source=Path("clocks/all-clocks.c").read_text()
+          h=Path("reports/mt6768-clk.h").read_text()
+          defs={k:int(v,0) for k,v in re.findall(r"^\s*#define\s+(CLK_\w+)\s+(0x[0-9a-fA-F]+|[0-9]+)\s*(?://.*|/\*.*\*/)?$",h,re.M)}
+          assert len(defs)>100
+          results=[]
+          for node,entries in g["consumer_clock_specifiers"].items():
+              for e in entries:
+                  p=e["provider"]
+                  if p=="/clocks/clk26m":
+                      assert e["specifier"]==[] and f.cells(p,"clock-frequency")==[26000000]
+                      results.append({"consumer":node,"name":e["name"],"provider":p,"fixed_rate_hz":26000000})
+                      continue
+                  prefix={"/topckgen@10000000":"CLK_TOP_","/infracfg_ao@10001000":"CLK_IFR_"}[p]
+                  ids=[k for k,v in defs.items() if k.startswith(prefix) and not k.endswith("NR_CLK") and v==e["specifier"][0]]
+                  assert len(ids)==1,(p,e,ids)
+                  key=ids[0]
+                  hits=[l.strip() for l in source.splitlines() if re.search(r"\b"+re.escape(key)+r"\b",l) and '"' in l]
+                  assert hits,(key,e)
+                  results.append({"consumer":node,"name":e["name"],"provider":p,"clock_id":e["specifier"][0],"binding":key,"descriptor_source_lines":hits})
+          assert len(results)==9
+          report={"references":results,"direct_binding_matches":True,"parent_chain_runtime_verified":False,"shared_mmio_ownership_verified":False,"flashable":False}
+          Path("reports/descriptor-contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          (cd reports && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-storage-clock-descriptors-NOT-FLASHABLE
+          path: reports/

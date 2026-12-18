@@ -1,0 +1,53 @@
+name: A31 PMIC warm probe host regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-warm-regression.yml
+      - tools/a31_66_pwrap_warm_probe_test.py
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-guarded-match-NOT-FLASHABLE
+          run-id: 49536711281
+          github-token: ${{ github.token }}
+          path: wrapper
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-warm-probe-NOT-FLASHABLE
+          run-id: 49540393863
+          github-token: ${{ github.token }}
+          path: warm
+      - name: Run host regression on exact ARM64-compiled candidate source
+        run: |
+          set -euo pipefail
+          for d in baseline wrapper warm; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p kernel-src evidence
+          tar -xzf baseline/source/a31-linux-6.6-legacy-hint-source.tar.gz -C kernel-src drivers/soc/mediatek/mtk-pmic-wrap.c
+          for f in mt6768-pwrap-compile-candidate.patch mt6768-pwrap-descriptor-candidate.patch mt6768-pwrap-guarded-match.patch; do
+            (cd kernel-src && patch -p1 --batch < "../wrapper/$f")
+          done
+          (cd kernel-src && patch -p1 --batch < ../warm/mt6768-pwrap-warm-probe.patch)
+          python3 tools/a31_66_pwrap_warm_probe_test.py kernel-src/drivers/soc/mediatek/mtk-pmic-wrap.c warm/manifest.json evidence
+          jq -e '.host_cases==5206 and .mock_mmio_only and .hardware_verified==false' evidence/manifest.json
+          (cd evidence && sha256sum *.json *.log *.c > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-pwrap-warm-regression-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

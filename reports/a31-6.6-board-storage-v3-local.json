@@ -1,0 +1,41 @@
+{
+  "base_sha256": "b8acbdb858546660f07cfc7fae8b93b4f3e6327faeed15a7eb49c9d0a92f940a",
+  "stock_dtb_sha256": "2a88fdfa13115db811595b52a35669f072f9944cbfabd1450a6835edc6285df8",
+  "native_source_sha256": "5c58b3c60343e5ca43e65944c43aba41c8ca871e9b155d765d25d05adf6be5b8",
+  "candidate_sha256": "3c014df55551605aa4617b6d840584f042d66125d16cf562c20245e0b5943636",
+  "changes": [
+    {
+      "node": "/mmc@11230000",
+      "spi": 100,
+      "old_parent": "gic-v3",
+      "new_parent": "sysirq",
+      "before_flags": 4,
+      "after_flags": 8
+    },
+    {
+      "node": "/mmc@11240000",
+      "spi": 101,
+      "old_parent": "gic-v3",
+      "new_parent": "sysirq",
+      "before_flags": 4,
+      "after_flags": 8
+    },
+    {
+      "node": "/pwrap@1000d000",
+      "spi": 194,
+      "old_parent": "gic-v3",
+      "new_parent": "sysirq",
+      "before_flags": 4,
+      "after_flags": 4
+    }
+  ],
+  "delta_bytes": 36,
+  "root_gic_parent_unchanged": true,
+  "physical_validation": false,
+  "flashable": false,
+  "remaining": [
+    "native MMC/PWRAP binding data",
+    "regulator child binding",
+    "validate sysirq with actual board"
+  ]
+}

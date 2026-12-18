@@ -1,0 +1,100 @@
+name: A31 unified reproducible kernel source archive
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-source-archive.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-gpio-NOT-FLASHABLE
+          run-id: 49366325055
+          github-token: ${{ github.token }}
+          path: image
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-root-identity-NOT-FLASHABLE
+          run-id: 49374356406
+          github-token: ${{ github.token }}
+          path: board
+      - name: Materialize the exact source underlying the verified Image
+        run: |
+          set -euo pipefail
+          mkdir -p deliverable/board
+          for artifact in image board; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          cmp image/kernel.config board/kernel.config
+          cmp image/unified-gpio.patch board/unified-gpio.patch
+          git init source-tree
+          git -C source-tree remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C source-tree fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C source-tree checkout --detach FETCH_HEAD
+          test "$(git -C source-tree rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C source-tree apply --check "$PWD/image/unified-gpio.patch"
+          git -C source-tree apply --index "$PWD/image/unified-gpio.patch"
+          git -C source-tree diff --cached --name-only | LC_ALL=C sort > deliverable/source-changed-paths.txt
+          git apply --numstat image/unified-gpio.patch | cut -f3 | LC_ALL=C sort > deliverable/expected-changed-paths.txt
+          cmp deliverable/source-changed-paths.txt deliverable/expected-changed-paths.txt
+          test "$(wc -l < deliverable/source-changed-paths.txt)" -eq 13
+          git -C source-tree diff --exit-code
+          test -z "$(git -C source-tree ls-files --others --exclude-standard)"
+          git -C source-tree write-tree > deliverable/source-tree.sha1
+          git -C source-tree ls-files -z > deliverable/source-files.nul
+          cp image/unified-gpio.patch image/kernel.config image/source-lock.txt image/board-fragments.patch image/kernel.release deliverable/
+          cp board/root-identity.dts board/root-identity.dtbo board/mt6768-a31-identity-candidate.dtb board/contract.json board/boot-size-budget.json deliverable/board/
+          cp sources/a31-6.6.lock.json deliverable/
+          cp kernel/a31-6.6/dts/*.dts deliverable/board/
+          cp patches/a31-6.6/0003-register-a31-minimal-kbuild-dtbo-source.patch patches/a31-6.6/0004-mt6768-dts-kconfig-compat.patch deliverable/board/
+      - name: Create deterministic full source snapshot, not a flash image
+        run: |
+          set -euo pipefail
+          epoch="$(git -C source-tree show -s --format=%ct HEAD)"
+          tar -C source-tree --format=gnu --mtime="@$epoch" --owner=0 --group=0 --numeric-owner --no-recursion --null --files-from=deliverable/source-files.nul -cf - | gzip -n -6 > deliverable/a31-linux-6.6-unified-source.tar.gz
+          gzip -t deliverable/a31-linux-6.6-unified-source.tar.gz
+          python3 - <<'PY'
+          import hashlib,json,tarfile
+          from pathlib import Path
+          out=Path("deliverable")
+          root=Path("source-tree")
+          archive=out/"a31-linux-6.6-unified-source.tar.gz"
+          tracked=set(out.joinpath("source-files.nul").read_bytes().decode().rstrip("\0").split("\0"))
+          changed=set(out.joinpath("source-changed-paths.txt").read_text().splitlines())
+          expected=changed|{"Makefile","COPYING","arch/arm64/configs/gki_defconfig"}
+          seen=set()
+          with tarfile.open(archive,"r|gz") as tar:
+              for member in tar:
+                  assert member.name not in seen, member.name
+                  seen.add(member.name)
+                  assert member.name in tracked, member.name
+                  if member.name in expected:
+                      assert member.isfile()
+                      assert tar.extractfile(member).read()==(root/member.name).read_bytes(),member.name
+                  if member.issym():
+                      assert (root/member.name).is_symlink()
+          assert seen==tracked,(len(seen),len(tracked))
+          assert expected<=seen
+          def sha(path):
+              h=hashlib.sha256()
+              with open(path,"rb") as f:
+                  for chunk in iter(lambda:f.read(1024*1024),b""): h.update(chunk)
+              return h.hexdigest()
+          report={"base_commit":"6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2","patched_git_tree":out.joinpath("source-tree.sha1").read_text().strip(),"verified_image_run":49366325055,"verified_board_run":49374356406,"tracked_source_entries":len(tracked),"verified_changed_files":len(changed),"archive_sha256":sha(archive),"archive_bytes":archive.stat().st_size,"config_sha256":sha(out/"kernel.config"),"patch_sha256":sha(out/"unified-gpio.patch"),"full_vendor_sources_included":False,"hardware_verified":False,"flashable":False}
+          out.joinpath("source-manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          printf '%s\n' 'Full pinned ACK kernel source plus unified 13-file patch and matching configuration. Board overlay sources are separate. This is not a full Samsung vendor module source distribution or a boot image. No hardware activation or flash readiness is claimed.' > deliverable/README.txt
+          (cd deliverable && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-linux-6.6-unified-source-NOT-FLASHABLE
+          path: deliverable/
+          if-no-files-found: error
+          compression-level: 0

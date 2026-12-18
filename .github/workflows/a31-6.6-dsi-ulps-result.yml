@@ -1,0 +1,70 @@
+name: A31 native DSI synchronous ULPS result patch
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-dsi-ulps-result.yml
+permissions:
+  contents: read
+jobs:
+  patch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Produce reviewable native DSI error propagation patch
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import difflib,hashlib,json,re
+          from pathlib import Path
+          from a31_66_sources import load_manifest,materialize
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"]=="kernel-modules-6.6"]
+          assert len(selected)==1
+          Path("evidence/sources.json").write_text(json.dumps(materialize(selected,Path("source-bundle")),indent=2)+"\n")
+          rel="drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.c"
+          p=Path("source-bundle/kernel-modules-6.6")/rel
+          raw=p.read_text()
+          original_hash=hashlib.sha256(p.read_bytes()).hexdigest()
+          assert original_hash=="bbe2b9bf31d53fffee77d134774c4f4e0d3e53c3bd76787167da419436244b7a"
+          start=raw.index("static void mtk_dsi_exit_ulps(struct mtk_dsi *dsi, bool async)\n{")
+          end=raw.index("\n}",start)+2
+          body=raw[start:end]
+          def once(text,old,new):
+              assert text.count(old)==1,old
+              return text.replace(old,new,1)
+          body=once(body,"static void mtk_dsi_exit_ulps(","static int mtk_dsi_exit_ulps(")
+          assert body.count("\t\treturn;")==2
+          body=body.replace("\t\treturn;","\t\treturn -EINVAL;")
+          body=once(body,"\tint ret = 0;","\tint ret = 0;\n\tint result = 0;")
+          # Existing IRQ-blocked completion is still a success when the hardware
+          # status bit is present. A genuine timeout now returns an error.
+          body=once(body,"\t\t\t\tmtk_dsi_dump(&dsi->ddp_comp);\n\t\t\t\tDDPAEE(\"%s fail\\n\", __func__);",
+                         "\t\t\t\tresult = -ETIMEDOUT;\n\t\t\t\tmtk_dsi_dump(&dsi->ddp_comp);\n\t\t\t\tDDPAEE(\"%s fail\\n\", __func__);")
+          body=once(body,"\t\tmtk_dsi_ulps_exit_end(dsi);\n\t}\n}","\t\tmtk_dsi_ulps_exit_end(dsi);\n\t}\n\treturn result;\n}")
+          patched=raw[:start]+body+raw[end:]
+          # If a forward declaration exists, update its type as well.
+          patched,n=re.subn(r'(?m)^static void mtk_dsi_exit_ulps(\(struct mtk_dsi \*dsi, bool async\);)$',r'static int mtk_dsi_exit_ulps\1',patched)
+          assert n<=1
+          assert "static void mtk_dsi_exit_ulps" not in patched
+          assert body.count("return -EINVAL;")==2
+          assert "result = -ETIMEDOUT;" in body
+          assert "return result;" in body
+          # This first patch changes only the return contract. Existing callers
+          # are unchanged; no panel is activated and no timeout is suppressed.
+          diff="".join(difflib.unified_diff(raw.splitlines(True),patched.splitlines(True),fromfile="a/"+rel,tofile="b/"+rel))
+          assert diff
+          Path("evidence/0001-dsi-exit-ulps-result.patch").write_text(diff)
+          Path("evidence/ulps-result.json").write_text(json.dumps({"source_sha256":original_hash,"patched_sha256":hashlib.sha256(patched.encode()).hexdigest(),"forward_declarations_changed":n,"synchronous_timeout_returns":"-ETIMEDOUT","null_or_invalid_context_returns":"-EINVAL","async_return_means_submitted_only":True,"callers_modified":False,"compile_verified":False,"physical_lp11_verified":False,"flashable":False},indent=2)+"\n")
+          print(diff)
+          PY
+          git -C source-bundle/kernel-modules-6.6 apply --check "$PWD/evidence/0001-dsi-exit-ulps-result.patch"
+          (cd evidence && sha256sum *.json *.patch > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-dsi-ulps-result-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

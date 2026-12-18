@@ -1,0 +1,131 @@
+name: A31 MT6768 early clock built-in probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-clock-builtin-probe.yml
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ARM64 LLVM build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang llvm lld flex bison libelf-dev libssl-dev dwarves kmod
+      - name: Materialize locked kernel and platform sources
+        run: |
+          python3 - <<'PY'
+          import sys,json
+          from pathlib import Path
+          sys.path.insert(0,"tools")
+          from a31_66_sources import load_manifest,materialize
+          lock=load_manifest(Path("sources/a31-6.6.lock.json"))
+          sources=[s for s in lock if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(sources)==2
+          Path("evidence").mkdir()
+          Path("evidence/sources.json").write_text(json.dumps(materialize(sources,Path("source-bundle")),indent=2)+"\n")
+          PY
+      - name: Compare early clock IDs and compile built-in provider
+        run: |
+          set -euo pipefail
+          kernel="$PWD/source-bundle/kernel-6.6"
+          donor="$PWD/source-bundle/kernel-modules-6.6"
+          clock="$donor/drivers/clk/mediatek"
+          test -s "$clock/clk-mt6768.c"
+          python3 tools/a31_66_clock_abi.py --donor "$clock" --kernel "$kernel/drivers/clk/mediatek" --out evidence/clock-abi.json --report-only
+          # The generic ACK ABI is blocked. This workflow must not link against it.
+          python3 -c 'import json; r=json.load(open("evidence/clock-abi.json")); print(json.dumps(r,indent=2))'
+          stock="https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5"
+          curl --fail --location --retry 3 "$stock/drivers/clk/mediatek/clk-mt6768.c" -o "$RUNNER_TEMP/stock-clock.c"
+          curl --fail --location --retry 3 "$stock/include/dt-bindings/clock/mt6768-clk.h" -o "$RUNNER_TEMP/stock-clock.h"
+          python3 - "$clock/clk-mt6768.c" "$donor/include" "$RUNNER_TEMP/stock-clock.c" "$RUNNER_TEMP/stock-clock.h" <<'PY'
+          import hashlib,json,re,sys
+          from pathlib import Path
+          modern,inc,stock,hdr=map(Path,sys.argv[1:])
+          symbols={"CLK_TOP_MSDC50_0":60,"CLK_IFR_MSDC0":28,"CLK_IFR_MSDC0_SRC":76,"CLK_IFR_FAES_FDE":68}
+          names=set(symbols)|{"CLK_IFR_PMIC_TMR","CLK_IFR_PMIC_AP","CLK_IFR_PMIC_MD","CLK_IFR_PMIC_CONN"}
+          def definitions(path):
+              return dict(re.findall(r"(?m)^\s*#define\s+(CLK_\w+)\s+(\d+)\s*$",path.read_text()))
+          base=definitions(hdr)
+          for key,value in symbols.items(): assert int(base[key])==value
+          # Adjacent MT6761/MT6765 headers share symbol names. Select the
+          # MT6768 binding actually included by the native provider.
+          includes=re.findall(r'#\s*include\s*[<"]([^>"]+)[>"]',modern.read_text())
+          expected="dt-bindings/clock/mt6768-clk.h"
+          assert expected in includes,includes
+          headers=[inc/expected]
+          assert headers[0].is_file() and names<=definitions(headers[0]).keys()
+          other=definitions(headers[0])
+          def rows(path,name):
+              return [" ".join(l.split()) for l in path.read_text().splitlines() if re.search(r"\b"+name+r"\b",l) and not l.lstrip().startswith("//")]
+          result={n:{"stock_id":base[n],"donor_id":other[n],"stock_rows":rows(stock,n),"donor_rows":rows(modern,n)} for n in sorted(names)}
+          for n in symbols: assert result[n]["stock_id"]==result[n]["donor_id"],result[n]
+          assert all(x["stock_rows"] and x["donor_rows"] for x in result.values()),result
+          report={"clock_ids":result,"donor_header":str(headers[0]),"source_sha256":{str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in (stock,hdr,modern,headers[0])},"register_ownership_verified":False,"physical_verified":False,"flashable":False}
+          Path("evidence/clock-register-candidates.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          make -C "$kernel" ARCH=arm64 LLVM=1 gki_defconfig
+          "$kernel/scripts/kconfig/merge_config.sh" -m -O "$kernel" "$kernel/.config" \
+            "$PWD/configs/a31_6.6_ebpf.fragment" "$PWD/configs/a31_6.6_boot.fragment" "$PWD/configs/a31_6.6_storage.fragment"
+          "$kernel/scripts/config" --file "$kernel/.config" -e PM_SLEEP -e PM_WAKELOCKS
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          # Compile a coherent donor provider and its own framework in an
+          # isolated Kbuild directory. Never link the incompatible ACK helpers.
+          parent="$kernel/drivers/clk/mediatek"
+          stage="$parent/a31-clock-probe"
+          mkdir "$stage"
+          for src in clk-mt6768 clk-mtk clk-gate clk-mux clk-pll; do
+            test -s "$clock/$src.c"
+            cp "$clock/$src.c" "$stage/"
+          done
+          cp "$clock/"*.h "$stage/"
+          printf '%s\n' 'obj-y := clk-mt6768.o clk-mtk.o clk-gate.o clk-mux.o clk-pll.o' > "$stage/Makefile"
+          # Reuse the same pinned AEE header resolution verified by PWRAP.
+          mapfile -t aee < <(find "$donor" -type f -path '*/mt-plat/aee.h' | sort)
+          printf '%s\n' "${aee[@]}" > evidence/aee-header-candidates.txt
+          test "${#aee[@]}" -eq 1
+          aee_include="$(dirname "$(dirname "${aee[0]}")")"
+          sha256sum "${aee[0]}" > evidence/aee-header.sha256
+          printf 'ccflags-y += -I%s -I%s -I%s\n' "$clock" "$donor/include" "$aee_include" >> "$stage/Makefile"
+          # Kbuild only descends into directories listed in the parent Makefile.
+          printf '\nobj-y += a31-clock-probe/\n' >> "$parent/Makefile"
+          git -C "$kernel" diff -- drivers/clk/mediatek/Makefile > evidence/clock-probe-kbuild.patch
+          cp "$kernel/.config" evidence/gki.config
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 drivers/clk/mediatek/a31-clock-probe/ 2>&1 | tee evidence/compile.log
+          test -s "$stage/built-in.a"
+          llvm-ar t "$stage/built-in.a" | tee evidence/archive.txt
+          for src in clk-mt6768 clk-mtk clk-gate clk-mux clk-pll; do
+            test -s "$stage/$src.o"
+            llvm-readelf -h "$stage/$src.o" | grep -E 'Machine:.*AArch64'
+            llvm-nm --undefined-only "$stage/$src.o" > "evidence/$src.undefined.txt"
+            llvm-nm --defined-only "$stage/$src.o" > "evidence/$src.defined.txt"
+            cp "$stage/$src.o" evidence/
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("evidence")
+          def syms(f):
+              return {l.split()[-1] for l in f.read_text().splitlines() if l.split()}
+          required={s for s in syms(p/"clk-mt6768.undefined.txt") if s.startswith("mtk_")}
+          defined=set().union(*(syms(p/(n+".defined.txt")) for n in ("clk-mtk","clk-gate","clk-mux","clk-pll")))
+          assert required
+          report={"provider_required":sorted(required),"resolved_by_donor":sorted(required&defined),"remaining":sorted(required-defined),"ack_abi_gate_preserved":True,"final_link_verified":False,"flashable":False}
+          (p/"donor-clock-closure.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert not required-defined
+          PY
+          printf '%s\n' 'Isolated donor object probe only. No ACK ABI bypass, final Image link, clock ownership or physical boot claim.' > evidence/README.txt
+          (cd evidence && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-clock-builtin-probe-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

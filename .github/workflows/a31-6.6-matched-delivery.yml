@@ -1,0 +1,95 @@
+name: A31 matched kernel source and corrected module delivery
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-matched-delivery.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-bootdevice-unified-core-NOT-FLASHABLE
+          run-id: 49474665639
+          github-token: ${{ github.token }}
+          path: image
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-bootdevice-corrected-power-NOT-FLASHABLE
+          run-id: 49501047440
+          github-token: ${{ github.token }}
+          path: modules
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-bootdevice-source-NOT-FLASHABLE
+          run-id: 49501324906
+          github-token: ${{ github.token }}
+          path: source
+      - name: Verify provenance and assemble only matching current build components
+        run: |
+          set -euo pipefail
+          for d in image modules source; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          for f in kernel.config kernel.release unified-registration.patch; do
+            cmp "image/$f" "modules/$f"
+            cmp "image/$f" "source/$f"
+          done
+          for f in Module.symvers System.map in-tree-module-paths.txt; do cmp "image/$f" "modules/$f"; done
+          diff -qr image/in-tree-modules modules/in-tree-modules
+          diff -qr image/board modules/board
+          cmp image/board/a31-bootdevice-name-candidate.dtb source/board/a31-bootdevice-name-candidate.dtb
+          gzip -dc image/Image.gz | cmp - image/Image
+          mkdir -p delivery/kernel delivery/source delivery/modules delivery/evidence
+          cp image/{Image,Image.gz,vmlinux,vmlinux.btf,System.map,Module.symvers,kernel.config,kernel.release,unified-registration.patch,source-lock.txt} delivery/kernel/
+          cp -a modules/board delivery/
+          cp -a modules/in-tree-modules modules/samsung-modules modules/in-tree-module-metadata delivery/modules/
+          cp modules/in-tree-module-paths.txt modules/samsung-*.symvers delivery/modules/
+          cp source/a31-linux-6.6-bootdevice-source.tar.gz source/source-tree.sha1 source/source-changed-paths.txt source/build-workflow.yml delivery/source/
+          cp -a source/patches delivery/source/
+          cp modules/staged-source/power-stack-sources.tar.gz modules/staged-source/source-manifest.json delivery/source/
+          mv delivery/source/source-manifest.json delivery/source/corrected-power-source-manifest.json
+          cp source/source-manifest.json delivery/source/kernel-source-manifest.json
+          cp modules/complete-build-manifest.json modules/depmod-symbols.txt modules/load-*.txt delivery/evidence/
+          cp "$GITHUB_WORKSPACE/.github/workflows/a31-6.6-bootdevice-corrected-power.yml" delivery/source/corrected-power-build.yml
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt,audit
+          p=Path("delivery")
+          def digest(f):
+              h=hashlib.sha256()
+              with f.open("rb") as stream:
+                  for block in iter(lambda:stream.read(1048576),b""):
+                      h.update(block)
+              return h.hexdigest()
+          kernel=json.loads((p/"source/kernel-source-manifest.json").read_text())
+          power=json.loads((p/"source/corrected-power-source-manifest.json").read_text())
+          closure=json.loads((p/"evidence/complete-build-manifest.json").read_text())
+          assert kernel["archive_sha256"]==digest(p/"source/a31-linux-6.6-bootdevice-source.tar.gz")
+          assert kernel["config_sha256"]==digest(p/"kernel/kernel.config")
+          assert kernel["patch_sha256"]==digest(p/"kernel/unified-registration.patch")
+          assert power["archive_sha256"]==digest(p/"source/power-stack-sources.tar.gz")
+          assert closure["modules"]==104 and closure["checked_symbol_crcs"]==5388
+          assert closure["fuelgauge_lifetime_and_calibration_gate_integrated"]
+          assert len(list((p/"modules").rglob("*.ko")))==104
+          f=Fdt(p/"board/a31-bootdevice-name-candidate.dtb")
+          assert audit(f)["summary"]["pass"]
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          report={"kernel_release":closure["kernel_release"],"kernel_run":49474665639,"corrected_module_run":49501047440,"kernel_source_run":49501324906,"module_count":104,"symbol_crcs_verified":5388,"kernel_image_sha256":digest(p/"kernel/Image"),"kernel_source_sha256":kernel["archive_sha256"],"corrected_power_source_sha256":power["archive_sha256"],"physical_boot_verified":False,"clock_ownership_verified":False,"charger_pd_integrated":False,"full_vendor_sources_included":False,"flashable":False}
+          (p/"delivery-manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          printf '%s\n' 'Offline engineering bundle, not a flashable release. Exact bootdevice Image and source plus corrected six Samsung power modules and original native modules. Clock ownership and hardware boot remain unverified.' > delivery/README.txt
+          (cd delivery && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-matched-kernel-source-modules-NOT-FLASHABLE
+          path: delivery/
+          compression-level: 0
+          if-no-files-found: error

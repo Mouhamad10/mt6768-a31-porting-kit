@@ -1,0 +1,75 @@
+name: A31 MSDC TOP resource error propagation
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_msdc_top_guard.py
+      - .github/workflows/a31-6.6-msdc-top-guard.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-msdc-tuning-NOT-FLASHABLE
+          run-id: 49265502125
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-core-NOT-FLASHABLE
+          run-id: 49268304639
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Exercise exact native mapping helper with and without required TOP
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          for artifact in source baseline; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          python3 tools/a31_66_msdc_top_guard.py source/mtk-sd.c reports/mtk-sd.c reports
+          grep -Fx 'PASS: 20 MSDC TOP resource mapping cases' reports/top-test.log
+      - name: Compile corrected MMC host against unified source
+        run: |
+          set -euo pipefail
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel apply --check --include=drivers/mmc/host/mtk-sd.c "$PWD/baseline/unified-core.patch"
+          git -C kernel apply --include=drivers/mmc/host/mtk-sd.c "$PWD/baseline/unified-core.patch"
+          cmp kernel/drivers/mmc/host/mtk-sd.c source/mtk-sd.c
+          git -C kernel add drivers/mmc/host/mtk-sd.c
+          cp reports/mtk-sd.c kernel/drivers/mmc/host/mtk-sd.c
+          git -C kernel diff -- drivers/mmc/host/mtk-sd.c > reports/msdc-top-guard.patch
+          test -s reports/msdc-top-guard.patch
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev
+          cp baseline/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx CONFIG_MMC_MTK=y kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C kernel ARCH=arm64 LLVM=1 -j2 drivers/mmc/host/mtk-sd.o 2>&1 | tee reports/build.log
+          cp kernel/drivers/mmc/host/mtk-sd.o reports/
+          llvm-readelf -h reports/mtk-sd.o > reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm --defined-only reports/mtk-sd.o > reports/defined.txt
+          grep -Eq '[[:space:]]msdc_drv_probe$' reports/defined.txt
+          printf '%s\n' 'Required MT6768 TOP mapping checked; other SoCs retain optional behavior; MT6768 probe remains blocked. NOT FLASHABLE.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-msdc-top-guard-NOT-FLASHABLE
+          path: reports/

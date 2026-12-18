@@ -1,0 +1,86 @@
+name: A31 EA8076 combined DRM component link
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-ea8076-combined.yml
+      - kernel/a31-6.6/panel/**
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-ea8076-panel-NOT-FLASHABLE
+          run-id: 49568449541
+          github-token: ${{ github.token }}
+          path: commands
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-ea8076-backlight-NOT-FLASHABLE
+          run-id: 49570353274
+          github-token: ${{ github.token }}
+          path: backlight
+      - name: Install LLVM dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves
+      - name: Build coherent panel component archive
+        run: |
+          set -euo pipefail
+          (cd commands && sha256sum -c SHA256SUMS)
+          (cd backlight && sha256sum -c SHA256SUMS)
+          mkdir evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from a31_66_sources import load_manifest,materialize
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"]=="kernel-6.6"]
+          assert len(selected)==1
+          Path("evidence/sources.json").write_text(json.dumps(materialize(selected,Path("source-bundle")),indent=2)+"\n")
+          PY
+          kernel="$PWD/source-bundle/kernel-6.6"
+          stage="$kernel/drivers/gpu/drm/panel/a31-ea8076"
+          mkdir "$stage"
+          cp kernel/a31-6.6/panel/a31_ea8076_{transport,backlight,power,lifecycle}.c "$stage/"
+          cp kernel/a31-6.6/panel/a31_ea8076{,_session}.h "$stage/"
+          cp commands/ea8076-command-data.h backlight/ea8076-backlight-data.h "$stage/"
+          printf '%s\n' 'obj-y := a31_ea8076_transport.o a31_ea8076_backlight.o a31_ea8076_power.o a31_ea8076_lifecycle.o' > "$stage/Makefile"
+          printf '\nobj-y += a31-ea8076/\n' >> "$kernel/drivers/gpu/drm/panel/Makefile"
+          make -C "$kernel" ARCH=arm64 LLVM=1 gki_defconfig
+          "$kernel/scripts/config" --file "$kernel/.config" -e DRM -e DRM_MIPI_DSI -e DRM_PANEL -e REGULATOR -e GPIOLIB
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          for sym in DRM DRM_MIPI_DSI DRM_PANEL REGULATOR GPIOLIB; do
+            grep -qx "CONFIG_${sym}=y" "$kernel/.config"
+          done
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 drivers/gpu/drm/panel/a31-ea8076/ 2>&1 | tee evidence/compile.log
+          llvm-ar t "$stage/built-in.a" | tee evidence/archive.txt
+          for part in transport backlight power lifecycle; do
+            test -s "$stage/a31_ea8076_$part.o"
+            grep -Eq "(^|/)a31_ea8076_$part[.]o$" evidence/archive.txt
+          done
+          ld.lld -r -o evidence/a31-ea8076-components.o "$stage"/a31_ea8076_{transport,backlight,power,lifecycle}.o
+          llvm-readelf -h evidence/a31-ea8076-components.o | tee evidence/elf.txt
+          grep -Eq 'Machine:.*AArch64' evidence/elf.txt
+          llvm-nm --defined-only evidence/a31-ea8076-components.o | tee evidence/defined.txt
+          llvm-nm --undefined-only evidence/a31-ea8076-components.o | tee evidence/undefined.txt
+          for sym in a31_ea8076_init_commands a31_ea8076_display_on a31_ea8076_sleep a31_ea8076_set_otp a31_ea8076_read_otp a31_ea8076_apply_backlight a31_ea8076_power_enable a31_ea8076_reset_enable a31_ea8076_power_disable a31_ea8076_session_init a31_ea8076_session_power_on a31_ea8076_session_prepare_lp11 a31_ea8076_session_enable a31_ea8076_session_unprepare a31_ea8076_session_set_brightness; do
+            grep -Eq "[[:space:]]T[[:space:]]$sym\$" evidence/defined.txt
+          done
+          if grep -Eq '[[:space:]]U[[:space:]]a31_ea8076_' evidence/undefined.txt; then exit 1; fi
+          cp "$stage"/a31_ea8076_*.c "$stage"/a31_ea8076{,_session}.h "$stage"/ea8076-*-data.h "$kernel/.config" evidence/
+          printf '%s\n' 'Combined ARM64 relocatable component and lifecycle link only. No registered panel, no validated DSI host LP11 handoff or physical boot. NOT FLASHABLE.' > evidence/README.txt
+          (cd evidence && sha256sum * .config > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-ea8076-combined-NOT-FLASHABLE
+          path: evidence/
+          include-hidden-files: true
+          if-no-files-found: error

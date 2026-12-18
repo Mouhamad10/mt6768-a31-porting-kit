@@ -1,0 +1,29 @@
+{
+  "stock_dtb_sha256": "2a88fdfa13115db811595b52a35669f072f9944cbfabd1450a6835edc6285df8",
+  "input_sha256": "924ca16a638c8aef09050199205999c6f2d8393ff51e1d60ce517e3c211e389d",
+  "output_sha256": "b3d502b237cd0f4b2d386d62311b28534eb7ddc8d3b0f4a292359fc0a5e3f33b",
+  "changes": [
+    {
+      "host": "/mmc@11230000",
+      "standalone_node": "/msdc0_top@11cd0000",
+      "register_base": "0x11cd0000",
+      "size": 4096,
+      "owner": "native host resource 1",
+      "status": "disabled"
+    },
+    {
+      "host": "/mmc@11240000",
+      "standalone_node": "/msdc1_top@11c90000",
+      "register_base": "0x11c90000",
+      "size": 4096,
+      "owner": "native host resource 1",
+      "status": "disabled"
+    }
+  ],
+  "properties_changed": 2,
+  "byte_growth": 48,
+  "source_evidence": "native complete-kernel.patch in run 49537384456 confirms msdc_map_top() maps platform MMIO resource 1; existing MT6768 probe deliberately returns -ENODEV before mapping",
+  "mmc_probe_runtime_gate_present": true,
+  "hardware_verified": false,
+  "flashable": false
+}

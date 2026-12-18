@@ -1,0 +1,56 @@
+name: A31 userdata filesystem and crypto config compatibility
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-userdata-compat.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Inventory existing userdata requirements without changing encryption or verification
+        run: |
+          set -euo pipefail
+          (cd baseline && sha256sum -c SHA256SUMS)
+          mkdir -p evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          from a31_66_boot_config import parse_config
+          ref=json.loads(Path("sources/a31-6.6-first-stage-ramdisk-evidence.json").read_text())
+          assert ref["stock"]["fstab_sha256"]=="b63a9b3f42af1d2d88398f1b2792a4ebb3d014fd7e59173f933556e88bf4514c"
+          assert ref["working_reference"]["fstab_sha256"]=="7f1199e43c3ce0d037e8ceeb740bb87214acf33f454e14906c16058f47738f18"
+          config=Path("baseline/kernel/kernel.config")
+          cfg=parse_config(config.read_text())
+          groups={
+              "filesystem":["CONFIG_F2FS_FS","CONFIG_F2FS_FS_ENCRYPTION","CONFIG_FS_ENCRYPTION","CONFIG_QUOTA","CONFIG_QUOTACTL","CONFIG_QFMT_V2"],
+              "inline_encryption":["CONFIG_FS_ENCRYPTION_INLINE_CRYPT","CONFIG_BLK_INLINE_ENCRYPTION","CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK","CONFIG_MMC_CRYPTO"],
+              "crypto_algorithms":["CONFIG_CRYPTO_AES","CONFIG_CRYPTO_XTS","CONFIG_CRYPTO_CTS"],
+              "integrity":["CONFIG_DM_VERITY","CONFIG_CRYPTO_SHA256","CONFIG_SECURITY_SELINUX"]
+          }
+          values={g:{k:cfg.get(k,"absent") for k in keys} for g,keys in groups.items()}
+          # F2FS_FS_ENCRYPTION is historical and not itself a 6.6 requirement.
+          core=["CONFIG_F2FS_FS","CONFIG_FS_ENCRYPTION","CONFIG_QUOTA","CONFIG_QUOTACTL","CONFIG_FS_ENCRYPTION_INLINE_CRYPT","CONFIG_BLK_INLINE_ENCRYPTION","CONFIG_CRYPTO_AES","CONFIG_CRYPTO_XTS","CONFIG_CRYPTO_CTS","CONFIG_DM_VERITY","CONFIG_SECURITY_SELINUX"]
+          missing={k:cfg.get(k,"absent") for k in core if cfg.get(k)!="y"}
+          report={"baseline_run":49531440489,"config_sha256":hashlib.sha256(config.read_bytes()).hexdigest(),"reference_fstab_evidence":{"userdata_fs":"f2fs","inlinecrypt":True,"fileencryption":"aes-256-xts:aes-256-cts:v1","quota":True,"checkpoint":"fs","same_in_both_original_ramdisks":True},"config_inventory":values,"core_not_builtin":missing,"core_config_ready":not missing,"vendor_key_management_verified":False,"hardware_inline_crypto_verified":False,"userdata_mount_verified":False,"encryption_or_avb_policy_modified":False,"flashable":False}
+          Path("evidence/manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          (cd evidence && sha256sum manifest.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-userdata-compat-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

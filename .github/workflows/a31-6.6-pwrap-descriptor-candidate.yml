@@ -1,0 +1,134 @@
+name: A31 MT6768 PMIC wrapper descriptor candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-descriptor-candidate.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: delivery
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-compile-candidate-NOT-FLASHABLE
+          run-id: 49534857106
+          github-token: ${{ github.token }}
+          path: previous
+      - name: Implement distinct stock-backed descriptor and keep unreviewed initialization unbound
+        run: |
+          set -euo pipefail
+          for d in delivery previous; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p kernel-src evidence
+          tar -xzf delivery/source/a31-linux-6.6-legacy-hint-source.tar.gz -C kernel-src
+          cp delivery/kernel/kernel.config kernel-src/.config
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/misc/mediatek/pmic_wrap/mt6768/pwrap_hal.c -o stock.c
+          echo '6f8466dce3436ea146ba03d46e7f1de2b25a88ca1acc88e517bf718b129b1876  stock.c' | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          m=json.loads(Path("previous/candidate-manifest.json").read_text())
+          assert m["arm64_translation_unit_compiled"] and not m["hardware_binding_enabled"]
+          PY
+          (cd kernel-src && patch -p1 --batch < ../previous/mt6768-pwrap-compile-candidate.patch)
+          python3 - <<'PY'
+          import difflib,hashlib,json,re
+          from pathlib import Path
+          p=Path("kernel-src/drivers/soc/mediatek/mtk-pmic-wrap.c")
+          old=p.read_text()
+          m=json.loads(Path("previous/candidate-manifest.json").read_text())
+          assert hashlib.sha256(old.encode()).hexdigest()==m["candidate_source_sha256"]
+          stock=Path("stock.c").read_text()
+          stock_match=re.search(r"(?ms)^static void _pwrap_enable\(void\)\s*\{(.*?)^\}",stock)
+          assert stock_match,"Missing stock function definition"
+          stock_fn=stock_match.group(1)
+          expected={"HPRIO_ARB_EN":0x3fa65,"INT0_EN":0xffffffff,"INT1_EN":0xffffffff,"WDT_SRC_EN_0":0xffffffff,"WDT_SRC_EN_1":0xffffffff}
+          for k,v in expected.items():
+              match=re.search(r"WRAP_WR32\(PMIC_WRAP_"+k+r",\s*(0x[0-9a-fA-F]+)\)",stock_fn)
+              assert match and int(match.group(1),16)==v,k
+          assert "PWRAP_STATE_INIT_DONE0" in old and "PWRAP_CAP_INT1_EN" in old and "PWRAP_CAP_WDT_SRC1" in old
+          table=re.search(r"static const int mt6768_regs_candidate\[\] __maybe_unused = \{(.*?)\};",old,re.S)
+          assert table
+          regs={k:int(v,16) for k,v in re.findall(r"\[PWRAP_(\w+)\]\s*=\s*(0x[0-9a-fA-F]+)",table.group(1))}
+          assert len(regs)==48
+          for k,v in {"INT1_EN":0xc0,"INT1_FLG":0xc8,"INT1_CLR":0xcc,"WDT_SRC_EN_1":0xf4,"WACS2_RDATA":0xc24}.items():
+              assert regs[k]==v,(k,regs.get(k))
+          # Preserve the original descriptor and existing SoC IDs.
+          new,n=re.subn(r"(enum pwrap_type\s*\{[^}]*)(\};)",r"\g<1>\tPWRAP_MT6768,\n\g<2>",old,count=1)
+          assert n==1 and new.count("PWRAP_MT6768,")==1
+          new=new.replace("static const int mt6768_regs_candidate[] __maybe_unused", "static int mt6768_regs_candidate[]",1)
+          # Explicitly reject unreviewed cipher initialization before any MMIO.
+          cipher=re.search(r"static int pwrap_init_cipher\(struct pmic_wrapper \*wrp\)\s*\{",new)
+          assert cipher,"Cannot locate cipher initialization"
+          switch_at=new.index("switch (wrp->master->type) {",cipher.end())
+          # The function has declarations and initial writes before its switch;
+          # put the guard immediately before the first pwrap_writel call.
+          first_write=new.index("pwrap_writel(",cipher.end(),switch_at)
+          line_start=new.rfind("\n",cipher.end(),first_write)+1
+          guard="\tif (wrp->master->type == PWRAP_MT6768)\n\t\treturn -EOPNOTSUPP;\n\n"
+          new=new[:line_start]+guard+new[line_start:]
+          switch_at=new.index("switch (wrp->master->type) {",cipher.end())
+          insert=switch_at+len("switch (wrp->master->type) {")
+          new=new[:insert]+"\n\tcase PWRAP_MT6768:\n\t\treturn -EOPNOTSUPP;"+new[insert:]
+          anchor=re.search(r"static const struct pmic_wrapper_type pwrap_mt8183\s*=\s*\{.*?\};",new,re.S)
+          assert anchor
+          descriptor="\n\n/* Deliberately not registered in of_pwrap_match_tbl.  The stock\n * arbitration and interrupt masks are recorded, not authorized for\n * live hardware. Do not reuse the donor's initialization callbacks.\n */\nstatic int pwrap_mt6768_unreviewed_init(struct pmic_wrapper *wrp)\n{\n\treturn -EOPNOTSUPP;\n}\n\nstatic const struct pmic_wrapper_type pwrap_mt6768_candidate __used = {\n\t.regs = mt6768_regs_candidate,\n\t.type = PWRAP_MT6768,\n\t.arb_en_all = 0x3fa65,\n\t.int_en_all = 0xffffffff,\n\t.int1_en_all = 0xffffffff,\n\t.spi_w = PWRAP_MAN_CMD_SPI_WRITE,\n\t.wdt_src = 0xffffffff,\n\t.caps = PWRAP_CAP_INT1_EN | PWRAP_CAP_WDT_SRC1,\n\t.init_reg_clock = pwrap_mt6768_unreviewed_init,\n\t.init_soc_specific = pwrap_mt6768_unreviewed_init,\n};\n"
+          new=new[:anchor.end()]+descriptor+new[anchor.end():]
+          assert not re.search(r'\.compatible\s*=\s*"mediatek,mt6768-pwrap"',new)
+          assert new.count("pwrap_mt6768_candidate")==1
+          p.write_text(new)
+          path="drivers/soc/mediatek/mtk-pmic-wrap.c"
+          out=Path("evidence")
+          (out/"mt6768-pwrap-descriptor-candidate.patch").write_text("".join(difflib.unified_diff(old.splitlines(True),new.splitlines(True),fromfile="a/"+path,tofile="b/"+path)))
+          report={"target":"SM-A315F","stock_register_count":len(regs),"stock_masks":expected,"separate_soc_descriptor":True,"native_dual_interrupt_and_watchdog_capabilities":True,"donor_initialization_callbacks_reused":False,"manual_spi_encoding_verified":False,"clock_ownership_verified":False,"of_match_enabled":False,"hardware_binding_enabled":False,"flashable":False}
+          (out/"manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+      - name: Build and verify retained descriptor and register symbols
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc
+          make -C kernel-src ARCH=arm64 LLVM=1 olddefconfig
+          cmp delivery/kernel/kernel.config kernel-src/.config
+          make -C kernel-src ARCH=arm64 LLVM=1 -j"$(nproc)" drivers/soc/mediatek/mtk-pmic-wrap.o 2>&1 | tee evidence/compile.log
+          cp kernel-src/drivers/soc/mediatek/mtk-pmic-wrap.o evidence/
+          llvm-nm evidence/mtk-pmic-wrap.o > evidence/symbols.txt
+          grep -E '[[:space:]]pwrap_mt6768_candidate$' evidence/symbols.txt
+          grep -E '[[:space:]]mt6768_regs_candidate$' evidence/symbols.txt
+          grep -E '[[:space:]]pwrap_mt6768_unreviewed_init$' evidence/symbols.txt
+          llvm-readelf -h evidence/mtk-pmic-wrap.o | tee evidence/elf-header.txt
+          grep -E 'Machine:.*AArch64' evidence/elf-header.txt
+          python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          p=Path("evidence/manifest.json")
+          m=json.loads(p.read_text())
+          m["arm64_object_compiled"]=True
+          m["descriptor_symbols_retained"]=True
+          m["object_sha256"]=hashlib.sha256(Path("evidence/mtk-pmic-wrap.o").read_bytes()).hexdigest()
+          p.write_text(json.dumps(m,indent=2)+"\n")
+          print(json.dumps(m,indent=2))
+          PY
+      - name: Record evidence checksums
+        if: always()
+        run: |
+          mkdir -p evidence
+          (cd evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-pwrap-descriptor-candidate-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

@@ -1,0 +1,182 @@
+name: A31 native EINT descriptor compile probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_native_eint_desc.py
+      - tools/a31_66_native_pinctrl_driver.inc.c
+      - tests/test_a31_66_native_eint_desc.py
+      - .github/workflows/a31-6.6-native-eint-desc.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests -p test_a31_66_native_eint_desc.py -v
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-eint-irq-candidate-NOT-FLASHABLE
+          run-id: 49159115163
+          github-token: ${{ github.token }}
+          path: irq
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-storage-pinctrl
+          run-id: 49155996989
+          github-token: ${{ github.token }}
+          path: pinctrl
+      - name: Fetch exact kernel and pin data
+        run: |
+          set -euo pipefail
+          mkdir -p reports probe
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          git init donor
+          git -C donor remote add origin https://gitlab.com/mt6768-dev/kernel-modules-6.6.git
+          git -C donor sparse-checkout init --cone
+          git -C donor sparse-checkout set drivers/pinctrl/mediatek
+          git -C donor fetch --depth=1 --filter=blob:none origin 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          test "$(git -C donor rev-parse HEAD)" = 7628b5e9c3356a3cc780ff097bb2cddd5db91307
+          base=https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          curl --fail --location --retry 3 "$base/drivers/pinctrl/mediatek/pinctrl-mtk-mt6768.h" -o reports/stock-pins.h
+          test "$(git hash-object reports/stock-pins.h)" = b28ba1ad486aed4bcd6b204e2b8337c6dd82c6dd
+          cp donor/drivers/pinctrl/mediatek/*6768*.h probe/
+          cp probe/pinctrl-mtk-mt6768.h reports/donor-pins.h
+          (cd irq && sha256sum -c SHA256SUMS)
+          (cd pinctrl && sha256sum -c SHA256SUMS)
+          python3 tools/a31_66_native_eint_desc.py reports/stock-pins.h reports/donor-pins.h \
+            irq/stock-eint.c pinctrl/a31-pinctrl-native.c irq/a31-eint-irq-candidate.dtb \
+            probe/candidate.c reports/eint-descriptor.json
+          cp probe/candidate.c reports/
+      - name: Compile the non-registering EINT descriptor
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev
+          cp pinctrl/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx CONFIG_EINT_MTK=y kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          printf 'obj-m := candidate.o\n' > probe/Makefile
+          make -C kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel/drivers/pinctrl/mediatek" candidate.o 2>&1 | tee reports/build.log
+          cp probe/candidate.o reports/
+          llvm-readelf -h reports/candidate.o | tee reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm --defined-only reports/candidate.o > reports/symbols.txt
+          grep -E 'a31_pinctrl_fixture_data$' reports/symbols.txt
+          ! grep -Eq '[[:space:]](init_module|cleanup_module)$' reports/symbols.txt
+          cat reports/eint-descriptor.json
+      - name: Compile native Paris platform-driver binding without registering it
+        run: |
+          set -euo pipefail
+          cat probe/candidate.c tools/a31_66_native_pinctrl_driver.inc.c > probe/driver_candidate.c
+          printf 'obj-m := driver_candidate.o\n' > probe/Makefile
+          make -C kernel ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$PWD/kernel/drivers/pinctrl/mediatek" driver_candidate.o 2>&1 | tee reports/driver-build.log
+          cp probe/driver_candidate.{c,o} reports/
+          llvm-readelf -h reports/driver_candidate.o > reports/driver-elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/driver-elf.txt
+          llvm-nm --defined-only reports/driver_candidate.o > reports/driver-defined.txt
+          llvm-nm --undefined-only reports/driver_candidate.o > reports/driver-undefined.txt
+          grep -Eq '[[:space:]]a31_native_pinctrl_driver$' reports/driver-defined.txt
+          grep -Eq '[[:space:]]mtk_paris_pinctrl_probe$' reports/driver-undefined.txt
+          ! grep -Eq '[[:space:]](init_module|cleanup_module)$' reports/driver-defined.txt
+          ! grep -Eq '[[:space:]](__platform_driver_register|platform_driver_unregister)$' reports/driver-undefined.txt
+          printf '%s\n' 'Native Paris probe binding compiled; no live registration, MODPOST, runtime or hardware validation.' > reports/driver-status.txt
+      - name: Link native Paris, MT6768 pinctrl and EINT objects
+        run: |
+          set -euo pipefail
+          grep -Fx CONFIG_PINCTRL_MTK_PARIS=y kernel/.config
+          dir=drivers/pinctrl/mediatek
+          # Reproduce the previously compiled common adaptation from pinned source.
+          python3 tools/a31_66_native_pinctrl.py "donor/$dir/pinctrl-mt6768.c" \
+            "donor/$dir/pinctrl-mtk-common-v2.c" "kernel/$dir/pinctrl-mtk-common-v2.c" regenerated
+          cmp regenerated/a31-pinctrl-common-native.c pinctrl/a31-pinctrl-common-native.c
+          cp regenerated/a31-pinctrl-common-native.c "kernel/$dir/pinctrl-mtk-common-v2.c"
+          mkdir -p reports/link
+          make -C kernel ARCH=arm64 LLVM=1 -j2 \
+            "$dir/pinctrl-mtk-common-v2.o" "$dir/pinctrl-paris.o" "$dir/mtk-eint.o" \
+            2>&1 | tee reports/link/build.log
+          for obj in pinctrl-mtk-common-v2 pinctrl-paris mtk-eint; do
+            cp "kernel/$dir/$obj.o" reports/link/
+            llvm-readelf -h "reports/link/$obj.o" | grep -E 'Machine:.*AArch64'
+          done
+          ld.lld -r -o reports/link/a31-pinctrl-eint-linked.o reports/driver_candidate.o \
+            reports/link/pinctrl-mtk-common-v2.o reports/link/pinctrl-paris.o reports/link/mtk-eint.o
+          llvm-readelf -h reports/link/a31-pinctrl-eint-linked.o > reports/link/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/link/elf.txt
+          llvm-nm --defined-only reports/link/a31-pinctrl-eint-linked.o > reports/link/defined.txt
+          llvm-nm --undefined-only reports/link/a31-pinctrl-eint-linked.o > reports/link/undefined.txt
+          for symbol in a31_native_pinctrl_driver mtk_paris_pinctrl_probe mtk_eint_do_init mtk_hw_set_value; do
+            grep -Eq "[[:space:]]${symbol}$" reports/link/defined.txt
+            ! grep -Eq "[[:space:]]${symbol}$" reports/link/undefined.txt
+          done
+          ! grep -Eq '[[:space:]](init_module|cleanup_module)$' reports/link/defined.txt
+          cp kernel/.config reports/link/kernel.config
+          cp regenerated/a31-pinctrl-common-native.c reports/link/
+          cp "kernel/$dir/pinctrl-paris.c" "kernel/$dir/mtk-eint.c" reports/link/
+          printf '%s\n' 'Relocatable ARM64 link only; unresolved kernel-core symbols retained for inspection. No driver registration, full vmlinux link, MODPOST, or flash certification.' > reports/link/status.txt
+      - name: Integrate candidate into Kbuild and build a real kernel Image
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y dwarves bc cpio rsync lz4 zstd kmod
+          dir=drivers/pinctrl/mediatek
+          src="$dir/pinctrl-a31-mt6768-candidate.c"
+          test ! -e "kernel/$src"
+          cp probe/driver_candidate.c "kernel/$src"
+          for header in probe/*6768*.h; do
+            dest="$dir/$(basename "$header")"
+            if test -e "kernel/$dest"; then
+              cmp "$header" "kernel/$dest"
+            else
+              cp "$header" "kernel/$dest"
+              git -C kernel add -N "$dest"
+            fi
+          done
+          grep -Fx CONFIG_PINCTRL_MTK_PARIS=y kernel/.config
+          grep -Fx CONFIG_EINT_MTK=y kernel/.config
+          ! grep -F 'pinctrl-a31-mt6768-candidate.o' "kernel/$dir/Makefile"
+          printf '\nobj-$(CONFIG_PINCTRL_MTK_PARIS) += pinctrl-a31-mt6768-candidate.o\n' >> "kernel/$dir/Makefile"
+          git -C kernel add -N "$src"
+          mkdir -p reports/full
+          git -C kernel diff --binary -- "$dir" > reports/full/a31-pinctrl-kbuild.patch
+          test -s reports/full/a31-pinctrl-kbuild.patch
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          cp kernel/.config reports/full/kernel.config
+          make -C kernel ARCH=arm64 LLVM=1 -j"$(nproc)" Image 2>&1 | tee reports/full/build.log
+          test -s kernel/vmlinux
+          test -s kernel/System.map
+          test -s kernel/arch/arm64/boot/Image
+          test -s "kernel/$dir/pinctrl-a31-mt6768-candidate.o"
+          llvm-nm --defined-only kernel/vmlinux > reports/full/vmlinux-defined.txt
+          for symbol in mtk_paris_pinctrl_probe mtk_eint_do_init mtk_hw_set_value; do
+            grep -Eq "[[:space:]]${symbol}$" reports/full/vmlinux-defined.txt
+          done
+          llvm-nm --defined-only "kernel/$dir/pinctrl-a31-mt6768-candidate.o" > reports/full/candidate-defined.txt
+          grep -Eq '[[:space:]]a31_native_pinctrl_driver$' reports/full/candidate-defined.txt
+          ! grep -Eq '[[:space:]](init_module|cleanup_module)$' reports/full/candidate-defined.txt
+          python3 -c 'from pathlib import Path; p=Path("kernel/arch/arm64/boot/Image"); assert p.read_bytes()[56:60] == bytes.fromhex("41524d64")'
+          cp kernel/arch/arm64/boot/Image kernel/System.map reports/full/
+          make -s -C kernel ARCH=arm64 LLVM=1 kernelrelease > reports/full/kernel.release
+          sha256sum kernel/vmlinux > reports/full/vmlinux.sha256
+          printf '%s\n' 'Full Image build with the native pinctrl candidate compiled into Kbuild; platform registration and physical boot remain unverified. NOT FLASHABLE.' > reports/full/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-eint-descriptor-NOT-FLASHABLE
+          path: reports/

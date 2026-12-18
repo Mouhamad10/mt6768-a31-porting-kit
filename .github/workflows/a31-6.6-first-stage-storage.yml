@@ -1,0 +1,85 @@
+name: A31 matched first-stage storage and filesystem built-in closure
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-first-stage-storage.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-matched-kernel-source-modules-NOT-FLASHABLE
+          run-id: 49502940546
+          github-token: ${{ github.token }}
+          path: delivery
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-matched-ccci-reservation-NOT-FLASHABLE
+          run-id: 49505902609
+          github-token: ${{ github.token }}
+          path: memory
+      - name: Verify no early storage dependency needs a ramdisk module
+        run: |
+          set -euo pipefail
+          for d in delivery memory; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p reports/first-stage-storage
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          from a31_66_boot_config import parse_config
+          from a31_66_dtb_boot_deps import Fdt,audit
+          root=Path("delivery")
+          out=Path("reports/first-stage-storage")
+          # Derived from both original gzip/newc ramdisks, re-read locally.
+          stock=json.loads(Path("sources/a31-stock-boot-a315fxxu5dxj1.json").read_text())
+          working=json.loads(Path("sources/a31-working-boot-atrocious-v6-public0.json").read_text())
+          assert stock["stock_ramdisk_sha256"]=="2fd0c06bc73a1ac50895c124816c7f547f897e97d2149427606ceb0090729f7e"
+          assert working["ramdisk"]["compressed_sha256"]=="f2d17949c50e45e94237a95ddef9af71020da40d35f729f9d22098fd9d95f024"
+          profiles={"stock":{"fstab_sha256":"b63a9b3f42af1d2d88398f1b2792a4ebb3d014fd7e59173f933556e88bf4514c","logical_filesystems":["ext4"],"first_stage_entries":10},
+                    "working":{"fstab_sha256":"7f1199e43c3ce0d037e8ceeb740bb87214acf33f454e14906c16058f47738f18","logical_filesystems":["erofs","f2fs","ext4"],"first_stage_entries":18}}
+          # Neither original ramdisk contains a .ko or modules.load file.
+          # Drivers needed before mounting logical partitions must be built in.
+          config=parse_config((root/"kernel/kernel.config").read_text())
+          groups={
+              "block_and_gpt":["BLOCK","EFI_PARTITION","MMC","MMC_BLOCK","MMC_MTK"],
+              "first_stage_dm":["BLK_DEV_DM","DM_VERITY"],
+              "first_stage_fs":["EXT4_FS","EROFS_FS","F2FS_FS"],
+              "ramdisk":["BLK_DEV_INITRD","RD_GZIP","DEVTMPFS"],
+              "userdata":["FS_ENCRYPTION","FS_ENCRYPTION_INLINE_CRYPT","BLK_INLINE_ENCRYPTION","QUOTA"],
+              "platform":["ARCH_MEDIATEK","COMMON_CLK_MEDIATEK","PINCTRL_MTK","MTK_PMIC_WRAP","A31_MT6768_PINCTRL_BRINGUP","A31_MT6768_CLOCK_BRINGUP"]
+          }
+          status={group:{name:config.get("CONFIG_"+name,"absent") for name in names} for group,names in groups.items()}
+          # Native runtime drivers have additional independent gates. This
+          # test proves only that required code is built in, not probed.
+          missing={group:[name for name,value in values.items() if value!="y"] for group,values in status.items()}
+          symbolset={line.split()[-1] for line in (root/"kernel/System.map").read_text().splitlines() if len(line.split())>=3}
+          required=("ext4_fill_super","erofs_fc_fill_super","f2fs_fill_super","mmc_blk_probe","msdc_drv_probe","dm_init")
+          linked={name:any(s==name or s.startswith(name+".") for s in symbolset) for name in required}
+          path=Path("memory/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb")
+          c=json.loads(Path("memory/contract.json").read_text())
+          assert hashlib.sha256(path.read_bytes()).hexdigest()==c["output_sha256"]
+          f=Fdt(path)
+          storage=audit(f)
+          assert storage["summary"]["pass"]
+          assert f.nodes["/mmc@11230000"]["samsung,a31-stock-bootdevice-name"]==b""
+          assert "samsung,a31-clock-ownership-reviewed" not in f.nodes["/"]
+          report={"profiles":profiles,"logical_mounts":["/system","/vendor","/product","/odm"],"mandatory_physical_first_stage":["/metadata","/misc"],"original_ramdisk_modules":0,"config":status,"missing_builtin":missing,"linked_symbols":linked,"resolved_storage_providers":storage["summary"],"clock_registration_active":False,"physical_boot_verified":False,"flashable":False}
+          (out/"contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          # Report all gaps without mistaking an inventory for a passing
+          # runtime test. A separate fix/build is required for missing code.
+          PY
+          (cd reports/first-stage-storage && sha256sum contract.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-first-stage-storage-NOT-FLASHABLE
+          path: reports/first-stage-storage/

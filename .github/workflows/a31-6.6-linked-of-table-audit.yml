@@ -1,0 +1,136 @@
+name: A31 linked OF match table audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-linked-of-table-audit.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: delivery
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-loader-board-audit-NOT-FLASHABLE
+          run-id: 49532833440
+          github-token: ${{ github.token }}
+          path: loader
+      - name: Inspect linked ARM64 object symbols for structured OF match arrays
+        run: |
+          set -euo pipefail
+          for d in delivery loader; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          sudo apt-get update
+          sudo apt-get install -y python3-pyelftools
+          mkdir -p evidence
+          PYTHONPATH=tools /usr/bin/python3 - <<'PY'
+          import collections,hashlib,json,re
+          from pathlib import Path
+          from elftools.elf.elffile import ELFFile
+          from a31_66_dtb_boot_deps import Fdt,audit
+          base=Path("delivery")
+          m=json.loads((base/"delivery-manifest.json").read_text())
+          nodes=json.loads(Path("loader/board-alias-candidates.json").read_text())
+          previous=json.loads(Path("loader/audit-manifest.json").read_text())
+          assert previous["kernel_release"]==m["kernel_release"]
+          dtb=base/"board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb"
+          assert hashlib.sha256(dtb.read_bytes()).hexdigest()==m["candidate_dtb_sha256"]
+          f=Fdt(dtb)
+          wanted={c for n in nodes for c in n["compatible"]}
+          # ARM64 struct of_device_id: name[32], type[32], compatible[128],
+          # data pointer[8]. Require a fully zero sentinel and zero-padded
+          # printable fields; this is structural evidence, not probe evidence.
+          SIZE=200
+          def field(raw):
+              value,sep,tail=raw.partition(b"\0")
+              if not sep or any(tail) or any(c<32 or c>126 for c in value):
+                  raise ValueError("not a padded string")
+              return value.decode("ascii")
+          def parse(data):
+              if len(data)<2*SIZE or len(data)%SIZE or any(data[-SIZE:]):
+                  return None
+              out=[]
+              try:
+                  for i in range(0,len(data)-SIZE,SIZE):
+                      item=data[i:i+SIZE]
+                      name,typ,compatible=field(item[:32]),field(item[32:64]),field(item[64:192])
+                      if not (name or typ or compatible):return None
+                      out.append((name,typ,compatible))
+              except ValueError:return None
+              return out
+          assert parse(b"\0"*400) is None
+          sample=b"\0"*64+b"mediatek,test\0".ljust(128,b"\0")+b"\0"*208
+          assert parse(sample)==[("","","mediatek,test")]
+          matches=collections.defaultdict(list)
+          table_count=0
+          files=[base/"kernel/vmlinux",*sorted((base/"modules").rglob("*.ko"))]
+          assert len(files)==105
+          for p in files:
+              with p.open("rb") as stream:
+                  elf=ELFFile(stream)
+                  assert elf.elfclass==64 and elf.little_endian and elf["e_machine"]=="EM_AARCH64"
+                  symtab=elf.get_section_by_name(".symtab")
+                  assert symtab is not None,p
+                  seen=set()
+                  for sym in symtab.iter_symbols():
+                      size=sym["st_size"]
+                      idx=sym["st_shndx"]
+                      if sym["st_info"]["type"]!="STT_OBJECT" or not isinstance(idx,int) or size<400 or size%SIZE or size>1048576:continue
+                      sec=elf.get_section(idx)
+                      if sec["sh_type"]=="SHT_NOBITS":continue
+                      offset=sym["st_value"]-sec["sh_addr"]
+                      if offset<0 or offset+size>sec["sh_size"]:continue
+                      if not sec["sh_flags"]&2:continue
+                      key=(idx,offset,size)
+                      if key in seen:continue
+                      seen.add(key)
+                      stream.seek(sec["sh_offset"]+offset)
+                      entries=parse(stream.read(size))
+                      if not entries:continue
+                      hits=[(name,typ,comp) for name,typ,comp in entries if comp in wanted]
+                      if not hits:continue
+                      table_count+=1
+                      for name,typ,comp in hits:
+                          matches[comp].append({"binary":p.relative_to(base).as_posix(),"symbol":sym.name,"section":sec.name,"table_entries":len(entries),"name_constraint":name,"type_constraint":typ})
+          critical=audit(f)
+          assert critical["summary"]["pass"]
+          storage={critical["node"]}
+          for group in critical["dependencies"].values():
+              for row in group:
+                  storage.update(p for p in (row["path"],row["compatible_owner"]) if p)
+          rows=[]
+          for n in nodes:
+              node=n["node"]
+              short=node.rsplit("/",1)[-1].split("@",1)[0]
+              types=f.strings(node,"device_type") if "device_type" in f.nodes[node] else []
+              hits=[]
+              for comp in n["compatible"]:
+                  for e in matches[comp]:
+                      if e["name_constraint"] and e["name_constraint"]!=short:continue
+                      if e["type_constraint"] and e["type_constraint"] not in types:continue
+                      hits.append(dict(e,compatible=comp))
+              rows.append({"node":node,"compatible":n["compatible"],"storage_provider":node in storage,"linked_table_candidates":hits})
+          assert table_count>0,"No compatible OF table recognized: inspect ABI and ELF layout"
+          focus=[r for r in rows if r["storage_provider"]]
+          report={"target":"SM-A315F","kernel_release":m["kernel_release"],"elf_files_examined":len(files),"structured_tables_with_board_compatible":table_count,"nodes_with_linked_table_candidates":sum(bool(r["linked_table_candidates"]) for r in rows),"enabled_compatible_nodes":len(rows),"storage_compatible_nodes":len(focus),"storage_nodes_with_linked_table_candidates":sum(bool(r["linked_table_candidates"]) for r in focus),"storage_nodes_without_linked_table_candidates":[r["node"] for r in focus if not r["linked_table_candidates"]],"clock_ownership_verified":False,"driver_registration_verified":False,"runtime_probe_verified":False,"flashable":False}
+          for name,data in (("linked-table-candidates",rows),("storage-linked-table-candidates",focus),("audit-manifest",report)):
+              Path("evidence",name+".json").write_text(json.dumps(data,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+          printf '%s\n' 'Structured symbol evidence only: arrays without symbols, early linker tables without sentinels, optimized or dynamic matches may be omitted. A matching table does not prove a registered driver, clock ownership, module loading or successful probe.' > evidence/README.txt
+          (cd evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-linked-of-table-audit-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

@@ -1,0 +1,214 @@
+name: A31 hardened kernel matched power and MUIC stack
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-hardened-power-stack.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-hardened-core-NOT-FLASHABLE
+          run-id: 49473085987
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-charger-property-abi-evidence-NOT-FLASHABLE
+          run-id: 49468700776
+          github-token: ${{ github.token }}
+          path: abi
+      - name: Materialize immutable stock charger and already compiled MFD interface
+        run: |
+          set -euo pipefail
+          mkdir -p reports stage
+          (cd baseline && sha256sum -c SHA256SUMS)
+          tar -xzf baseline/staged-source/mfd-fuelgauge.tar.gz -C stage
+          (cd abi && sha256sum -c SHA256SUMS)
+          python3 tools/a31_66_charger_lsi_abi.py abi/source/stock/include/linux/mfd/slsi/s2mu106/s2mu106.h stage/include/a31_samsung_power_supply_compat.h
+
+          git init stock
+          git -C stock remote add origin https://github.com/Mouhamad10/SM-A315F.git
+          git -C stock sparse-checkout init --cone
+          git -C stock sparse-checkout set drivers/battery/charger/s2mu106_charger drivers/battery/common include/linux
+          git -C stock fetch --no-tags --depth 1 --filter=blob:none origin 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          git -C stock checkout --detach FETCH_HEAD
+          test "$(git -C stock rev-parse HEAD)" = 7094c6dc05cfe30576d0f01bf0109bcc1c369ed5
+          src=drivers/battery/charger/s2mu106_charger
+          test "$(git -C stock hash-object "$src/s2mu106_charger.c")" = 292bf40cf17ec63b1226af98dc561445f2e17c3d
+          test "$(git -C stock hash-object "$src/s2mu106_charger.h")" = 4708294e5d8ea346a08e6f510e122ef75fa7b388
+          test "$(git -C stock hash-object "$src/s2mu106_pmeter.c")" = 64143ba3949e32c15b75edc0a54ac85cdd474987
+          mkdir -p "stage/$src" stage/include/linux
+          cp "stock/$src/"{s2mu106_charger.c,s2mu106_charger.h,s2mu106_pmeter.c,s2mu106_pmeter.h,Makefile,Kconfig} "stage/$src/"
+          cp stock/include/linux/sec_batt.h stage/include/linux/
+          # Preserve original MUIC header dependencies for the stock charger.
+          # This is only an object compile; symbol and IRQ compatibility with
+          # the ported MUIC/MFD pair must be tested in a subsequent build.
+          mkdir -p stage/include/linux/muic
+          cp -a stock/include/linux/muic/. stage/include/linux/muic/
+
+          python3 - <<'PY'
+          from pathlib import Path
+          d=Path("stage/drivers/battery/charger/s2mu106_charger")
+          old="<linux/mfd/slsi/s2mu106/s2mu106.h>"
+          new="<linux/ssdev_in_mtk/mfd/samsung/s2mu106.h>"
+          for p in d.glob("*.h"):
+              s=p.read_text()
+              quoted='"linux/mfd/slsi/s2mu106/s2mu106.h"'
+              count=s.count(old)+s.count(quoted)
+              if count:
+                  assert count==1
+                  p.write_text(s.replace(old,new).replace(quoted,new))
+          assert new in (d/"s2mu106_charger.h").read_text()
+          assert new in (d/"s2mu106_pmeter.h").read_text()
+          # The charger uses sec_batt.h declarations, not the legacy
+          # sec_debug interface. Remove the transitive include only;
+          # do not invent definitions for factory_mode or lpcharge.
+          p=Path("stage/include/linux/sec_batt.h")
+          s=p.read_text()
+          line="#include <linux/sec_debug.h>\n"
+          assert s.count(line)==1
+          p.write_text(s.replace(line,"",1))
+          assert (Path("stage/include")/new.strip("<>")).is_file()
+          # No changes to charger or power-meter executable code, charging
+          # thresholds, water detection, thermal policy or current limits.
+          for p in d.glob("*.c"):
+              assert p.read_bytes()==(Path("stock/drivers/battery/charger/s2mu106_charger")/p.name).read_bytes()
+          PY
+          git init native
+          git -C native remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C native fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C native checkout --detach FETCH_HEAD
+          test "$(git -C native rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C native apply --check "$PWD/baseline/unified-registration.patch"
+          git -C native apply "$PWD/baseline/unified-registration.patch"
+      - name: Compile MFD and power meter with one identical child IRQ configuration
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves kmod bc
+          cp baseline/kernel.config native/.config
+          make -C native ARCH=arm64 LLVM=1 olddefconfig
+          cmp baseline/kernel.config native/.config
+          make -C native ARCH=arm64 LLVM=1 -j2 modules_prepare
+          test "$(make -s -C native ARCH=arm64 LLVM=1 kernelrelease)" = "$(cat baseline/kernel.release)"
+          cp baseline/Module.symvers native/
+          cp baseline/vmlinux native/
+          mfd="$PWD/stage/drivers/misc/mediatek/ssdev_in_mtk/mfd/slsi/s2mu106"
+          pm="$PWD/stage/drivers/battery/charger/s2mu106_charger"
+          # Preserve the reviewed 6.6 IRQ source's relative include structure.
+          headers="$PWD/stage/drivers/misc/mediatek/ssdev_in_mtk/battery/charger/s2mu106"
+          mkdir -p "$headers"
+          cp "$pm/s2mu106_pmeter.h" "$headers/"
+          # The copied header has a relative Samsung common header dependency.
+          mkdir -p "$PWD/stage/drivers/misc/mediatek/ssdev_in_mtk/battery/common"
+          cp stage/drivers/battery/common/sec_charging_common.h "$PWD/stage/drivers/misc/mediatek/ssdev_in_mtk/battery/common/"
+          # Fetch the same pinned donor headers used by the proven MUIC/MFD build.
+          git init donor
+          git -C donor remote add origin https://github.com/physwizz/A145r.git
+          git -C donor sparse-checkout init --cone
+          git -C donor sparse-checkout set kernel/kernel_device_modules-6.6/include/linux/ssdev_in_mtk kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ssdev_in_mtk/muic
+          git -C donor fetch --no-tags --depth 1 --filter=blob:none origin 652449d2c4e9e18ec41a3c4277ab8b2230534878
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 652449d2c4e9e18ec41a3c4277ab8b2230534878
+          donor="$PWD/donor/kernel/kernel_device_modules-6.6"
+          test -s "$donor/include/linux/ssdev_in_mtk/muic/s2mu106-muic.h"
+          # Replay the complete, previously successful MUIC source patch
+          # instead of reimplementing its compile and lifecycle repairs.
+          git -C "$PWD/donor" apply --check "$PWD/baseline/staged-source/muic.patch"
+          git -C "$PWD/donor" apply "$PWD/baseline/staged-source/muic.patch"
+          cp "$donor/include/linux/ssdev_in_mtk/muic/muic_interface.h" reports/
+          irqflags="-DCONFIG_MFD_S2MU106_MODULE=1 -DCONFIG_PM_S2MU106_MODULE=1 -DCONFIG_MUIC_S2MU106_MODULE=1 -DCONFIG_USE_MUIC_MODULE=1 -DCONFIG_MUIC_S2MU106_RID=1 -DCONFIG_MUIC_CORE_MODULE=1 -DCONFIG_MUIC_NOTIFIER_MODULE=1"
+          flags="-I$PWD/stage/include -I$donor/include -include $PWD/stage/include/a31_samsung_power_supply_compat.h $irqflags"
+          printf '%s\n' "$flags" > reports/common-kcflags.txt
+          make -C native ARCH=arm64 LLVM=1 -j2 M="$mfd" CONFIG_MFD_S2MU106=m KCFLAGS="$flags" modules 2>&1 | tee reports/mfd-build.log
+          cp "$mfd/mod-s2mu106-core.ko" "$mfd/Module.symvers" reports/
+          make -C native ARCH=arm64 LLVM=1 -j2 M="$pm" CONFIG_PM_S2MU106=m KCFLAGS="$flags" KBUILD_EXTRA_SYMBOLS="$mfd/Module.symvers" modules 2>&1 | tee reports/pmeter-build.log
+          cp "$pm/s2mu106_pmeter.ko" reports/
+          muic="$donor/drivers/misc/mediatek/ssdev_in_mtk/muic"
+          make -C native ARCH=arm64 LLVM=1 -j2 M="$muic" CONFIG_MUIC_CORE=m CONFIG_MUIC_NOTIFIER=m CONFIG_MUIC_S2MU106=m KBUILD_EXTRA_SYMBOLS="$mfd/Module.symvers" KCFLAGS="-I$PWD/stage/include -I$donor/include $irqflags" modules 2>&1 | tee reports/muic-build.log
+          cp "$muic/"{mod-s2mu106-muic,mod-core-muic,mod-muic-notifier}.ko reports/
+          cp "$muic/Module.symvers" reports/muic.symvers
+          # Use the independently checked lifecycle transformer on fresh stock.
+          git -C stock sparse-checkout add drivers/battery/fuelgauge/s2mu106_fuelgauge
+          fg="$PWD/stage/drivers/battery/fuelgauge/s2mu106_fuelgauge"
+          cp stock/drivers/battery/fuelgauge/s2mu106_fuelgauge/s2mu106_fuelgauge.c "$fg/"
+          python3 tools/a31_66_import_s2mu106_fuel_gauge.py "$fg/s2mu106_fuelgauge.c" stage/include/a31_samsung_power_supply_compat.h
+          python3 tools/a31_66_fuelgauge_dt_lifetime.py "$fg/s2mu106_fuelgauge.c" "$fg/s2mu106_fuelgauge.h"
+          python3 tools/a31_66_fuelgauge_calibration_gate.py "$fg/s2mu106_fuelgauge.c"
+          python3 tools/a31_66_charger_lsi_abi.py abi/source/stock/include/linux/mfd/slsi/s2mu106/s2mu106.h stage/include/a31_samsung_power_supply_compat.h
+          make -C native ARCH=arm64 LLVM=1 -j2 M="$fg" CONFIG_FUELGAUGE_S2MU106=m KBUILD_EXTRA_SYMBOLS="$mfd/Module.symvers" KCFLAGS="$flags" modules 2>&1 | tee reports/fuelgauge-build.log
+          cp "$fg/s2mu106_fuelgauge.ko" reports/
+          test "$(find reports -maxdepth 1 -name '*.ko' | wc -l)" -eq 6
+          # Preserve the actual final source and headers used by all six
+          # modules; the previous kernel source snapshot predates this stack.
+          mkdir -p reports/source
+          cp baseline/kernel.config baseline/kernel.release baseline/unified-registration.patch reports/source/
+          cp baseline/staged-source/muic.patch reports/source/
+          cp abi/source/stock/include/linux/mfd/slsi/s2mu106/s2mu106.h reports/source/stock-lsi-s2mu106.h
+          cp "$GITHUB_WORKSPACE/.github/workflows/a31-6.6-hardened-power-stack.yml" reports/source/build.yml
+          cp tools/a31_66_import_s2mu106_fuel_gauge.py tools/a31_66_charger_lsi_abi.py tools/a31_66_fuelgauge_dt_lifetime.py tools/a31_66_fuelgauge_calibration_gate.py reports/source/
+          python3 - <<'PY'
+          import hashlib,json,tarfile
+          from pathlib import Path
+          roots=[Path("stage"),Path("donor/kernel/kernel_device_modules-6.6/include/linux/ssdev_in_mtk"),Path("donor/kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ssdev_in_mtk/muic")]
+          files=[]
+          for root in roots:
+              for p in root.rglob("*"):
+                  if p.is_symlink() or not p.is_file():continue
+                  if p.suffix in (".c",".h",".inc",".S") or p.name in ("Kconfig","Makefile","Kbuild"):
+                      if p.name.endswith(".mod.c"):continue
+                      files.append(p)
+          files=sorted(set(files))
+          assert any(p.name=="s2mu106_pmeter.c" for p in files)
+          assert any(p.name=="s2mu106_fuelgauge.c" for p in files)
+          assert any(p.name=="s2mu106_irq.c" for p in files)
+          assert any(p.name=="s2mu106-muic.c" for p in files)
+          assert any(p.name=="a31_samsung_power_supply_compat.h" for p in files)
+          archive=Path("reports/source/power-stack-sources.tar.gz")
+          with tarfile.open(archive,"w:gz") as tar:
+              for p in files:tar.add(p,arcname=p.as_posix(),recursive=False)
+          hashes={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
+          with tarfile.open(archive,"r:gz") as tar:
+              assert set(tar.getnames())==set(hashes)
+              for member in tar:
+                  assert member.isfile()
+                  assert hashlib.sha256(tar.extractfile(member).read()).hexdigest()==hashes[member.name]
+          report={"kernel_run":49473085987,"source_files":len(files),"source_hashes":hashes,"archive_sha256":hashlib.sha256(archive.read_bytes()).hexdigest(),"scope":"actual transformed source and include subsets for six Samsung modules; no complete vendor tree or runtime claim","flashable":False}
+          Path("reports/source/source-manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("PASS: archived",len(files),"transformed source/header files")
+          PY
+          root="$(mktemp -d)"
+          release="$(cat baseline/kernel.release)"
+          mkdir -p "$root/lib/modules/$release/extra"
+          cp reports/*.ko "$root/lib/modules/$release/extra/"
+          cp baseline/in-tree-module-metadata/modules.builtin{,.modinfo} "$root/lib/modules/$release/"
+          depmod -b "$root" "$release"
+          modprobe -C /dev/null -d "$root" -S "$release" --show-depends platform:s2mu106-muic > reports/muic-load-order.txt
+          awk '$1=="insmod" && $NF~/mod-s2mu106-core.ko$/ {p=NR} $1=="insmod" && $NF~/mod-s2mu106-muic.ko$/ {c=NR} END {exit !(p && c>p)}' reports/muic-load-order.txt
+          for mod in reports/*.ko; do
+            llvm-readelf -h "$mod" | grep -E 'Machine:.*AArch64'
+            v="$(modinfo -F vermagic "$mod")"
+            test "${v%% *}" = "$(cat baseline/kernel.release)"
+            modinfo "$mod" > "$mod.modinfo"
+          done
+          printf '%s\n' 'Matched MFD, power meter, MUIC and corrected fuel gauge on hardened kernel ABI. Charger and USB-PD not integrated; no physical testing. NOT FLASHABLE.' > reports/pair-status.txt
+      - name: Preserve diagnostics
+        if: always()
+        run: |
+          mkdir -p reports
+          printf '%s\n' 'Compile-only stock source probe. No charging policy modifications, module load, hardware testing or flash permission.' > reports/status.txt
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-hardened-power-stack-NOT-FLASHABLE
+          path: reports/

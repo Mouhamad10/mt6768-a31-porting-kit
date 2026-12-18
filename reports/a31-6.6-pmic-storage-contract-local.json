@@ -1,0 +1,60 @@
+{
+  "stock_dtb_sha256": "2a88fdfa13115db811595b52a35669f072f9944cbfabd1450a6835edc6285df8",
+  "candidate_dtb_sha256": "16290b4c975f4d2b06dacaa3f8b326863fdbdd74a6d347fa60d16cf1f1bfd85a",
+  "native_regulator_sha256": "09b7e6bfafa482857a748284c184d7a66615fe84a91c1913504bbe49dcd7fb1d",
+  "native_mfd_sha256": "0c6f3b0b09b0e7d8c8960d94ee0a0548305ed343d0cc500b2e24b145702dfa51",
+  "storage_rails": [
+    {
+      "host": "0x11230000",
+      "supply": "vmmc-supply",
+      "rail": "vemc",
+      "min_uV": 2900000,
+      "max_uV": 3300000,
+      "ramp_delay_us": 60,
+      "native_table_uV": [
+        2900000,
+        3000000,
+        3300000
+      ]
+    },
+    {
+      "host": "0x11240000",
+      "supply": "vmmc-supply",
+      "rail": "vmch",
+      "min_uV": 2900000,
+      "max_uV": 3300000,
+      "ramp_delay_us": 60,
+      "native_table_uV": [
+        2900000,
+        3000000,
+        3300000
+      ]
+    },
+    {
+      "host": "0x11240000",
+      "supply": "vqmmc-supply",
+      "rail": "vmc",
+      "min_uV": 1800000,
+      "max_uV": 3300000,
+      "ramp_delay_us": 60,
+      "native_table_uV": [
+        1800000,
+        2900000,
+        3000000,
+        3300000
+      ]
+    }
+  ],
+  "rtc_compatible_nodes": [
+    "/pwrap@1000d000/mt6358-pmic/mt6358rtc",
+    "/pwrap@1000d000/mt6358-pmic/mt6358_rtc"
+  ],
+  "gauge_nvmem_phandles": [
+    53,
+    54
+  ],
+  "rtc_action": "retain both pending MFD/NVMEM binding review",
+  "crypto_clock_action": "do not rename crypto_clk to crypto: native probe enables MMC_CAP2_CRYPTO when crypto clock present",
+  "runtime_verified": false,
+  "flashable": false
+}

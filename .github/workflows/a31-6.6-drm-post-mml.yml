@@ -1,0 +1,118 @@
+name: A31 DRM post-MML and system heap dependency closure
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-drm-post-mml.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-storage-drm-helpers-NOT-FLASHABLE
+          run-id: 49598766658
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-native-drm-composite-NOT-FLASHABLE
+          run-id: 49591446727
+          github-token: ${{ github.token }}
+          path: drm
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-drm-provider-compile-NOT-FLASHABLE
+          run-id: 49594964556
+          github-token: ${{ github.token }}
+          path: primary
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-drm-remaining-providers-NOT-FLASHABLE
+          run-id: 49597556226
+          github-token: ${{ github.token }}
+          path: secondary
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-mml-composite-NOT-FLASHABLE
+          run-id: 49711738305
+          github-token: ${{ github.token }}
+          path: mml
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-system-heap-composite-NOT-FLASHABLE
+          run-id: 49821930827
+          github-token: ${{ github.token }}
+          path: heap
+      - name: Measure transitive imports, export collisions and configuration differences
+        run: |
+          set -euo pipefail
+          for d in baseline drm primary secondary mml heap; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          sudo apt-get update
+          sudo apt-get install -y llvm
+          mkdir evidence
+          PYTHONPATH=tools python3 - <<'PY'
+          import collections,json,re,subprocess
+          from pathlib import Path
+          from a31_66_sources import load_manifest,materialize
+          objects=[Path("drm/mediatek-drm.o")]+sorted(Path("primary").glob("*.o"))+sorted(Path("secondary").glob("*.o"))
+          objects=[p for p in objects if p.name not in {"mtk-mml-driver.o","mtk-mml-drm-adaptor.o","mtk_system_heap.o"}]+[Path("mml/mtk-mml.o"),Path("heap/system_heap.o")]
+          assert len(objects)==16 and all(p.is_file() for p in objects),objects
+          base={f[-1] for l in Path("baseline/System.map").read_text().splitlines() if len(f:=l.split())==3 and f[1].isupper()}
+          exports={f[1]:f[0] for l in Path("baseline/Module.symvers").read_text().splitlines() if len(f:=l.split())>=4}
+          defs=collections.defaultdict(list)
+          required={}
+          weak={}
+          for p in objects:
+              assert re.search(r"Machine:\s+AArch64",subprocess.check_output(["llvm-readelf","-h",str(p)],text=True)),p
+              for l in subprocess.check_output(["llvm-nm","--defined-only","--extern-only",str(p)],text=True).splitlines():
+                  f=l.split()
+                  if len(f)>=3 and f[-2] in ("T","D","B","R","G","S"): defs[f[-1]].append(str(p))
+              raw=subprocess.check_output(["llvm-nm","--undefined-only",str(p)],text=True)
+              required[str(p)]={l.split()[-1] for l in raw.splitlines() if l.split() and l.split()[0]=="U"}
+              weak[str(p)]={l.split()[-1] for l in raw.splitlines() if l.split() and l.split()[0] in ("w","v")}
+          union=set().union(*required.values())
+          generated={"__this_module"}
+          pending_ack={"drm_dp_aux_init","drm_dp_aux_register","drm_dp_channel_eq_ok","drm_dp_clock_recovery_ok","drm_dp_dpcd_read","drm_dp_dpcd_write","drm_dp_link_train_channel_eq_delay","drm_dp_link_train_clock_recovery_delay","drm_gem_dma_vm_ops"}
+          missing=union-set(exports)-set(defs)-generated
+          assert not missing&pending_ack,sorted(missing&pending_ack)
+          transitive=missing
+          selected=[s for s in load_manifest(Path("sources/a31-6.6.lock.json")) if s["name"] in {"kernel-6.6","kernel-modules-6.6"}]
+          assert len(selected)==2
+          materialize(selected,Path("source-bundle"))
+          owners=collections.defaultdict(list)
+          for name in ("kernel-6.6","kernel-modules-6.6"):
+              tree=Path("source-bundle")/name
+              proc=subprocess.run(["git","-C",str(tree),"grep","-n","-E",r"EXPORT_SYMBOL(_GPL|_NS|_NS_GPL)?\s*\(","--","*.c","*.h"],text=True,capture_output=True,check=True)
+              for row in proc.stdout.splitlines():
+                  path,line,code=row.split(":",2)
+                  m=re.search(r"EXPORT_SYMBOL(?:_GPL|_NS|_NS_GPL)?\s*\(\s*(\w+)",code)
+                  if m and m[1] in transitive:
+                      owners[m[1]].append({"tree":name,"path":path,"line":int(line),"dummy_path":bool(re.search(r"dummy|stub",path,re.I))})
+          config={}
+          for d in ("baseline","drm","primary","secondary","mml"):
+              p=Path(d)/"gki.config"
+              if p.is_file():
+                  config[d]={m[1]:m[2] for line in p.read_text().splitlines() if (m:=re.match(r"CONFIG_(\w+)=(.*)",line))}
+          keys=set().union(*(set(x) for x in config.values()))
+          delta={k:{d:v.get(k,"n") for d,v in config.items()} for k in sorted(keys) if len({v.get(k,"n") for v in config.values()})>1}
+          collisions={s:paths for s,paths in defs.items() if s in exports}
+          duplicate={s:paths for s,paths in defs.items() if len(paths)>1}
+          report={"objects":{p:{"required":sorted(v),"weak":sorted(weak[p]),"unresolved":sorted(v&missing)} for p,v in required.items()},"unique_imports":len(union),"pending_ack_helpers":sorted(missing&pending_ack),"transitive_missing":sorted(transitive),"global_but_not_exported":sorted(missing&base),"provider_candidates":dict(owners),"baseline_export_collisions":collisions,"duplicate_object_definitions":duplicate,"config_differences":delta,"baseline_run":49598766658,"mml_run":49711738305,"heap_run":49821930827,"full_link_verified":False,"flashable":False}
+          Path("evidence/transitive-dependencies.json").write_text(json.dumps(report,indent=2)+"\n")
+          groups=collections.Counter(h["tree"]+"/"+h["path"] for rows in owners.values() for h in rows if not h["dummy_path"])
+          print(json.dumps({"objects":len(objects),"unique_imports":len(union),"pending_ack_helpers":len(missing&pending_ack),"transitive_missing":len(transitive),"provider_groups":groups,"no_real_export_candidate":[s for s in sorted(transitive) if not any(not h["dummy_path"] for h in owners[s])],"baseline_export_collisions":collisions,"duplicate_object_definitions":duplicate,"config_differences":delta},indent=2))
+          PY
+          (cd evidence && sha256sum *.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-drm-post-mml-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

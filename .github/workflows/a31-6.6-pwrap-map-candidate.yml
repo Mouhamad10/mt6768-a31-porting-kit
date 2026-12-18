@@ -1,0 +1,88 @@
+name: A31 stock backed wrapper register map candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-map-candidate.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  map:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: delivery
+      - name: Generate explicit MT6768 register table and check pinctrl build evidence
+        run: |
+          set -euo pipefail
+          (cd delivery && sha256sum -c SHA256SUMS)
+          mkdir -p evidence
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/misc/mediatek/pmic_wrap/mt6768/pwrap_hal.h -o stock.h
+          echo 'f588a8479c572d2774e961562635730a088adc71dae3de415f8898ecd1283768  stock.h' | sha256sum -c -
+          PYTHONPATH=tools python3 - <<'PY'
+          import hashlib,json,re,tarfile,subprocess
+          from pathlib import Path
+          from a31_66_dtb_boot_deps import Fdt
+          from a31_66_boot_config import parse_config
+          base=Path("delivery")
+          out=Path("evidence")
+          manifest=json.loads((base/"delivery-manifest.json").read_text())
+          stock={k:int(v,16) for k,v in re.findall(r"#define\s+PMIC_WRAP_(\w+)\s+\(\(UINT32P\)\(PMIC_WRAP_BASE\s*\+\s*(0[xX][0-9a-fA-F]+)\)\)",Path("stock.h").read_text())}
+          assert len(stock)==257
+          assert [stock[k] for k in ("WACS2_CMD","WACS2_RDATA","WACS2_VLDCLR")]==[0xc20,0xc24,0xc28]
+          targets=("drivers/soc/mediatek/mtk-pmic-wrap.c","drivers/pinctrl/mediatek/pinctrl-a31-mt6768-candidate.c","drivers/pinctrl/mediatek/Makefile","drivers/pinctrl/mediatek/Kconfig")
+          data={}
+          with tarfile.open(base/"source/a31-linux-6.6-legacy-hint-source.tar.gz","r|gz") as t:
+              for member in t:
+                  name=member.name.removeprefix("./")
+                  if name in targets and member.isfile():data[name]=t.extractfile(member).read().decode()
+          assert set(data)==set(targets)
+          native=data[targets[0]]
+          match=re.search(r"static\s+(?:const\s+)?(?:int|u32|unsigned\s+int)\s+mt8183_regs\s*\[[^\]]*\]\s*=\s*\{(.*?)\};",native,re.S)
+          assert match
+          donor={k:int(v,16) for k,v in re.findall(r"\[PWRAP_(\w+)\]\s*=\s*(0[xX][0-9a-fA-F]+)",match.group(1))}
+          common=stock.keys()&donor.keys()
+          assert len(common)==43 and all(stock[k]==donor[k] for k in common)
+          # Emit only exact-name, stock-proven offsets. Unresolved donor names
+          # are not copied or assigned zero in an executable driver.
+          lines=["/* Non-integrated register map fragment: exact names only. */"]
+          lines.extend(f"[PWRAP_{k}] = 0x{stock[k]:x}," for k in sorted(common))
+          (out/"mt6768-pwrap-exact-offsets.inc").write_text("\n".join(lines)+"\n")
+          unknown=[{"native_register":k,"donor_offset":hex(donor[k]),"stock_names_at_same_offset":sorted(s for s,v in stock.items() if v==donor[k])} for k in sorted(donor.keys()-stock.keys())]
+          (out/"unresolved-register-names.json").write_text(json.dumps(unknown,indent=2)+"\n")
+          dtb=base/"board/a31-bootdevice-ccci-reserve-NOT-FLASHABLE.dtb"
+          assert hashlib.sha256(dtb.read_bytes()).hexdigest()==manifest["candidate_dtb_sha256"]
+          f=Fdt(dtb)
+          props=f.nodes["/pwrap@1000d000"]
+          dt={k: (f.strings("/pwrap@1000d000",k) if k in ("compatible","clock-names","reset-names") else v.hex()) for k,v in props.items()}
+          cfg=parse_config((base/"kernel/kernel.config").read_text())
+          assert cfg["CONFIG_A31_MT6768_PINCTRL_BRINGUP"]=="y"
+          assert "mediatek,mt6768-pinctrl" in data[targets[1]]
+          assert "pinctrl-a31-mt6768-candidate.o" in data[targets[2]]
+          assert "A31_MT6768_PINCTRL_BRINGUP" in data[targets[3]]
+          nm=subprocess.Popen(["nm","--defined-only",str(base/"kernel/vmlinux")],stdout=subprocess.PIPE,text=True)
+          symbols=[]
+          with nm.stdout as stream:
+              for line in stream:
+                  if re.search(r"mt6768.*(?:pin|gpio)|(?:pin|gpio).*mt6768",line,re.I):symbols.append(line.strip())
+          assert nm.wait()==0
+          (out/"pinctrl-linked-symbols.txt").write_text("\n".join(symbols)+"\n")
+          report={"target":"SM-A315F","exact_stock_offsets":len(common),"donor_register_count":len(donor),"unresolved_donor_names":len(unknown),"pwrap_dtb_properties":dt,"pinctrl_candidate_builtin":True,"pinctrl_linked_symbol_count":len(symbols),"register_fragment_integrated":False,"wrapper_probe_verified":False,"clock_ownership_verified":False,"flashable":False}
+          (out/"audit-manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          print(json.dumps(unknown,indent=2))
+          PY
+          (cd evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-pwrap-register-map-candidate-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

@@ -1,0 +1,164 @@
+name: A31 native clock full-kernel link probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-native-clock-link.yml
+permissions:
+  contents: read
+jobs:
+  link:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch immutable native kernel and donor clock sources
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess as s
+          for entry in json.load(open("sources/a31-6.6.lock.json"))["sources"]:
+              n = entry["name"]
+              if n not in ("kernel-6.6", "kernel-modules-6.6"):
+                  continue
+              def git(*args): s.run(["git", "-C", n, *args], check=True)
+              s.run(["git", "init", n], check=True)
+              git("remote", "add", "origin", entry["url"])
+              if n == "kernel-modules-6.6":
+                  git("sparse-checkout", "init", "--cone")
+                  git("sparse-checkout", "set", "drivers/clk/mediatek", "include/dt-bindings/clock")
+              git("fetch", "--depth=1", "--no-tags", "origin", entry["revision"])
+              git("checkout", "--detach", "FETCH_HEAD")
+              assert s.check_output(["git", "-C", n, "rev-parse", "HEAD"], text=True).strip() == entry["revision"]
+          PY
+      - name: Generate nine native probes and compare PLL table with A31 stock
+        run: |
+          set -euo pipefail
+          mkdir -p probe/include/dt-bindings/clock link-reports
+          donor=kernel-modules-6.6/drivers/clk/mediatek/clk-mt6768.c
+          cp kernel-modules-6.6/include/dt-bindings/clock/mt6768-clk.h probe/include/dt-bindings/clock/
+          python3 tools/a31_66_native_infracfg.py "$donor" probe/a31-infracfg.c
+          python3 tools/a31_66_native_top_fixed.py "$donor" probe/a31-top-fixed.c --bindings probe/include/dt-bindings/clock/mt6768-clk.h
+          python3 tools/a31_66_native_top_mux.py "$donor" probe/a31-top-mux.c
+          python3 tools/a31_66_native_pll.py "$donor" probe/a31-pll.c
+          python3 tools/a31_66_native_other_gates.py "$donor" probe/a31-other-gates.c
+          python3 tools/a31_66_native_audio.py "$donor" probe/a31-audio.c
+          python3 tools/a31_66_native_gate_provider.py "$donor" probe/a31-gate-provider.c
+          python3 tools/a31_66_native_top_transaction.py probe probe/a31-top-transaction.c
+          python3 tools/a31_66_native_apmixed_transaction.py probe probe/a31-apmixed-transaction.c
+          curl --fail --location --retry 3 \
+            https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/clk/mediatek/clk-mt6768.c \
+            -o stock-clock.c
+          test "$(git hash-object stock-clock.c)" = a6a64b0f444b72c0d93de1f2931b3cfeae89629d
+          python3 - "$donor" <<'PY'
+          import hashlib
+          import json
+          import re
+          import sys
+          from pathlib import Path
+          def table(path):
+              source = Path(path).read_text()
+              match, = re.findall(r'static const struct mtk_pll_data plls\[\]\s*=\s*\{(.*?)\n\};', source, re.S)
+              return re.sub(r'\s+', '', re.sub(r'/\*.*?\*/|//[^\n]*', '', match, flags=re.S))
+          stock, donor = table("stock-clock.c"), table(sys.argv[1])
+          assert stock == donor, "PLL table differs from A31 stock"
+          assert len(re.findall(r'PLL\(CLK_APMIXED_', donor)) == 10
+          assert 'PLL(CLK_APMIXED_MSDCPLL,"msdcpll",0x033C,0x0348,BIT(0),0,22,8,0x0320,24,0,0,0,0x0340,0)' in donor
+          report = {"stock_revision": "7094c6dc05cfe30576d0f01bf0109bcc1c369ed5",
+                    "stock_blob": "a6a64b0f444b72c0d93de1f2931b3cfeae89629d",
+                    "table_sha256": hashlib.sha256(stock.encode()).hexdigest(),
+                    "identical_pll_entries": 10, "msdcpll_pd_reg": "0x0320",
+                    "hardware_register_verified": False, "hardware_activation": False}
+          Path("link-reports/stock-pll-evidence.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report, indent=2))
+          PY
+          printf '%s\n' 'obj-m := a31-native-clock-probe.o' \
+            'a31-native-clock-probe-y := a31-infracfg.o a31-top-fixed.o a31-top-mux.o a31-pll.o a31-other-gates.o a31-audio.o' \
+            'obj-m += a31-gate-provider.o a31-top-transaction.o a31-apmixed-transaction.o' > probe/Makefile
+          # No init, exit, OF table or platform registration: this is a link-only fixture.
+          if grep -nE 'module_init|module_exit|platform_driver_register|MODULE_DEVICE_TABLE' probe/*.c; then
+            exit 1
+          fi
+          cp probe/*.c probe/Makefile link-reports/
+      - name: Build full native GKI integration kernel
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves kmod
+          kernel="$PWD/kernel-6.6"
+          make -C "$kernel" ARCH=arm64 LLVM=1 gki_defconfig
+          "$kernel/scripts/kconfig/merge_config.sh" -m -O "$kernel" "$kernel/.config" \
+            "$PWD/configs/a31_6.6_ebpf.fragment" \
+            "$PWD/configs/a31_6.6_boot.fragment" \
+            "$PWD/configs/a31_6.6_storage.fragment"
+          "$kernel/scripts/config" --file "$kernel/.config" -e PM_SLEEP -e PM_WAKELOCKS
+          make -C "$kernel" ARCH=arm64 LLVM=1 olddefconfig
+          python3 tools/a31_66_boot_config.py --config "$kernel/.config" \
+            --requirements configs/a31_6.6_storage.fragment --out link-reports/storage-config.json
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 Image vmlinux modules
+          test -s "$kernel/Module.symvers"
+          test -s "$kernel/arch/arm64/boot/Image"
+          cp "$kernel/Module.symvers" link-reports/
+          cp "$kernel/.config" link-reports/kernel.config
+          cp "$kernel/include/config/kernel.release" link-reports/
+          sha256sum "$kernel/arch/arm64/boot/Image" > link-reports/Image.sha256
+      - name: Link all native probes with strict modpost
+        run: |
+          set -euo pipefail
+          kernel="$PWD/kernel-6.6"
+          make -C "$kernel" ARCH=arm64 LLVM=1 -j2 M="$PWD/probe" \
+            KCFLAGS="-I$kernel/drivers/clk/mediatek -I$PWD/probe/include" modules \
+            2>&1 | tee link-reports/link.log
+          release="$(cat "$kernel/include/config/kernel.release")"
+          for name in a31-native-clock-probe a31-gate-provider a31-top-transaction a31-apmixed-transaction; do
+            module="probe/$name.ko"
+            test -s "$module"
+            llvm-readelf -h "$module" | tee "link-reports/$name-elf.txt"
+            grep -Eq 'Machine:.*AArch64' "link-reports/$name-elf.txt"
+            test "$(modinfo -F vermagic "$module" | cut -d' ' -f1)" = "$release"
+            modinfo "$module" > "link-reports/$name-modinfo.txt"
+            llvm-nm --undefined-only "$module" > "link-reports/$name-unresolved.txt"
+            llvm-nm --defined-only "$module" > "link-reports/$name-defined.txt"
+            if grep -Eq ' [Tt] (init_module|cleanup_module)$' "link-reports/$name-defined.txt"; then
+              exit 1
+            fi
+            modprobe --show-modversions "$module" > "link-reports/$name-modversions.txt"
+            cp "$module" link-reports/
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("link-reports")
+          versions = {}
+          for line in (p / "Module.symvers").read_text().splitlines():
+              fields = line.split()
+              if len(fields) >= 3:
+                  crc, name = fields[:2]
+                  if name in versions and versions[name] != crc:
+                      raise ValueError("ambiguous kernel symbol: " + name)
+                  versions[name] = crc
+          report = {}
+          for path in sorted(p.glob("*-modversions.txt")):
+              entries = [line.split() for line in path.read_text().splitlines()]
+              assert entries, "missing symbol versions"
+              assert len({name for crc, name in entries}) == len(entries)
+              for crc, name in entries:
+                  assert versions.get(name) == crc, (path.name, name, crc, versions.get(name))
+              report[path.name] = len(entries)
+          assert len(report) == 4
+          (p / "crc-verification.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report))
+          (p / "scope.json").write_text(json.dumps({
+              "linked_native_subsets": ["infracfg", "top_fixed", "top_mux_ordinary", "pll", "other_gates", "audio"],
+              "separate_lifecycle_fixtures": ["gate_provider", "top_transaction", "apmixed_transaction"],
+              "physical_boot_verified": False, "hardware_activation": False,
+              "flashable": False, "module_intended_for_loading": False,
+              "remaining": ["multimedia_mux", "pericfg", "device_specific_initialization", "runtime_validation"]
+          }, indent=2) + "\n")
+          PY
+          (cd link-reports && sha256sum * > SHA256SUMS.tmp && mv SHA256SUMS.tmp SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-native-clock-link-only
+          path: link-reports/

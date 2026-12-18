@@ -1,0 +1,138 @@
+name: A31 legacy aligned S2MU106 PD controller object probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-legacy-pd-controller.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-linux-6.6-legacy-hint-source-NOT-FLASHABLE
+          run-id: 49518806900
+          github-token: ${{ github.token }}
+          path: source
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-pdic-link-NOT-FLASHABLE
+          run-id: 49519372805
+          github-token: ${{ github.token }}
+          path: pdic
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-pd-protocol-NOT-FLASHABLE
+          run-id: 49521807957
+          github-token: ${{ github.token }}
+          path: protocol
+      - name: Restore matched kernel and exact controller source
+        run: |
+          set -euo pipefail
+          for d in source pdic protocol; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          jq -e '.linked_probe_modules == 2 and .legacy_aligned_native_run == 49512299482 and .flashable == false' pdic/link-contract.json
+          mkdir -p reports/source reports/patches
+          test ! -e upstream-kernel
+          git init upstream-kernel
+          git -C upstream-kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C upstream-kernel fetch --no-tags --depth 1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel checkout --detach FETCH_HEAD
+          test "$(git -C upstream-kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C upstream-kernel apply --check --index "$PWD/source/complete-kernel.patch"
+          git -C upstream-kernel apply --index "$PWD/source/complete-kernel.patch"
+          test "$(git -C upstream-kernel write-tree)" = "$(cat source/source-tree.sha1)"
+          git init donor
+          git -C donor remote add origin https://github.com/physwizz/A145r.git
+          git -C donor sparse-checkout init --cone
+          git -C donor sparse-checkout set kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ssdev_in_mtk/typec/slsi kernel/kernel_device_modules-6.6/include kernel/kernel_device_modules-6.6/drivers/misc/mediatek/battery
+          git -C donor fetch --no-tags --depth 1 --filter=blob:none origin 652449d2c4e9e18ec41a3c4277ab8b2230534878
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 652449d2c4e9e18ec41a3c4277ab8b2230534878
+          donor="$PWD/donor/kernel/kernel_device_modules-6.6"
+          controller="$donor/drivers/misc/mediatek/ssdev_in_mtk/typec/slsi/s2mu106"
+          test "$(git -C donor rev-parse HEAD:kernel/kernel_device_modules-6.6/drivers/misc/mediatek/ssdev_in_mtk/typec/slsi/s2mu106/s2mu106-usbpd.c)" = e0e1badbf97e38297df49ffcc3b21432934b586c
+          grep -F 's2mu106-usbpd.o' "$controller/Makefile"
+          for name in usbpd usbpd_cc usbpd_policy usbpd_manager; do
+            test -s "protocol/$name.o"
+            grep -Fx "$name: ARM64 object compiled" protocol/results.txt
+          done
+          cp "$controller/"{s2mu106-usbpd.c,Makefile,Kconfig} reports/source/
+          # Replay exactly the verified protocol header changes. Keep all
+          # current limits, role handling and water detection unchanged.
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+          donor=Path("donor/kernel/kernel_device_modules-6.6")
+          base=donor/"include/linux/ssdev_in_mtk/usb/typec"
+          evidence=Path("protocol/source/headers")
+          count=0
+          for p in sorted(evidence.rglob("*.h.after")):
+              rel=p.relative_to(evidence)
+              original=p.with_suffix("")
+              dest=base/rel.with_suffix("")
+              assert dest.read_bytes()==original.read_bytes(),dest
+              shutil.copyfile(p,dest)
+              out=Path("reports/source/headers")/rel
+              out.parent.mkdir(parents=True,exist_ok=True)
+              shutil.copyfile(p,out)
+              count+=1
+          assert count>0
+          # The successful protocol run also recorded a second, API-level
+          # patch after namespace migration. Replay it in that exact order.
+          p=base/"slsi/usbpd.h"
+          before=Path("protocol/source/usbpd.h.api-before")
+          after=Path("protocol/source/usbpd.h.api-after")
+          assert p.read_bytes()==before.read_bytes(),p
+          shutil.copyfile(after,p)
+          shutil.copyfile(after,Path("reports/source/usbpd.h.api-after"))
+          assert "struct timeval" not in p.read_text()
+          print("Replayed verified header files and API migration:",count)
+          PY
+          # Inventory exact dependency candidates in the entire pinned tree
+          # even if outside sparse checkout. Never fabricate battery ABI.
+          git -C donor ls-tree -r --name-only HEAD | grep -E '(^|/)(sec_charging_common|s2mu106_pmeter)\.h$' > reports/donor-battery-header-inventory.txt || true
+          cat reports/donor-battery-header-inventory.txt
+          cp protocol/results.txt reports/protocol-results.txt
+          cp protocol/compile-flags.txt reports/compile-flags.txt
+          cp source/kernel.config upstream-kernel/.config
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld flex bison libelf-dev libssl-dev dwarves bc
+          make -C upstream-kernel ARCH=arm64 LLVM=1 olddefconfig
+          cmp source/kernel.config upstream-kernel/.config
+          make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          test "$(make -s -C upstream-kernel ARCH=arm64 LLVM=1 kernelrelease)" = "$(cat source/kernel.release)"
+      - name: Compile exact S2MU106 controller independently
+        run: |
+          set -euo pipefail
+          donor="$PWD/donor/kernel/kernel_device_modules-6.6"
+          controller="$donor/drivers/misc/mediatek/ssdev_in_mtk/typec/slsi/s2mu106"
+          flags="-I$donor/include -DCONFIG_PDIC_SLSI_NON_MCU=1 -DCONFIG_PDIC_S2MU106=1 -DCONFIG_PDIC_PD30=1 -DCONFIG_PDIC_NOTIFIER_MODULE=1 -DCONFIG_MUIC_NOTIFIER=1 -DCONFIG_BATTERY_SAMSUNG=1 -DCONFIG_USB_TYPEC_MANAGER_NOTIFIER=1 -DCONFIG_USB_HOST_NOTIFY=1 -DCONFIG_USB_HW_PARAM=1 -ferror-limit=0"
+          if make -C upstream-kernel ARCH=arm64 LLVM=1 -j2 M="$controller" KCFLAGS="$flags" s2mu106-usbpd.o > reports/controller.log 2>&1; then
+            cp "$controller/s2mu106-usbpd.o" reports/
+            llvm-readelf -h reports/s2mu106-usbpd.o > reports/controller.elf.txt
+            grep -E 'Machine:.*AArch64' reports/controller.elf.txt
+            llvm-nm --undefined-only reports/s2mu106-usbpd.o > reports/controller.undefined.txt
+            echo 'S2MU106 controller: ARM64 object compiled' | tee reports/results.txt
+          else
+            tail -n 160 reports/controller.log
+            exit 1
+          fi
+          cmp "$controller/s2mu106-usbpd.c" reports/source/s2mu106-usbpd.c
+      - name: Preserve sources and diagnostics
+        if: always()
+        run: |
+          mkdir -p reports
+          printf '%s\n' 'Exact Samsung A145r S2MU106 controller compile probe only, against matched A31 kernel and verified protocol headers. Donor electrical behavior is not validated for A31. No controller activation, charging policy change, hardware testing, or flash claim.' > reports/README.txt
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-legacy-pd-controller-NOT-FLASHABLE
+          path: reports/
+          if-no-files-found: error

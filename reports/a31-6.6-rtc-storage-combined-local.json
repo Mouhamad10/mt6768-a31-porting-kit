@@ -1,0 +1,61 @@
+{
+  "input_sha256": "c452eaf9e1c20b58beb5469ab0838046f0cbad80eede20db752f06ffdeccbaff",
+  "output_sha256": "9f6ad918da30ef3885bd02225f7d0852618c238b64e7bed35d0851040b9dcd6d",
+  "generator_git_blob": "6262d92ec5ba476b2c2ec7e5f68a031d11dae13c",
+  "changed_properties": 7,
+  "delta_bytes": 48,
+  "changes": [
+    {
+      "node": "/",
+      "property": "compatible",
+      "new_hex": "73616d73756e672c613331006d6564696174656b2c4d543637363800"
+    },
+    {
+      "node": "/mmc@11230000",
+      "property": "interrupts",
+      "new_hex": "000000000000006400000008"
+    },
+    {
+      "node": "/mmc@11230000",
+      "property": "interrupt-parent",
+      "new_hex": "000000b6"
+    },
+    {
+      "node": "/mmc@11240000",
+      "property": "interrupts",
+      "new_hex": "000000000000006500000008"
+    },
+    {
+      "node": "/mmc@11240000",
+      "property": "interrupt-parent",
+      "new_hex": "000000b6"
+    },
+    {
+      "node": "/pwrap@1000d000",
+      "property": "interrupts",
+      "new_hex": "00000000000000c200000004"
+    },
+    {
+      "node": "/pwrap@1000d000",
+      "property": "interrupt-parent",
+      "new_hex": "000000b6"
+    }
+  ],
+  "preserved_rtc_nvmem": true,
+  "preserved_sd_card_gpio18": true,
+  "preserved_sd_vmch": true,
+  "root_gic_parent_unchanged": true,
+  "driver_activation_verified": false,
+  "hardware_verified": false,
+  "flashable": false,
+  "tests": {
+    "deterministic_reproduction": true,
+    "corrupted_input_rejections": 4
+  },
+  "btf_ci_failure": {
+    "run": 49302693223,
+    "reason": "17 patch paths rather than 13 because 4 untracked donor board DTS fragments were included",
+    "correction_commit": "072125b4ced5bb1829bd7de7e5e062e832e002c0",
+    "retry_run": 49304056593
+  }
+}

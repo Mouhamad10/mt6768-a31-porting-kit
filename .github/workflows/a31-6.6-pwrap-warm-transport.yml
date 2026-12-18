@@ -1,0 +1,80 @@
+name: A31 PMIC warm transport register coverage
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - .github/workflows/a31-6.6-pwrap-warm-transport.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-legacy-hint-matched-delivery-NOT-FLASHABLE
+          run-id: 49531440489
+          github-token: ${{ github.token }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-guarded-match-NOT-FLASHABLE
+          run-id: 49536711281
+          github-token: ${{ github.token }}
+          path: wrapper
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-pwrap-warm-probe-NOT-FLASHABLE
+          run-id: 49540393863
+          github-token: ${{ github.token }}
+          path: warm
+      - name: Check warm-path register coverage against original Samsung definitions
+        run: |
+          set -euo pipefail
+          for d in baseline wrapper warm; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir -p kernel-src evidence
+          tar -xzf baseline/source/a31-linux-6.6-legacy-hint-source.tar.gz -C kernel-src
+          for f in mt6768-pwrap-compile-candidate.patch mt6768-pwrap-descriptor-candidate.patch mt6768-pwrap-guarded-match.patch; do
+            (cd kernel-src && patch -p1 --batch < "../wrapper/$f")
+          done
+          (cd kernel-src && patch -p1 --batch < ../warm/mt6768-pwrap-warm-probe.patch)
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/Mouhamad10/SM-A315F/7094c6dc05cfe30576d0f01bf0109bcc1c369ed5/drivers/misc/mediatek/pmic_wrap/mt6768/pwrap_hal.h -o stock.h
+          echo 'f588a8479c572d2774e961562635730a088adc71dae3de415f8898ecd1283768  stock.h' | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib,json,re
+          from pathlib import Path
+          src=Path("kernel-src/drivers/soc/mediatek/mtk-pmic-wrap.c").read_text()
+          m=json.loads(Path("warm/manifest.json").read_text())
+          assert m["arm64_compiled"] and hashlib.sha256(src.encode()).hexdigest()==m["output_sha256"]
+          table=re.search(r"mt6768_regs_candidate\[\]\s*=\s*\{(.*?)\};",src,re.S).group(1)
+          regs={k:int(v,16) for k,v in re.findall(r"\[PWRAP_(\w+)\]\s*=\s*(0x[0-9a-fA-F]+)",table)}
+          stock={k:int(v,16) for k,v in re.findall(r"#define\s+PMIC_WRAP_(\w+)\s+\(\(UINT32P\)\(PMIC_WRAP_BASE\s*\+\s*(0[xX][0-9a-fA-F]+)\)\)",Path("stock.h").read_text())}
+          aliases={"INT_EN":"INT0_EN","INT_CLR":"INT0_CLR","INT_FLG":"INT0_FLG","WDT_SRC_EN":"WDT_SRC_EN_0"}
+          groups={"handoff":["MUX_SEL","WRAP_EN","WACS2_EN","INIT_DONE2","WACS2_RDATA"],"transport":["WACS2_CMD","WACS2_RDATA","WACS2_VLDCLR"],"watchdog":["WDT_UNIT","WDT_SRC_EN","WDT_SRC_EN_1","TIMER_EN"],"irq":["INT_EN","INT_FLG","INT_CLR","INT1_EN","INT1_FLG","INT1_CLR"]}
+          report={}
+          for name,keys in groups.items():
+              report[name]=[]
+              for k in keys:
+                  legacy=stock[aliases.get(k,k)]
+                  assert k in regs and regs[k]==legacy and 0<=legacy<4096 and legacy%4==0,k
+                  report[name].append({"register":k,"offset":hex(legacy)})
+          distinct={k for keys in groups.values() for k in keys}
+          assert len(distinct)==17,len(distinct)
+          assert len({regs[k] for k in distinct})==len(distinct)
+          # Record all literal register references, including excluded SoC and
+          # cold-init paths, without treating their absence as runtime proof.
+          extras=sorted(set(re.findall(r'pwrap_(?:readl|writel)\s*\([^;]*?\bPWRAP_(\w+)\s*\)',src))-set(regs))
+          result={"verified_warm_register_offsets":len(distinct),"groups":report,"other_unmapped_literal_references":extras,"warm_probe_compiled":True,"cold_initialization_verified":False,"runtime_register_semantics_verified":False,"hardware_access_verified":False,"flashable":False}
+          Path("evidence/manifest.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps(result,indent=2))
+          PY
+          (cd evidence && sha256sum manifest.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a31-pwrap-warm-transport-NOT-FLASHABLE
+          path: evidence/
+          if-no-files-found: error

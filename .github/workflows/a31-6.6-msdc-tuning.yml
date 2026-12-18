@@ -1,0 +1,85 @@
+name: A31 native MT6768 MSDC tuning candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_msdc_native_tuning.py
+      - .github/workflows/a31-6.6-msdc-tuning.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-mmc-clock-NOT-FLASHABLE
+          run-id: 49173923734
+          github-token: ${{ github.token }}
+          path: native
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-msdc-vendor-source-NOT-FLASHABLE
+          run-id: 49174480954
+          github-token: ${{ github.token }}
+          path: vendor
+      - uses: actions/download-artifact@v4
+        with:
+          name: a31-unified-core-NOT-FLASHABLE
+          run-id: 49174386780
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Derive source matched MT6768 descriptor and test register model
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          for artifact in native vendor baseline; do (cd "$artifact" && sha256sum -c SHA256SUMS); done
+          python3 tools/a31_66_msdc_native_tuning.py native/mtk-sd.c vendor/donor/drivers/mmc/host/mtk-mmc.c vendor/donor/drivers/mmc/host/mtk-mmc.h vendor/stock/drivers/mmc/host/mediatek/ComboA/msdc_reg.h reports/mtk-sd.c reports/register-model.c reports/contract.json
+          cc -std=c11 -Wall -Wextra -Werror reports/register-model.c -o /tmp/a31-msdc-register-test
+          /tmp/a31-msdc-register-test | tee reports/register-model.log
+          grep -Fx 'PASS: 64 MT6768 AXI/FIFO register model cases' reports/register-model.log
+          cat reports/contract.json
+      - name: Compile native host candidate and preserve exact patch
+        run: |
+          set -euo pipefail
+          git init kernel
+          git -C kernel remote add origin https://gitlab.com/mt6768-dev/kernel-6.6.git
+          git -C kernel fetch --depth=1 origin 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = 6b8fa3c7e38bbd7e08a5b8cfa49879c34f10b4b2
+          git -C kernel apply --check "$PWD/native/mmc-clock-unwind.patch"
+          git -C kernel apply "$PWD/native/mmc-clock-unwind.patch"
+          cmp kernel/drivers/mmc/host/mtk-sd.c native/mtk-sd.c
+          git -C kernel add drivers/mmc/host/mtk-sd.c
+          cp reports/mtk-sd.c kernel/drivers/mmc/host/mtk-sd.c
+          git -C kernel diff -- drivers/mmc/host/mtk-sd.c > reports/msdc-mt6768-tuning.patch
+          test -s reports/msdc-mt6768-tuning.patch
+          aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${aptopts[@]}" update
+          sudo apt-get "${aptopts[@]}" install -y clang llvm lld flex bison libelf-dev libssl-dev
+          cp baseline/kernel.config kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 olddefconfig
+          grep -Fx CONFIG_MMC_MTK=y kernel/.config
+          make -C kernel ARCH=arm64 LLVM=1 -j2 modules_prepare
+          make -C kernel ARCH=arm64 LLVM=1 -j2 drivers/mmc/host/mtk-sd.o 2>&1 | tee reports/build.log
+          cp kernel/drivers/mmc/host/mtk-sd.o reports/
+          llvm-readelf -h reports/mtk-sd.o | tee reports/elf.txt
+          grep -Eq 'Machine:.*AArch64' reports/elf.txt
+          llvm-nm --defined-only reports/mtk-sd.o > reports/defined.txt
+          grep -Eq '[[:space:]]mt6768_compat$' reports/defined.txt
+          grep -Eq '[[:space:]]msdc_drv_probe$' reports/defined.txt
+          printf '%s\n' 'Source-backed native MMC descriptor, AXI burst and FIFO tuning. MT6768 probe deliberately blocked; no hardware or boot validation. NOT FLASHABLE.' > reports/status.txt
+      - name: Hash results
+        if: always()
+        run: |
+          mkdir -p reports
+          (cd reports && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a31-msdc-tuning-NOT-FLASHABLE
+          path: reports/

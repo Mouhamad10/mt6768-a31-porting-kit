@@ -1,0 +1,16 @@
+name: A31 offline system EROFS fallback test
+on:
+  workflow_dispatch:
+  push:
+    branches: [a31-6.6-bringup]
+    paths:
+      - tools/a31_66_fstab_system_erofs.py
+      - .github/workflows/a31-6.6-fstab-system-erofs.yml
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/a31_66_fstab_system_erofs.py --self-test
